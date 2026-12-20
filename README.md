@@ -13,7 +13,7 @@ Builds on GitHub Actions (reader tests pass, debug APK is attached to each run).
 phone.** What exists:
 
 - `reader/`: Sidekit's screen reading and interpretation (borrowed, see PARTS.md).
-- `app/`: a Compose app. A session-scoped accessibility service launches the real app, draws a
+- `app/`: a Compose app. YouTube and Instagram open as words; tapping a row shows the real app so you can watch, with a small "Calm" button to return. A session-scoped accessibility service launches the real app, draws a
   black, text-only screen over it (an accessibility overlay), and sends taps and typing back.
   Home lists WhatsApp and WhatsApp Business.
 

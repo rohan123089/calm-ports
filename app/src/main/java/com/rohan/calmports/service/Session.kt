@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.rohan.calmports.ports.PortedApp
+import com.rohan.calmports.ports.PortedApps
 import com.rohan.calmports.reader.interpret.Block
 import com.rohan.calmports.reader.interpret.ButtonBlock
 import com.rohan.calmports.reader.interpret.FieldBlock
@@ -196,6 +197,8 @@ class Session(
     fun press(block: Block, long: Boolean = false) = onWorker {
         val handle = liveHandle(block.key, long) ?: return@onWorker
         perform(handle, if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK)
+        // A tap on a row in a watching app means "show me": reveal the real app, keep a way back.
+        if (!long && app.packageName in PortedApps.watchOnOpen) main.postDelayed({ if (!ended) showOriginal() }, WATCH_DELAY_MS)
     }
 
     fun pressAction(handle: Int) = onWorker { perform(handle, AccessibilityNodeInfo.ACTION_CLICK) }
@@ -278,6 +281,7 @@ class Session(
         const val MIN_READ_GAP_MS = 100L
         const val LAUNCH_TIMEOUT_MS = 8000L
         const val NOTICE_MS = 7000L
+        const val WATCH_DELAY_MS = 350L
         const val SEEK_STEPS = 10
         const val SEEK_SETTLE_MS = 220L
     }

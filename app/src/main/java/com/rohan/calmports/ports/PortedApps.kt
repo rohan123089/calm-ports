@@ -16,6 +16,12 @@ object PortedApps {
         "com.whatsapp", "com.whatsapp.w4b", "com.google.android.youtube", "com.instagram.android",
     )
 
+    /**
+     * Apps you watch rather than read. Tapping a row here opens it in the real app (with the small
+     * "Calm" button to come back), so the list stays words and the video or photo shows when you ask.
+     */
+    val watchOnOpen = setOf("com.google.android.youtube", "com.instagram.android")
+
     fun launchable(context: Context): List<PortedApp> {
         val pm = context.packageManager
         val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
