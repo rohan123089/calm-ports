@@ -56,10 +56,17 @@ class Session(
     val state: StateFlow<Projection> = _state.asStateFlow()
 
     @Volatile private var ended = false
+    @Volatile private var projecting = true
     private var refreshPending = false
     private var lastReadAt = 0L
     private var shown = false
     private var latest: ScreenModel? = null
+    private var latestTree: UiNode? = null
+    private var latestScreen: String? = null
+    private val _notice = MutableStateFlow<String?>(null)
+
+    /** A short line about the last export, shown for a few seconds. */
+    val notice: StateFlow<String?> = _notice.asStateFlow()
     private var homePackages: Set<String> = emptySet()
 
     private val launchTimeout = Runnable { if (!shown) end() }
@@ -132,6 +139,7 @@ class Session(
             main.post { if (shown) end() }
             return null
         }
+        if (!projecting) return null
         val tree = reader.read(root) ?: return null
         val (w, h) = overlay.screenSize
         val snapshot = WindowSnapshot(pkg, target.title?.toString(), tree, w, h)
@@ -143,6 +151,8 @@ class Session(
         }
         val items = stitcher.merge(model.signature, model.items)
         latest = model
+        latestTree = tree
+        latestScreen = snapshot.screenName
         main.post { publish(model, items, imeHeight) }
         return model
     }
@@ -207,6 +217,28 @@ class Session(
         }
     }
 
+    /** Copies and saves the real screen as JSON (see [ScreenExport]). */
+    fun exportScreen(hideText: Boolean) = onWorker {
+        val tree = latestTree ?: return@onWorker
+        val message = ScreenExport.save(service, tree, latest?.packageName ?: app.packageName, latestScreen, hideText)
+        main.post {
+            _notice.value = message
+            main.postDelayed({ _notice.value = null }, NOTICE_MS)
+        }
+    }
+
+    /** Hide the calm screen and show the real app, with a small button to come back (video, long reads). */
+    fun showOriginal() {
+        projecting = false
+        overlay.showPill(app.label) { showCalm() }
+    }
+
+    fun showCalm() {
+        projecting = true
+        overlay.show()
+        requestRead(ACTION_READ_DELAY_MS)
+    }
+
     fun back() {
         if (overlay.consumeBack()) return
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
@@ -245,6 +277,7 @@ class Session(
         const val ACTION_READ_DELAY_MS = 160L
         const val MIN_READ_GAP_MS = 100L
         const val LAUNCH_TIMEOUT_MS = 8000L
+        const val NOTICE_MS = 7000L
         const val SEEK_STEPS = 10
         const val SEEK_SETTLE_MS = 220L
     }

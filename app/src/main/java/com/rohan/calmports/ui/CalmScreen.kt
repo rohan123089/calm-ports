@@ -64,16 +64,16 @@ fun CalmScreen(session: Session) {
         TopBar(
             title = model?.title ?: session.app.label,
             actions = model?.actions.orEmpty(),
-            hasOptions = model?.options?.isNotEmpty() == true,
+            hasOptions = true,
             onBack = session::back,
             onExit = session::close,
             onAction = { session.pressAction(it.handle) },
             onOptions = { optionsOpen = !optionsOpen },
         )
         HorizontalDivider(color = Calm.Line)
-        if (optionsOpen && model != null) {
+        if (optionsOpen) {
             Column(Modifier.fillMaxWidth()) {
-                model.options.forEach { spec ->
+                model?.options.orEmpty().forEach { spec ->
                     Text(
                         spec.label,
                         color = if (spec.selected) Calm.Text else Calm.Quiet,
@@ -84,9 +84,31 @@ fun CalmScreen(session: Session) {
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                     )
                 }
+                Text(
+                    "Show the real app",
+                    color = Calm.Quiet,
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { optionsOpen = false; session.showOriginal() }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+                listOf("Copy screen, text hidden" to true, "Copy screen, full text" to false).forEach { (label, hide) ->
+                    Text(
+                        label,
+                        color = Calm.Quiet,
+                        fontSize = 16.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { optionsOpen = false; session.exportScreen(hide) }
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                }
             }
             HorizontalDivider(color = Calm.Line)
         }
+        val notice by session.notice.collectAsState()
+        notice?.let { Text(it, color = Calm.Quiet, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
         if (model == null) {
             Text("Opening ${session.app.label}\u2026", color = Calm.Quiet, modifier = Modifier.padding(20.dp))
         } else {
@@ -204,4 +226,18 @@ private fun Row(block: Block, session: Session) {
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         )
     }
+}
+
+/** The one small thing drawn over the real app while it is showing: a way back to the calm screen. */
+@Composable
+fun CalmPill(label: String, onTap: () -> Unit) {
+    Text(
+        "Calm",
+        color = Calm.Text,
+        fontSize = 14.sp,
+        modifier = Modifier
+            .background(Calm.Black.copy(alpha = 0.85f), androidx.compose.foundation.shape.RoundedCornerShape(50))
+            .clickable(onClick = onTap)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    )
 }

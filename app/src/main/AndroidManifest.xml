@@ -3,9 +3,12 @@
 
     <!-- No INTERNET permission on purpose: message text can't leave the phone from this app. -->
 
+    <!-- Lets the app see which apps can be opened, to list them. -->
     <queries>
-        <package android:name="com.whatsapp" />
-        <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

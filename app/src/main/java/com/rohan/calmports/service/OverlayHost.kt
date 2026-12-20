@@ -28,6 +28,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.rohan.calmports.ui.CalmPill
 import com.rohan.calmports.ui.CalmTheme
 import com.rohan.calmports.ui.CalmScreen
 
@@ -49,6 +50,7 @@ class OverlayHost(private val context: Context, private val session: Session) :
     override val onBackPressedDispatcher: OnBackPressedDispatcher get() = dispatcher
 
     private var view: ComposeView? = null
+    private var pill: ComposeView? = null
     private var params: WindowManager.LayoutParams? = null
     private var focusable = false
     private var imeHeight = 0
@@ -64,6 +66,7 @@ class OverlayHost(private val context: Context, private val session: Session) :
     }
 
     fun show() {
+        removePill()
         if (view != null) return
         val compose = ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
@@ -91,6 +94,40 @@ class OverlayHost(private val context: Context, private val session: Session) :
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
     }
 
+    /** Swap the full calm screen for a small "Calm" button over the real app (video, say). */
+    fun showPill(label: String, onTap: () -> Unit) {
+        removeFull()
+        if (pill != null) return
+        val compose = ComposeView(context).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent { CalmTheme { CalmPill(label, onTap) } }
+        }
+        attachOwners(compose)
+        val p = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            x = 24
+            y = 160
+            title = "Calm ports pill"
+        }
+        windowManager.addView(compose, p)
+        pill = compose
+        lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+    }
+
+    fun removePill() {
+        pill?.let { v ->
+            v.disposeComposition()
+            runCatching { windowManager.removeView(v) }
+        }
+        pill = null
+    }
+
     /** Focusable only while there are fields to type in; shortened above a visible soft keyboard. */
     fun update(focusable: Boolean, imeHeight: Int) {
         val p = params ?: return
@@ -110,13 +147,20 @@ class OverlayHost(private val context: Context, private val session: Session) :
         return true
     }
 
-    fun destroy() {
+    private fun removeFull() {
         view?.let { v ->
             v.disposeComposition()
             runCatching { windowManager.removeView(v) }
         }
         view = null
         params = null
+        focusable = false
+        imeHeight = 0
+    }
+
+    fun destroy() {
+        removeFull()
+        removePill()
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         store.clear()
     }
