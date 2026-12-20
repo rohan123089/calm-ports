@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Calm ports</string>
+    <string name="service_label">Calm ports</string>
+    <string name="service_summary">Shows chosen apps as a plain, quiet list.</string>
+    <string name="service_description">While a calm app is open, reads its screen so Calm ports can show the same content as plain text and send your taps back to it. It reads only that app, only while it is open, and nothing leaves your phone: this app has no internet permission. Switch it off here and the apps open as normal.</string>
+</resources>

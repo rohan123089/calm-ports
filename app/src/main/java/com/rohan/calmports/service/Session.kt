@@ -1,0 +1,251 @@
+package com.rohan.calmports.service
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import com.rohan.calmports.ports.PortedApp
+import com.rohan.calmports.reader.interpret.Block
+import com.rohan.calmports.reader.interpret.ButtonBlock
+import com.rohan.calmports.reader.interpret.FieldBlock
+import com.rohan.calmports.reader.interpret.Interpreter
+import com.rohan.calmports.reader.interpret.ItemBlock
+import com.rohan.calmports.reader.interpret.ListStitcher
+import com.rohan.calmports.reader.interpret.ScreenModel
+import com.rohan.calmports.reader.model.UiNode
+import com.rohan.calmports.reader.model.WindowSnapshot
+import com.rohan.calmports.reader.recipes.RecipeJson
+import com.rohan.calmports.reader.service.NodeReader
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** What the calm screen shows right now. */
+data class Projection(val model: ScreenModel? = null, val items: List<Block> = emptyList())
+
+/**
+ * One calm app being shown. It launches the real app, reads its top window on a worker thread
+ * whenever it changes, interprets the tree into a [ScreenModel] and publishes it as [state].
+ * Taps from the calm screen are performed on the real app's nodes.
+ *
+ * Shape follows Sidekit's ProjectionController (MIT, see PARTS.md), written fresh and much smaller:
+ * no original/projected toggle, no inspector, no keypad.
+ */
+class Session(
+    private val service: CalmService,
+    val app: PortedApp,
+    private val onEnded: (Session) -> Unit,
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private val thread = HandlerThread("calmports-read").apply { start() }
+    private val worker = Handler(thread.looper)
+    private val reader = NodeReader()
+    private val stitcher = ListStitcher()
+    private val recipes = RecipeJson.load(service)
+    private val overlay = OverlayHost(service, this)
+
+    private val _state = MutableStateFlow(Projection())
+    val state: StateFlow<Projection> = _state.asStateFlow()
+
+    @Volatile private var ended = false
+    private var refreshPending = false
+    private var lastReadAt = 0L
+    private var shown = false
+    private var latest: ScreenModel? = null
+    private var homePackages: Set<String> = emptySet()
+
+    private val launchTimeout = Runnable { if (!shown) end() }
+
+    fun start() {
+        homePackages = homePackagesOf()
+        overlay.show()
+        val launch = service.packageManager.getLaunchIntentForPackage(app.packageName)
+        if (launch == null) {
+            end()
+            return
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        service.startActivity(launch)
+        main.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS)
+        requestRead(INITIAL_READ_DELAY_MS)
+    }
+
+    private fun homePackagesOf(): Set<String> {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return service.packageManager.queryIntentActivities(home, 0)
+            .map { it.activityInfo.packageName }
+            .filter { it != "android" && it != app.packageName }
+            .toSet()
+    }
+
+    fun onEvent(event: AccessibilityEvent) {
+        if (ended) return
+        val pkg = event.packageName?.toString()
+        // Our own overlay and the keyboard also send events; only the app and the windows list matter.
+        if (pkg == service.packageName) return
+        requestRead(READ_DELAY_MS)
+    }
+
+    private fun requestRead(delayMs: Long) {
+        if (ended || refreshPending) return
+        refreshPending = true
+        val gap = SystemClock.uptimeMillis() - lastReadAt
+        main.postDelayed({
+            refreshPending = false
+            lastReadAt = SystemClock.uptimeMillis()
+            worker.post { read() }
+        }, maxOf(delayMs, MIN_READ_GAP_MS - gap))
+    }
+
+    // ---- Reading (worker thread) --------------------------------------------------------------
+
+    private fun read(): ScreenModel? {
+        if (ended) return null
+        val windows = try {
+            service.windows
+        } catch (e: RuntimeException) {
+            return null
+        }
+        var imeHeight = 0
+        var target: AccessibilityWindowInfo? = null
+        for (window in windows.sortedByDescending { it.layer }) {
+            when (window.type) {
+                AccessibilityWindowInfo.TYPE_INPUT_METHOD -> {
+                    val r = android.graphics.Rect().also(window::getBoundsInScreen)
+                    imeHeight = r.height()
+                }
+                AccessibilityWindowInfo.TYPE_APPLICATION -> if (target == null) target = window
+            }
+        }
+        val root = target?.root ?: return null
+        val pkg = root.packageName?.toString() ?: return null
+        // The person went Home (or to this app): stop showing the calm screen.
+        if (pkg == service.packageName || pkg in homePackages) {
+            main.post { if (shown) end() }
+            return null
+        }
+        val tree = reader.read(root) ?: return null
+        val (w, h) = overlay.screenSize
+        val snapshot = WindowSnapshot(pkg, target.title?.toString(), tree, w, h)
+        val model = try {
+            Interpreter.interpret(snapshot, recipes.forScreen(snapshot))
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Interpreting $pkg failed", e)
+            return null
+        }
+        val items = stitcher.merge(model.signature, model.items)
+        latest = model
+        main.post { publish(model, items, imeHeight) }
+        return model
+    }
+
+    private fun publish(model: ScreenModel, items: List<Block>, imeHeight: Int) {
+        if (ended) return
+        if (!shown) {
+            shown = true
+            main.removeCallbacks(launchTimeout)
+        }
+        val next = Projection(model, items)
+        if (next != _state.value) _state.value = next
+        overlay.update(focusable = model.hasFields, imeHeight = imeHeight)
+    }
+
+    // ---- Actions from the calm screen ---------------------------------------------------------
+
+    private fun liveBlocks(): List<Block> = latest?.let { it.header + it.items + it.footer }.orEmpty()
+
+    /** Handle of the live node for [key], scrolling the real list to find it if it has moved off screen. */
+    private fun liveHandle(key: String, long: Boolean): Int? {
+        fun find(): Int? = when (val b = liveBlocks().firstOrNull { it.key == key }) {
+            is ItemBlock -> if (long) b.longClick else b.click
+            is ButtonBlock -> b.handle
+            else -> null
+        }
+        find()?.let { return it }
+        for (forward in listOf(true, false)) {
+            repeat(SEEK_STEPS) {
+                val list = latest?.list ?: return null
+                val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                if (reader.node(list.handle)?.performAction(action) != true) return@repeat
+                Thread.sleep(SEEK_SETTLE_MS)
+                read()
+                find()?.let { return it }
+            }
+        }
+        return null
+    }
+
+    fun press(block: Block, long: Boolean = false) = onWorker {
+        val handle = liveHandle(block.key, long) ?: return@onWorker
+        perform(handle, if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    fun pressAction(handle: Int) = onWorker { perform(handle, AccessibilityNodeInfo.ACTION_CLICK) }
+
+    fun setText(fieldKey: String, text: String) = onWorker {
+        val field = liveBlocks().firstOrNull { it.key == fieldKey } as? FieldBlock ?: return@onWorker
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        reader.node(field.handle)?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        main.post { requestRead(ACTION_READ_DELAY_MS) }
+    }
+
+    /** Scrolls the real list so more rows appear; the stitcher joins them to what is already shown. */
+    fun loadMore(forward: Boolean) = onWorker {
+        val list = latest?.list ?: return@onWorker
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        if (reader.node(list.handle)?.performAction(action) == true) {
+            Thread.sleep(SEEK_SETTLE_MS)
+            read()
+        }
+    }
+
+    fun back() {
+        if (overlay.consumeBack()) return
+        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        requestRead(ACTION_READ_DELAY_MS)
+    }
+
+    private fun perform(handle: Int, action: Int) {
+        reader.node(handle)?.performAction(action)
+        main.post { requestRead(ACTION_READ_DELAY_MS) }
+    }
+
+    private inline fun onWorker(crossinline block: () -> Unit) {
+        worker.post { if (!ended) block() }
+    }
+
+    /** Close the calm screen and leave the real app behind it on the home screen. */
+    fun close() {
+        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+        end()
+    }
+
+    fun end() {
+        if (ended) return
+        ended = true
+        main.removeCallbacksAndMessages(null)
+        overlay.destroy()
+        thread.quitSafely()
+        _state.value = Projection()
+        onEnded(this)
+    }
+
+    private companion object {
+        const val TAG = "CalmSession"
+        const val INITIAL_READ_DELAY_MS = 400L
+        const val READ_DELAY_MS = 120L
+        const val ACTION_READ_DELAY_MS = 160L
+        const val MIN_READ_GAP_MS = 100L
+        const val LAUNCH_TIMEOUT_MS = 8000L
+        const val SEEK_STEPS = 10
+        const val SEEK_SETTLE_MS = 220L
+    }
+}
