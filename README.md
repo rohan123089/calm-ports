@@ -24,6 +24,17 @@ Next:
 2. Write a WhatsApp recipe from real screen dumps (an export button is not built yet).
 3. Optional: notifications for "who messaged" without opening anything.
 
+## Install and update
+
+CI attaches `calm-ports-debug` to every run. Debug builds are signed with a throwaway key that
+changes every run, so **each new debug APK must be installed after uninstalling the old one**.
+For updates that install over the top, make a release key once (`scripts/make-signing-key.sh`,
+needs `keytool` and `openssl`; `--set` stores the four secrets with the gh CLI). After that every
+push also produces `calm-ports-release`, signed with your key. Keep a backup of the key.
+
+On Android 13+ you must also allow restricted settings before Accessibility lets you switch the
+service on: App info, the three-dot menu, "Allow restricted settings".
+
 ## Rules
 
 - Reading happens only while a calm app is open. The service watches nothing otherwise.

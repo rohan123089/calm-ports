@@ -14,6 +14,25 @@ android {
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
+    // Release signing comes from the environment (GitHub secrets in CI, or exported locally).
+    // Nothing secret is in this repo, and without it only the debug build is produced.
+    val keystorePath = System.getenv("CALM_KEYSTORE_FILE")
+    signingConfigs {
+        if (keystorePath != null) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("CALM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CALM_KEY_ALIAS")
+                keyPassword = System.getenv("CALM_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

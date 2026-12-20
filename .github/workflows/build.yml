@@ -23,6 +23,28 @@ jobs:
         run: ./gradlew :reader:testDebugUnitTest --no-daemon
       - name: Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Release APK (signed, only if the signing secrets exist)
+        env:
+          CALM_KEYSTORE_B64: ${{ secrets.CALM_KEYSTORE_B64 }}
+          CALM_KEYSTORE_PASSWORD: ${{ secrets.CALM_KEYSTORE_PASSWORD }}
+          CALM_KEY_ALIAS: ${{ secrets.CALM_KEY_ALIAS }}
+          CALM_KEY_PASSWORD: ${{ secrets.CALM_KEY_PASSWORD }}
+        run: |
+          if [ -z "$CALM_KEYSTORE_B64" ]; then
+            echo "::notice::No signing secrets set, so no release APK. See scripts/make-signing-key.sh."
+            exit 0
+          fi
+          printf '%s' "$CALM_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/calm-release.jks"
+          export CALM_KEYSTORE_FILE="$RUNNER_TEMP/calm-release.jks"
+          ./gradlew :app:assembleRelease --no-daemon
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk | head -3
+          rm -f "$RUNNER_TEMP/calm-release.jks"
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('app/build/outputs/apk/release/*.apk') != ''
+        with:
+          name: calm-ports-release
+          path: app/build/outputs/apk/release/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: calm-ports-debug
