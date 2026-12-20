@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rohan.calmports.ports.FeedLimit
 import com.rohan.calmports.reader.interpret.ActionSpec
 import com.rohan.calmports.reader.interpret.Block
 import com.rohan.calmports.reader.interpret.ButtonBlock
@@ -116,7 +117,11 @@ fun CalmScreen(session: Session) {
         if (model == null) {
             Text("Opening ${session.app.label}\u2026", color = Calm.Quiet, modifier = Modifier.padding(20.dp))
         } else {
-            Body(session, model.header, projection.items, model.footer, model.list?.canScrollForward == true)
+            var limit by remember(session.app.packageName, model.signature) { mutableStateOf(FeedLimit.initial(session.app.packageName)) }
+            Body(
+                session, model.header, projection.items, model.footer, model.list?.canScrollForward == true,
+                limit = limit, onMore = { limit = (limit ?: 0) + FeedLimit.STEP },
+            )
         }
     }
 }
@@ -154,18 +159,40 @@ private fun TopBar(
 }
 
 @Composable
-private fun Body(session: Session, header: List<Block>, items: List<Block>, footer: List<Block>, canLoadMore: Boolean) {
-    val rows = remember(header, items, footer) { header + items + footer }
+private fun Body(
+    session: Session,
+    header: List<Block>,
+    items: List<Block>,
+    footer: List<Block>,
+    canLoadMore: Boolean,
+    limit: Int?,
+    onMore: () -> Unit,
+) {
+    val shown = FeedLimit.visible(items, limit)
+    val atLimit = FeedLimit.reached(items.size, limit, canLoadMore)
+    val rows = remember(header, shown, footer) { header + shown + footer }
     val state = rememberLazyListState()
     // Reaching the last row asks the real app for more; the stitcher joins what arrives.
-    LaunchedEffect(canLoadMore, rows.size) {
-        if (!canLoadMore) return@LaunchedEffect
+    // Past the feed limit nothing loads until you ask.
+    LaunchedEffect(canLoadMore, rows.size, atLimit) {
+        if (!canLoadMore || atLimit) return@LaunchedEffect
         snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
             if (last >= rows.size - 3) session.loadMore(true)
         }
     }
     LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
         items(rows, key = { it.key }) { block -> Row(block, session) }
+        if (atLimit) item(key = "calm-enough") {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)) {
+                Text("That\u2019s enough for now.", color = Calm.Text, fontSize = 18.sp)
+                Text(
+                    "Show ${FeedLimit.STEP} more",
+                    color = Calm.Quiet,
+                    fontSize = 16.sp,
+                    modifier = Modifier.clickable(onClick = onMore).padding(top = 10.dp),
+                )
+            }
+        }
     }
 }
 

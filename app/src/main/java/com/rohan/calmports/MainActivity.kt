@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.core.app.NotificationManagerCompat
+import com.rohan.calmports.notify.MessageInbox
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ports.PortedApps
 import com.rohan.calmports.ports.Safety
@@ -126,6 +128,7 @@ class MainActivity : ComponentActivity() {
         HorizontalDivider(color = Calm.Line, modifier = Modifier.padding(vertical = 8.dp))
         LazyColumn {
             if (q.isEmpty()) {
+                item { Messages(calm, connected) }
                 if (calm.isNotEmpty()) item { SectionLabel("Calm") }
                 items(calm, key = { "c" + it.packageName }) { app -> AppRow(app, true, connected) }
                 item {
@@ -144,6 +147,49 @@ class MainActivity : ComponentActivity() {
                 items(hits, key = { "s" + it.packageName }) { app -> AppRow(app, app.packageName in calmPackages, connected) }
             }
         }
+    }
+
+    /** Who has messaged, from notifications: names and counts only. Tap to open that app calmly. */
+    @Composable
+    private fun Messages(calm: List<PortedApp>, connected: Boolean) {
+        val inbox by MessageInbox.list.collectAsState()
+        val allowed = NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
+        if (!allowed) {
+            Text(
+                "Show who messaged: allow Notification access",
+                color = Calm.Quiet,
+                fontSize = 15.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    .padding(vertical = 10.dp),
+            )
+            return
+        }
+        if (inbox.isEmpty()) return
+        SectionLabel("Messages")
+        inbox.forEach { c ->
+            Text(
+                c.who + if (c.count > 1) "  \u00B7 ${c.count}" else "",
+                color = Calm.Text,
+                fontSize = 19.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        MessageInbox.clear(c.key)
+                        (calm.firstOrNull { it.packageName == c.packageName }
+                            ?: PortedApps.launchable(this@MainActivity).firstOrNull { it.packageName == c.packageName })
+                            ?.let { open(it, true, connected) }
+                    }
+                    .padding(vertical = 10.dp),
+            )
+        }
+        Text(
+            "Clear",
+            color = Calm.Quiet,
+            fontSize = 14.sp,
+            modifier = Modifier.clickable { MessageInbox.clearAll() }.padding(vertical = 8.dp),
+        )
     }
 
     @Composable
