@@ -1,6 +1,7 @@
 package com.rohan.calmports.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -89,7 +90,7 @@ fun CalmScreen(session: Session) {
         if (model == null) {
             Text("Opening ${session.app.label}\u2026", color = Calm.Quiet, modifier = Modifier.padding(20.dp))
         } else {
-            Body(session, projection.header, projection.items, model.footer, model.list?.canScrollForward == true)
+            Body(session, model.header, projection.items, model.footer, model.list?.canScrollForward == true)
         }
     }
 }
@@ -142,6 +143,7 @@ private fun Body(session: Session, header: List<Block>, items: List<Block>, foot
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Row(block: Block, session: Session) {
     when (block) {
