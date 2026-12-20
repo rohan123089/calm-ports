@@ -5,7 +5,27 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Arrangement
+import com.rohan.calmports.home.*
+import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.vault.Vault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,6 +79,11 @@ class MainActivity : ComponentActivity() {
     private fun Home(tick: Int, changed: () -> Unit) {
         val connected by CalmService.connected.collectAsState()
         var picking by remember { mutableStateOf(false) }
+        val vault = remember { Vault(applicationContext) }
+        var data by remember { mutableStateOf<HomeData?>(null) }
+        LaunchedEffect(tick) {
+            data = withContext(Dispatchers.IO) { runCatching { HomeData.load(applicationContext, vault) }.getOrNull() }
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -97,17 +122,49 @@ class MainActivity : ComponentActivity() {
                         .padding(bottom = 12.dp),
                 )
             }
-            if (picking) Picker(tick, changed) { picking = false } else Apps(tick, connected, changed) { picking = true }
+            if (picking) Picker(tick, changed) { picking = false } else Apps(tick, connected, data, vault, changed) { picking = true }
         }
     }
 
     @Composable
-    private fun Apps(tick: Int, connected: Boolean, changed: () -> Unit, onChoose: () -> Unit) {
+    private fun Apps(tick: Int, connected: Boolean, data: HomeData?, vault: Vault, changed: () -> Unit, onChoose: () -> Unit) {
         var query by remember { mutableStateOf("") }
+        var notice by remember { mutableStateOf("") }
+        var now by remember { mutableStateOf(LocalDateTime.now()) }
+        LaunchedEffect(Unit) { while (true) { now = LocalDateTime.now(); delay(15_000) } }
+        val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) { vault.remember(uri); changed() }
+        }
+        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { changed() }
+        val action = remember(query, tick) { ActionParser.parse(query, TodoFormat.today()) }
+        val runAction: (QuickAction) -> Unit = { a ->
+            lifecycleScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        when (a) {
+                            is QuickAction.Todo -> vault.addTodoLine(a.line())
+                            is QuickAction.Note -> vault.addNote(a.text)
+                        }
+                    }.getOrDefault(false)
+                }
+                notice = if (ok) "Saved to Kula" else "Could not save. Choose your Kula folder first."
+                if (ok) query = ""
+                changed()
+            }
+        }
         val all = remember(tick) { PortedApps.launchable(this) }
         val calm = remember(tick) { PortedApps.chosen(this) }
         val calmPackages = calm.map { it.packageName }.toSet()
         val q = query.trim()
+        Text(
+            now.format(DateTimeFormatter.ofPattern("HH:mm")),
+            color = Calm.Text, fontSize = 44.sp, fontWeight = FontWeight.Light,
+        )
+        Text(
+            now.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())),
+            color = Calm.Quiet, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp),
+        )
+        data?.dots?.let { dots -> DotBar(dots, now.hour) }
         BasicTextField(
             value = query,
             onValueChange = { query = it },
@@ -116,18 +173,31 @@ class MainActivity : ComponentActivity() {
             cursorBrush = SolidColor(Calm.Text),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = {
+                if (action != null) { runAction(action); return@KeyboardActions }
                 val first = (calm + all).firstOrNull { it.label.contains(q, ignoreCase = true) }
                 if (q.isNotEmpty() && first != null) open(first, first.packageName in calmPackages, connected)
             }),
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->
-                if (query.isEmpty()) Text("Search apps", color = Calm.Quiet, fontSize = 18.sp)
+                if (query.isEmpty()) Text("Search, or: todo call mum friday at 9am", color = Calm.Quiet, fontSize = 18.sp)
                 inner()
             },
         )
         HorizontalDivider(color = Calm.Line, modifier = Modifier.padding(vertical = 8.dp))
+        if (notice.isNotEmpty()) Text(notice, color = Calm.Quiet, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp))
         LazyColumn {
+            if (action != null) item {
+                Text(
+                    when (action) {
+                        is QuickAction.Todo -> action.describe(TodoFormat.today())
+                        is QuickAction.Note -> action.describe()
+                    },
+                    color = Calm.Text, fontSize = 19.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { runAction(action) }.padding(vertical = 12.dp),
+                )
+            }
             if (q.isEmpty()) {
+                item { Today(data, { folder.launch(null) }, { calendarPermission.launch(it) }) }
                 item { Messages(calm, connected) }
                 if (calm.isNotEmpty()) item { SectionLabel("Calm") }
                 items(calm, key = { "c" + it.packageName }) { app -> AppRow(app, true, connected) }
@@ -141,7 +211,7 @@ class MainActivity : ComponentActivity() {
                     SectionLabel("All apps")
                 }
                 items(all, key = { "a" + it.packageName }) { app -> AppRow(app, false, connected) }
-                item { SwipeRow(tick, connected, changed) }
+                item { SwipeRow(tick, connected, changed); HomeRow(tick, changed) }
             } else {
                 val hits = (calm + all.filter { it.packageName !in calmPackages }).filter { it.label.contains(q, ignoreCase = true) }
                 items(hits, key = { "s" + it.packageName }) { app -> AppRow(app, app.packageName in calmPackages, connected) }
@@ -238,6 +308,70 @@ class MainActivity : ComponentActivity() {
                 color = Calm.Quiet,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+
+    /** One list for the day: calendar events from every calendar, plus Kula to-dos that have a day. */
+    @Composable
+    private fun Today(data: HomeData?, pickFolder: () -> Unit, askCalendar: (String) -> Unit) {
+        if (data == null) return
+        data.agenda.forEach { g ->
+            SectionLabel(g.label)
+            g.items.forEach { i ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    Text(
+                        if (i.kind == Kind.Todo) "\u25CB" else "\u2022",
+                        color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.padding(end = 8.dp),
+                    )
+                    Text(
+                        (if (i.time.isNotEmpty()) i.time + "  " else "") + i.title,
+                        color = if (g.label == "Overdue") Calm.Quiet else Calm.Text, fontSize = 17.sp,
+                    )
+                }
+            }
+        }
+        if (!data.vaultConnected) Setup("Connect your Kula folder (to-dos and notes)") { pickFolder() }
+        if (!data.calendarGranted) Setup("Show my calendars") { askCalendar(android.Manifest.permission.READ_CALENDAR) }
+        if (!data.usageGranted) Setup("Show the day dots (Usage access)") { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+    }
+
+    @Composable
+    private fun Setup(text: String, go: () -> Unit) =
+        Text(text, color = Calm.Quiet, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().clickable(onClick = go).padding(vertical = 10.dp))
+
+    /** 24 dots, one per hour: white used, red distracting, dim quiet. The current hour is ringed. */
+    @Composable
+    private fun DotBar(dots: List<Dot>, hour: Int) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            dots.forEachIndexed { h, d ->
+                val color = when (d) { Dot.Distracted -> Color(0xFFD64545); Dot.Used -> Color.White; Dot.Quiet -> Color(0xFF2A2A2A) }
+                Box(
+                    Modifier.size(9.dp).clip(CircleShape).background(if (h > hour) Color.Transparent else color)
+                        .border(1.dp, if (h == hour) Color.White else if (h > hour) Color(0xFF2A2A2A) else color, CircleShape),
+                )
+            }
+        }
+    }
+
+    /** Switch between the Pixel launcher and this one as the home screen. */
+    @Composable
+    private fun HomeRow(tick: Int, changed: () -> Unit) {
+        val on = remember(tick) { HomeMode.isOn(this) }
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text(
+                "Use Calm ports as my home screen: " + if (on) "On" else "Off",
+                color = Calm.Text, fontSize = 16.sp,
+                modifier = Modifier.fillMaxWidth().clickable {
+                    HomeMode.set(this@MainActivity, !on)
+                    if (!on) startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                    changed()
+                }.padding(top = 4.dp),
+            )
+            Text(
+                if (on) "Pick Calm ports under Home app. Off puts the Pixel launcher straight back."
+                else "On lets you choose Calm ports as the home app. Pixel stays installed either way.",
+                color = Calm.Quiet, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
             )
         }
     }

@@ -19,3 +19,12 @@ this project draws its own calm UIs.
 
 Not copied: `SideportService`, `ProjectionController`, `OverlayHost`, `ProjectionScreens`, the hub and
 registry, the installer, and anything under `hrln.interactive.sidekit.design`.
+
+## From Kula (Satchel), the vault format
+
+| Here (`kula/src/main/kotlin/com/rohan/calmports/kula/`) | There (`satchel/format/.../vault/`, Kula repo) | What it does | Changed |
+| --- | --- | --- | --- |
+| `Frontmatter.kt`, `TodoFormat.kt`, `CaptureFormat.kt`, `SafeEdit.kt`, `Journal.kt` | same names | To-do lines, Inbox captures, edit safety, the change journal | package only |
+| `app/.../vault/Vault.kt` | `satchel/app/.../vault/VaultAccess.kt` | Reads and writes the vault folder through Android's folder picker | trimmed to what Calm ports uses |
+
+Same author's own code, copied so both apps write the same file shapes. Keep in step with Kula.

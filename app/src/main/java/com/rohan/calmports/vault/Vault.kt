@@ -1,0 +1,178 @@
+package com.rohan.calmports.vault
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.rohan.calmports.kula.CaptureFormat
+import com.rohan.calmports.kula.Journal
+import com.rohan.calmports.kula.TodoFormat
+import java.time.OffsetDateTime
+
+/**
+ * The Kula vault folder, chosen once with Android's folder picker.
+ * Trimmed from Satchel's VaultAccess (see PARTS.md): same paths, same journal lines, same file shapes,
+ * so Kula on the desktop and Satchel see what Calm ports writes as if Satchel had written it.
+ */
+class Vault(private val app: Context) {
+    private val prefs = app.getSharedPreferences("calm_vault", Context.MODE_PRIVATE)
+
+    var treeUri: Uri?
+        get() = prefs.getString(KEY, null)?.let(Uri::parse)
+        private set(value) { prefs.edit().putString(KEY, value?.toString()).apply() }
+
+    /** Short name for journal lines and capture file names. */
+    private val deviceTag: String get() = "calm-ports"
+
+    fun hasVault(): Boolean = treeUri != null
+
+    fun remember(uri: Uri) {
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+        treeUri = uri
+    }
+
+    // ---- what the home screen asks for ----
+
+    /** Text of every to-do note under `Todo/` (not the `_lists.md` bookkeeping). */
+    fun todoNotes(): List<String> =
+        markdownNames("Todo").filter { !it.startsWith("_") }.mapNotNull { readText("Todo/$it") }
+
+    /** Appends a to-do line to `Todo/To-do.md`, creating it the way Satchel does. */
+    fun addTodoLine(line: String): Boolean {
+        val rel = TodoFormat.NEW_TODO_PATH
+        val existing = readText(rel)
+        return if (existing == null) {
+            createNew(rel, "---\ntype: todo\n---\n\n$line\n", "add to-do")
+        } else {
+            val next = if (existing.endsWith("\n")) existing + line + "\n" else existing + "\n" + line + "\n"
+            writeExisting(rel, next, "add to-do", existing)
+        }
+    }
+
+    /** Drops a note into `Inbox/` as a capture, for Kula to sort. */
+    fun addNote(text: String): Boolean {
+        val now = OffsetDateTime.now()
+        val rel = CaptureFormat.captureRelPath(text, deviceTag, now)
+        return createNew(rel, CaptureFormat.captureNoteText(text, source = "calm-ports", now = now), "quick note")
+    }
+
+    // ---- storage access ----
+
+    private fun markdownNames(relDir: String): List<String> {
+        val tree = treeUri ?: return emptyList()
+        val dir = findChild(tree, relDir) ?: return emptyList()
+        val out = mutableListOf<String>()
+        app.contentResolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir)),
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+            null, null, null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(0) ?: continue
+                if (name.startsWith(".") || name.contains(".sync-conflict-")) continue
+                if (c.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                if (name.endsWith(".md", ignoreCase = true)) out += name
+            }
+        }
+        return out
+    }
+
+    fun readText(rel: String): String? {
+        val uri = uriFor(rel) ?: return null
+        return runCatching { app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+    }
+
+    /** Create only: refuses if the file already exists. */
+    private fun createNew(rel: String, text: String, reason: String): Boolean {
+        if (uriFor(rel) != null) return false
+        val tree = treeUri ?: return false
+        val parts = rel.split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return false
+        val parent = ensureDir(tree, parts.dropLast(1).joinToString("/")) ?: return false
+        val created = DocumentsContract.createDocument(app.contentResolver, parent, "text/markdown", parts.last()) ?: return false
+        app.contentResolver.openOutputStream(created, "w")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return false
+        recordJournal(Journal.Entry(path = rel, op = "create", reason = reason, before = null, after = text, created = true, tool = TOOL, device = deviceTag))
+        return true
+    }
+
+    private fun writeExisting(rel: String, text: String, reason: String, before: String): Boolean {
+        val uri = uriFor(rel) ?: return false
+        app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return false
+        recordJournal(Journal.Entry(path = rel, op = "edit", reason = reason, before = before, after = text, tool = TOOL, device = deviceTag))
+        return true
+    }
+
+    /** One journal line plus blobs. Never throws: history must not block the save. */
+    private fun recordJournal(entry: Journal.Entry): Boolean = runCatching {
+        val prepared = Journal.prepare(entry)
+        for ((blobRel, bytes) in prepared.blobRels) {
+            if (uriFor(blobRel) != null) continue
+            writeBytesCreate(blobRel, bytes) || return@runCatching false
+        }
+        appendText(prepared.dayRel, prepared.jsonLine + "\n")
+    }.getOrDefault(false)
+
+    private fun writeBytesCreate(rel: String, bytes: ByteArray): Boolean {
+        if (uriFor(rel) != null) return true
+        val tree = treeUri ?: return false
+        val parts = rel.split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return false
+        val parent = ensureDir(tree, parts.dropLast(1).joinToString("/")) ?: return false
+        val created = DocumentsContract.createDocument(app.contentResolver, parent, "application/octet-stream", parts.last()) ?: return false
+        app.contentResolver.openOutputStream(created, "w")?.use { it.write(bytes) } ?: return false
+        return true
+    }
+
+    private fun appendText(rel: String, chunk: String): Boolean {
+        val existing = uriFor(rel)
+        if (existing != null) {
+            val prev = app.contentResolver.openInputStream(existing)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            app.contentResolver.openOutputStream(existing, "wt")?.use { it.write((prev + chunk).toByteArray(Charsets.UTF_8)) } ?: return false
+            return true
+        }
+        return writeBytesCreate(rel, chunk.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun uriFor(rel: String): Uri? = treeUri?.let { findChild(it, rel) }
+
+    private fun root(tree: Uri): Uri =
+        DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+
+    private fun ensureDir(tree: Uri, rel: String): Uri? {
+        var parent = root(tree)
+        for (part in rel.split('/').filter { it.isNotEmpty() }) {
+            parent = childNamed(tree, parent, part)
+                ?: DocumentsContract.createDocument(app.contentResolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, part)
+                ?: return null
+        }
+        return parent
+    }
+
+    private fun findChild(tree: Uri, rel: String): Uri? {
+        var parent = root(tree)
+        for (part in rel.split('/').filter { it.isNotEmpty() }) parent = childNamed(tree, parent, part) ?: return null
+        return parent
+    }
+
+    private fun childNamed(tree: Uri, parent: Uri, name: String): Uri? {
+        app.contentResolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent)),
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1) == name) return DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+            }
+        }
+        return null
+    }
+
+    private companion object {
+        const val KEY = "tree_uri"
+        const val TOOL = "calm-ports"
+    }
+}

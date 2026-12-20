@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "calm-ports"
-include(":app", ":reader")
+include(":app", ":reader", ":kula")
