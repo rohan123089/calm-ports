@@ -9,13 +9,20 @@ The reading half is borrowed from [Sidekit](https://github.com/HarlenPostill/Sid
 
 ## Status
 
-Early. Only the borrowed reader is here, not yet built or run: the session that wrote it had no
-Android SDK. Next steps:
+Builds on GitHub Actions (reader tests pass, debug APK is attached to each run). **Not yet run on a
+phone.** What exists:
 
-1. Gradle project and an app module with a session-scoped accessibility service (idle = no events).
-2. A calm UI for the interpreted screens: black, text only, no badges, counts or reactions.
-3. A WhatsApp recipe for the chat list and a conversation, written from real screen dumps.
-4. Optional: notifications for "who messaged" without opening anything.
+- `reader/`: Sidekit's screen reading and interpretation (borrowed, see PARTS.md).
+- `app/`: a Compose app. A session-scoped accessibility service launches the real app, draws a
+  black, text-only screen over it (an accessibility overlay), and sends taps and typing back.
+  Home lists WhatsApp and WhatsApp Business.
+
+Next:
+
+1. Install the CI APK, switch on "Calm ports" in Accessibility, open WhatsApp from the list, and
+   see what the generic interpreter makes of it.
+2. Write a WhatsApp recipe from real screen dumps (an export button is not built yet).
+3. Optional: notifications for "who messaged" without opening anything.
 
 ## Rules
 
