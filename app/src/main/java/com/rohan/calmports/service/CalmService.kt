@@ -61,25 +61,79 @@ class CalmService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        session?.onEvent(event)
+        val s = session
+        if (s != null) s.onEvent(event) else if (swipeEnabled(this)) detectDrawer(event)
+    }
+
+    /** Re-applies what to listen for, after the swipe switch or a session changes. */
+    fun refresh() = listen(session != null)
+
+    // ---- Swipe up on the Pixel home screen opens Calm ports instead of the Pixel drawer ----
+
+    private var quietUntil = 0L
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun detectDrawer(event: AccessibilityEvent) {
+        if (event.packageName?.toString() != LAUNCHER) return
+        val now = System.currentTimeMillis()
+        if (now < quietUntil) return
+        val root = rootInActiveWindow ?: return
+        var open = false
+        try {
+            for (id in DRAWER_IDS) {
+                val hits = root.findAccessibilityNodeInfosByViewId("$LAUNCHER:id/$id") ?: continue
+                if (hits.any { it.isVisibleToUser }) { open = true; break }
+            }
+        } finally {
+            root.recycle()
+        }
+        if (!open) return
+        quietUntil = now + 2500   // never loop
+        performGlobalAction(GLOBAL_ACTION_HOME)   // closes the Pixel drawer, so Back from here lands on home
+        main.postDelayed({
+            runCatching {
+                startActivity(
+                    android.content.Intent(this, com.rohan.calmports.MainActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                )
+            }
+        }, 120)
     }
 
     override fun onInterrupt() = Unit
 
     private fun listen(on: Boolean) {
         val info = serviceInfo ?: return
-        info.eventTypes = if (on) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+        val swipe = swipeEnabled(this)
+        info.eventTypes = when {
+            on -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
                 AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
-        } else {
-            0
+            // Idle with the swipe switch on: watch only the Pixel launcher, only for its drawer opening.
+            swipe -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            else -> 0
         }
+        info.packageNames = if (!on && swipe) arrayOf(LAUNCHER) else null
         info.notificationTimeout = 80L
         info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         serviceInfo = info
     }
 
     companion object {
+        private const val LAUNCHER = "com.google.android.apps.nexuslauncher"
+
+        /** Ids the Pixel launcher gives its all-apps screen. Best known names; update here if a Pixel update renames them. */
+        private val DRAWER_IDS = listOf("apps_view", "apps_list_view", "search_container_all_apps")
+
+        private const val PREFS = "calm_service"
+
+        fun swipeEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("swipe", false)
+
+        fun setSwipe(context: Context, on: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("swipe", on).apply()
+            instance?.refresh()
+        }
+
         @Volatile var instance: CalmService? = null
             private set
 

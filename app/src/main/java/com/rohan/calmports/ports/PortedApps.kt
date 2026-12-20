@@ -40,7 +40,7 @@ object PortedApps {
 
     fun chosen(context: Context): List<PortedApp> {
         val picked = chosenPackages(context)
-        return launchable(context).filter { it.packageName in picked }
+        return launchable(context).filter { it.packageName in picked && !Safety.blocked(it.packageName) }
     }
 
     fun choose(context: Context, packageName: String, on: Boolean) {

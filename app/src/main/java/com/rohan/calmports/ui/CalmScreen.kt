@@ -31,7 +31,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rohan.calmports.reader.interpret.ActionSpec
@@ -206,6 +210,8 @@ private fun Row(block: Block, session: Session) {
                     onValueChange = { value = it; session.setText(block.key, it) },
                     textStyle = TextStyle(color = Calm.Text, fontSize = 18.sp),
                     cursorBrush = SolidColor(Calm.Text),
+                    visualTransformation = if (block.password) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = if (block.password) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
                         if (value.isEmpty()) Text(block.hint.orEmpty(), color = Calm.Quiet, fontSize = 18.sp)

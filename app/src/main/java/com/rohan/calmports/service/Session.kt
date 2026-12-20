@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ports.PortedApps
+import com.rohan.calmports.ports.Safety
 import com.rohan.calmports.reader.interpret.Block
 import com.rohan.calmports.reader.interpret.ButtonBlock
 import com.rohan.calmports.reader.interpret.FieldBlock
@@ -73,6 +74,10 @@ class Session(
     private val launchTimeout = Runnable { if (!shown) end() }
 
     fun start() {
+        if (Safety.blocked(app.packageName)) {
+            end()
+            return
+        }
         homePackages = homePackagesOf()
         overlay.show()
         val launch = service.packageManager.getLaunchIntentForPackage(app.packageName)
@@ -141,6 +146,11 @@ class Session(
             return null
         }
         if (!projecting) return null
+        // The app opened something sensitive (settings, a payment screen): show it as it is.
+        if (Safety.blocked(pkg)) {
+            main.post { if (projecting && !ended) showOriginal() }
+            return null
+        }
         val tree = reader.read(root) ?: return null
         val (w, h) = overlay.screenSize
         val snapshot = WindowSnapshot(pkg, target.title?.toString(), tree, w, h)
