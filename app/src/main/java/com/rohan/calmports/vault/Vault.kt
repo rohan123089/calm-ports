@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.kula.Journal
+import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.read.ReadList
@@ -27,7 +28,17 @@ class Vault(private val app: Context) {
     /** Short name for journal lines and capture file names. */
     private val deviceTag: String get() = "calm-ports"
 
-    fun hasVault(): Boolean = treeUri != null
+    fun vaultStatus(): VaultStatus {
+        val uri = treeUri ?: return VaultStatus.Missing
+        val hasPerm = runCatching {
+            app.contentResolver.persistedUriPermissions.any {
+                it.uri == uri && it.isReadPermission && it.isWritePermission
+            }
+        }.getOrDefault(false)
+        return if (hasPerm) VaultStatus.Connected else VaultStatus.PermissionLost
+    }
+
+    fun hasVault(): Boolean = vaultStatus() == VaultStatus.Connected
 
     fun remember(uri: Uri) {
         runCatching {
@@ -38,31 +49,101 @@ class Vault(private val app: Context) {
         treeUri = uri
     }
 
-    // ---- what the home screen asks for ----
-
-    /** Text of every to-do note under `Todo/` (not the `_lists.md` bookkeeping). */
-    fun todoNotes(): List<Pair<String, String>> =
-        markdownNames("Todo").filter { !it.startsWith("_") }.mapNotNull { name -> readText("Todo/$name")?.let { "Todo/$name" to it } }
-
-    /**
-     * Ticks the open to-do whose line text is [raw]. False if the note changed so that the line can no longer
-     * be found exactly once; nothing is written then.
-     */
-    fun tickTodo(rel: String, raw: String): Boolean {
-        val before = readText(rel) ?: return false
-        val after = TodoFormat.tickByText(before, raw) ?: return false
-        return writeExisting(rel, after, "tick to-do", before)
+    fun disconnect() {
+        val uri = treeUri
+        if (uri != null) {
+            runCatching {
+                app.contentResolver.releasePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+        }
+        treeUri = null
     }
 
+    // ---- what the home screen asks for ----
+
+    /** Every to-do note under `Todo/` (not the `_lists.md` bookkeeping), with its SafeEdit snapshot. */
+    fun todoFiles(): List<VaultTodoFile> =
+        markdownNames("Todo")
+            .filter { !it.startsWith("_") }
+            .mapNotNull { name ->
+                val rel = "Todo/$name"
+                readText(rel)?.let { text -> VaultTodoFile(rel, text, SafeEdit.Snapshot(text)) }
+            }
+
+    /** Text of every to-do note under `Todo/` (not the `_lists.md` bookkeeping). */
+    fun todoNotes(): List<String> = todoFiles().map { it.text }
+
+    /** List definitions from `Todo/_lists.md`, falling back to Kula's starter lists. */
+    fun todoLists(): TodoFormat.ListsState =
+        TodoFormat.parseListsState(readText(TodoFormat.LISTS_PATH).orEmpty())
+
+    /** Most recent captures under `Inbox/`, newest first by filename stem. */
+    fun recentCaptures(limit: Int = 30): List<VaultCapture> =
+        markdownNames("Inbox")
+            .filter { !it.startsWith("_") }
+            .sortedByDescending { if (it.endsWith(".md", ignoreCase = true)) it.dropLast(3) else it }
+            .take(limit)
+            .mapNotNull { name ->
+                val rel = "Inbox/$name"
+                readText(rel)?.let { text -> VaultCapture(rel, CaptureFormat.parseCaptureItem(text, rel)) }
+            }
+
     /** Appends a to-do line to `Todo/To-do.md`, creating it the way Satchel does. */
-    fun addTodoLine(line: String): Boolean {
-        val rel = TodoFormat.NEW_TODO_PATH
-        val existing = readText(rel)
-        return if (existing == null) {
-            createNew(rel, "---\ntype: todo\n---\n\n$line\n", "add to-do")
-        } else {
-            val next = if (existing.endsWith("\n")) existing + line + "\n" else existing + "\n" + line + "\n"
-            writeExisting(rel, next, "add to-do", existing)
+    fun addTodoLineResult(line: String): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        synchronized(writeLock) {
+            val rel = TodoFormat.NEW_TODO_PATH
+            val existing = readText(rel)
+            return if (existing == null) {
+                if (createNew(rel, VaultLogic.appendLineSafely(null, line), "add to-do")) {
+                    SaveResult.Saved
+                } else {
+                    SaveResult.IoError("Could not create to-do note")
+                }
+            } else {
+                writeExistingWithSafeEdit(rel, SafeEdit.Snapshot(existing), "add to-do") { cur ->
+                    VaultLogic.appendLineSafely(cur, line)
+                }
+            }
+        }
+    }
+
+    fun addTodoLine(line: String): Boolean = addTodoLineResult(line) == SaveResult.Saved
+
+    /** Marks the matching open task in [rel] as done using SafeEdit conflict checks. */
+    fun tickTodo(rel: String, expected: SafeEdit.Snapshot, matchText: String): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        return writeExistingWithSafeEdit(rel, expected, "tick to-do") { cur ->
+            TodoFormat.tickByText(cur, matchText)
+        }
+    }
+
+    /** Sets (or clears) the due date on the matching open task in [rel] using SafeEdit conflict checks. */
+    fun rescheduleTodo(rel: String, expected: SafeEdit.Snapshot, matchText: String, newDue: String): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        return writeExistingWithSafeEdit(rel, expected, "reschedule to-do") { cur ->
+            TodoFormat.setDueByText(cur, matchText, newDue)
+        }
+    }
+
+    private fun writeExistingWithSafeEdit(
+        rel: String,
+        expected: SafeEdit.Snapshot,
+        reason: String,
+        transform: (String) -> String?,
+    ): SaveResult = synchronized(writeLock) {
+        val current = readText(rel) ?: return SaveResult.Conflict
+        when (val result = SafeEdit.apply(expected, current, transform)) {
+            is SafeEdit.Result.Written ->
+                if (writeExisting(rel, result.text, reason, current)) {
+                    SaveResult.Saved
+                } else {
+                    SaveResult.IoError("Write failed")
+                }
+            SafeEdit.Result.ChangedOnOtherDevice -> SaveResult.Conflict
+            SafeEdit.Result.TransformMissed -> SaveResult.Conflict
         }
     }
 
@@ -70,17 +151,30 @@ class Vault(private val app: Context) {
      * Kula's capture: one new file in `Inbox/`, never touching an existing one. The kind (note, link, list)
      * is guessed the way Kula guesses it; [why] is the "why I kept it" line.
      */
-    fun addCapture(text: String, why: String = "", source: String = "calm-ports"): Boolean {
+    fun addCaptureResult(
+        text: String,
+        why: String = "",
+        source: String = "calm-ports",
+        labels: List<String> = emptyList(),
+    ): SaveResult {
         val body = text.trim()
-        if (body.isEmpty()) return false
+        if (body.isEmpty()) return SaveResult.IoError("Nothing to save")
+        statusErrorOrNull()?.let { return it }
         val now = OffsetDateTime.now()
-        val kind = CaptureFormat.guessKind(body)
-        val rel = CaptureFormat.captureRelPath(body, deviceTag, now)
-        val note = CaptureFormat.captureNoteText(
-            body, source = source, kind = kind, url = CaptureFormat.extractUrl(body), why = why, now = now,
-        )
-        return createNew(rel, note, "quick capture")
+        val (_, note) = VaultLogic.captureNoteWithBody(body, why, source, labels, now)
+        val baseRel = CaptureFormat.captureRelPath(body, deviceTag, now)
+        return synchronized(writeLock) {
+            val rel = VaultLogic.uniqueRelPath(baseRel) { uriFor(it) != null }
+            if (createNew(rel, note, "quick capture")) {
+                SaveResult.Saved
+            } else {
+                SaveResult.IoError("Could not create capture")
+            }
+        }
     }
+
+    fun addCapture(text: String, why: String = "", source: String = "calm-ports"): Boolean =
+        addCaptureResult(text, why, source) == SaveResult.Saved
 
     fun addNote(text: String): Boolean = addCapture(text)
 
@@ -95,7 +189,7 @@ class Vault(private val app: Context) {
     }
 
     /** Copies a shared or picked file into the vault and lists it. */
-    fun addFileToRead(source: Uri): Boolean = synchronized(LOCK) {
+    fun addFileToRead(source: Uri): Boolean = synchronized(writeLock) {
         // Only content handed over by another app: a file:// path could point at this app's own private files.
         if (source.scheme != "content") return false
         val tree = treeUri ?: return false
@@ -127,7 +221,7 @@ class Vault(private val app: Context) {
     /** A dropped file, for opening in another app. */
     fun fileUri(rel: String): Uri? = uriFor(rel)
 
-    private fun changeReadList(reason: String, change: (String?) -> String?): Boolean = synchronized(LOCK) {
+    private fun changeReadList(reason: String, change: (String?) -> String?): Boolean = synchronized(writeLock) {
         runCatching {
             val existing = readText(ReadList.PATH)
             val next = change(existing) ?: return@runCatching false
@@ -145,6 +239,12 @@ class Vault(private val app: Context) {
             if (c.moveToFirst()) c.getString(0) else null
         }
     }.getOrNull()
+
+    private fun statusErrorOrNull(): SaveResult? = when (vaultStatus()) {
+        VaultStatus.Connected -> null
+        VaultStatus.Missing -> SaveResult.NoVault
+        VaultStatus.PermissionLost -> SaveResult.PermissionLost
+    }
 
     // ---- storage access ----
 
@@ -173,34 +273,36 @@ class Vault(private val app: Context) {
     }
 
     /** Create only: refuses if the file already exists. */
-    private fun createNew(rel: String, text: String, reason: String): Boolean {
-        if (uriFor(rel) != null) return false
-        val tree = treeUri ?: return false
+    private fun createNew(rel: String, text: String, reason: String): Boolean = runCatching {
+        if (uriFor(rel) != null) return@runCatching false
+        val tree = treeUri ?: return@runCatching false
         val parts = rel.split('/').filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return false
-        val parent = ensureDir(tree, parts.dropLast(1).joinToString("/")) ?: return false
-        val created = DocumentsContract.createDocument(app.contentResolver, parent, "text/markdown", parts.last()) ?: return false
-        app.contentResolver.openOutputStream(created, "w")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return false
+        if (parts.isEmpty()) return@runCatching false
+        val parent = ensureDir(tree, parts.dropLast(1).joinToString("/")) ?: return@runCatching false
+        val created = DocumentsContract.createDocument(app.contentResolver, parent, "text/markdown", parts.last()) ?: return@runCatching false
+        app.contentResolver.openOutputStream(created, "w")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "create", reason = reason, before = null, after = text, created = true, tool = TOOL, device = deviceTag))
-        return true
-    }
+        true
+    }.getOrDefault(false)
 
-    private fun writeExisting(rel: String, text: String, reason: String, before: String): Boolean {
-        val uri = uriFor(rel) ?: return false
-        app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return false
+    private fun writeExisting(rel: String, text: String, reason: String, before: String): Boolean = runCatching {
+        val uri = uriFor(rel) ?: return@runCatching false
+        app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "edit", reason = reason, before = before, after = text, tool = TOOL, device = deviceTag))
-        return true
-    }
+        true
+    }.getOrDefault(false)
 
     /** One journal line plus blobs. Never throws: history must not block the save. */
-    private fun recordJournal(entry: Journal.Entry): Boolean = runCatching {
-        val prepared = Journal.prepare(entry)
-        for ((blobRel, bytes) in prepared.blobRels) {
-            if (uriFor(blobRel) != null) continue
-            writeBytesCreate(blobRel, bytes) || return@runCatching false
-        }
-        appendText(prepared.dayRel, prepared.jsonLine + "\n")
-    }.getOrDefault(false)
+    private fun recordJournal(entry: Journal.Entry): Boolean = synchronized(journalLock) {
+        runCatching {
+            val prepared = Journal.prepare(entry)
+            for ((blobRel, bytes) in prepared.blobRels) {
+                if (uriFor(blobRel) != null) continue
+                writeBytesCreate(blobRel, bytes) || return@runCatching false
+            }
+            appendText(prepared.dayRel, prepared.jsonLine + "\n")
+        }.getOrDefault(false)
+    }
 
     private fun writeBytesCreate(rel: String, bytes: ByteArray): Boolean {
         if (uriFor(rel) != null) return true
@@ -213,14 +315,14 @@ class Vault(private val app: Context) {
         return true
     }
 
-    private fun appendText(rel: String, chunk: String): Boolean {
+    private fun appendText(rel: String, chunk: String): Boolean = synchronized(journalLock) {
         val existing = uriFor(rel)
         if (existing != null) {
             val prev = app.contentResolver.openInputStream(existing)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            app.contentResolver.openOutputStream(existing, "wt")?.use { it.write((prev + chunk).toByteArray(Charsets.UTF_8)) } ?: return false
-            return true
+            app.contentResolver.openOutputStream(existing, "wt")?.use { it.write((prev + chunk).toByteArray(Charsets.UTF_8)) } ?: return@synchronized false
+            return@synchronized true
         }
-        return writeBytesCreate(rel, chunk.toByteArray(Charsets.UTF_8))
+        writeBytesCreate(rel, chunk.toByteArray(Charsets.UTF_8))
     }
 
     private fun uriFor(rel: String): Uri? = treeUri?.let { findChild(it, rel) }
@@ -260,6 +362,8 @@ class Vault(private val app: Context) {
     private companion object {
         const val KEY = "tree_uri"
         const val TOOL = "calm-ports"
-        val LOCK = Any()
+        // Shared by every Vault: capture, To read and the home screen each make their own.
+        val writeLock = Any()
+        val journalLock = Any()
     }
 }

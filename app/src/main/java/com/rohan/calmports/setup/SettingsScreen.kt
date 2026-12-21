@@ -30,6 +30,8 @@ fun SettingsContent(
     onInboxApps: () -> Unit,
     onModes: () -> Unit,
     onSwipe: () -> Unit,
+    kulaConnected: Boolean = false,
+    onDisconnectKula: () -> Unit = {},
 ) {
     Screen {
         Header("Settings", onBack = onBack)
@@ -38,6 +40,9 @@ fun SettingsContent(
         ListRow("Apps on Home", detail = "Order and remove", onClick = onHomeApps)
         ListRow("Inbox apps", detail = "Whose notifications are listed", onClick = onInboxApps)
         ListRow("Modes and Seal", detail = "Pauses, limits, grayscale", onClick = onModes)
+        if (kulaConnected) {
+            ListRow("Disconnect Kula folder", detail = "Choose another in Setup", onClick = onDisconnectKula)
+        }
         CheckRow(
             "Swipe up on the Pixel home screen opens this",
             swipeOn,

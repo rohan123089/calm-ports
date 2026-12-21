@@ -49,6 +49,7 @@ import com.rohan.calmports.inbox.InboxLogic
 import com.rohan.calmports.inbox.InboxPrefs
 import com.rohan.calmports.inbox.InboxScreen
 import com.rohan.calmports.inbox.dial
+import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.modes.FrictionGate
 import com.rohan.calmports.modes.ModeEngine
@@ -69,7 +70,10 @@ import com.rohan.calmports.setup.SettingsContent
 import com.rohan.calmports.setup.SetupScreen
 import com.rohan.calmports.setup.doneSteps
 import com.rohan.calmports.ui.CalmTheme
+import com.rohan.calmports.vault.SaveResult
 import com.rohan.calmports.vault.Vault
+import com.rohan.calmports.vault.VaultStatus
+import com.rohan.calmports.ui.KulaInboxScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,7 +83,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, InboxApps, ToRead }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, InboxApps, ToRead, KulaInbox }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -178,10 +182,13 @@ class MainActivity : ComponentActivity() {
                     onInboxApps = { push(Page.InboxApps) },
                     onModes = { push(Page.Modes) },
                     onSwipe = { CalmService.setSwipe(this, !swipe); refresh++ },
+                    kulaConnected = remember(refresh) { vault.hasVault() },
+                    onDisconnectKula = { vault.disconnect(); refresh++ },
                 )
             }
             Page.Modes -> ModesScreen(onClose = ::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
+            Page.KulaInbox -> KulaInboxScreen(vault, onClose = ::pop)
             Page.HomeApps -> HomeAppsContent(
                 apps = favorites.mapNotNull { byPackage[it] },
                 onBack = ::pop,
@@ -281,6 +288,7 @@ class MainActivity : ComponentActivity() {
                 groups = data?.agenda.orEmpty(),
                 calendarGranted = data?.calendarGranted ?: true,
                 vaultConnected = data?.vaultConnected ?: true,
+                vaultLost = data?.vaultStatus == VaultStatus.PermissionLost,
                 notice = notice,
             ),
             object : CalendarActions {
@@ -295,10 +303,18 @@ class MainActivity : ComponentActivity() {
                 }
                 override fun allowCalendar() = permission.launch(android.Manifest.permission.READ_CALENDAR)
                 override fun connectKula() = folder.launch(null)
-                override fun tick(todo: AgendaItem) {
+                override fun tick(todo: AgendaItem) = edit(todo) { vault.tickTodo(todo.sourceRel, it, todo.rawTaskText) }
+                override fun reschedule(todo: AgendaItem, newDue: String) =
+                    edit(todo) { vault.rescheduleTodo(todo.sourceRel, it, todo.rawTaskText, newDue) }
+
+                /** Writes only if the note is still as it was when the list was read. */
+                private fun edit(todo: AgendaItem, write: (SafeEdit.Snapshot) -> SaveResult) {
+                    val snapshot = data?.todoSnapshots?.get(todo.sourceRel)
                     lifecycleScope.launch {
-                        val ok = withContext(Dispatchers.IO) { runCatching { vault.tickTodo(todo.notePath, todo.raw) }.getOrDefault(false) }
-                        notice = if (ok) "" else "That note changed. The list has been reloaded."
+                        val result = if (snapshot == null) SaveResult.Conflict else withContext(Dispatchers.IO) {
+                            runCatching { write(snapshot) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                        }
+                        notice = saveNotice(result, saved = "")
                         refresh++
                     }
                 }
@@ -326,6 +342,7 @@ class MainActivity : ComponentActivity() {
                 override fun query(text: String) { query = text; notice = "" }
                 override fun open(app: PortedApp) = this@MainActivity.open(app)
                 override fun settings() = push(Page.Settings)
+                override fun kulaInbox() = push(Page.KulaInbox)
                 override fun canBeCalm(app: PortedApp) = !Safety.blocked(app.packageName)
                 override fun toggleHome(app: PortedApp) {
                     Favorites.save(this@MainActivity, Favorites.toggle(favorites, app.packageName))
@@ -343,23 +360,31 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     lifecycleScope.launch {
-                        val ok = withContext(Dispatchers.IO) {
+                        val result = withContext(Dispatchers.IO) {
                             runCatching {
                                 when (a) {
-                                    is QuickAction.Todo -> vault.addTodoLine(a.line())
-                                    is QuickAction.Note -> vault.addNote(a.text)
-                                    is QuickAction.Read -> vault.addToRead(a.text)
-                                    is QuickAction.Assistant -> false
+                                    is QuickAction.Todo -> vault.addTodoLineResult(a.line())
+                                    is QuickAction.Note -> vault.addCaptureResult(a.text)
+                                    is QuickAction.Read -> if (vault.addToRead(a.text)) SaveResult.Saved else SaveResult.IoError()
+                                    is QuickAction.Assistant -> SaveResult.IoError()
                                 }
-                            }.getOrDefault(false)
+                            }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
                         }
-                        if (ok) query = ""
-                        notice = if (ok) "Saved to Kula" else "Could not save. Choose your Kula folder in Setup."
+                        if (result == SaveResult.Saved) query = ""
+                        notice = saveNotice(result, saved = "Saved to Kula")
                         refresh++
                     }
                 }
             },
         )
+    }
+
+    private fun saveNotice(result: SaveResult, saved: String): String = when (result) {
+        SaveResult.Saved -> saved
+        SaveResult.NoVault -> "Choose your Kula folder in Setup."
+        SaveResult.PermissionLost -> "Kula folder permission was lost. Choose it again in Setup."
+        SaveResult.Conflict -> "That note changed in Kula. Reloaded; try again."
+        is SaveResult.IoError -> "Could not save to Kula." + if (result.message.isNotBlank()) " (${result.message})" else ""
     }
 
     private fun openFromInbox(item: InboxItem, byPackage: Map<String, PortedApp>) {

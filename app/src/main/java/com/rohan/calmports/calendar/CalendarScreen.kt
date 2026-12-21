@@ -19,6 +19,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -51,11 +58,14 @@ data class CalendarUi(
     val calendarGranted: Boolean = true,
     val vaultConnected: Boolean = true,
     val notice: String = "",
+    val vaultLost: Boolean = false,
 )
 
 interface CalendarActions {
     fun open(event: AgendaItem) {}
     fun tick(todo: AgendaItem) {}
+    /** [newDue] is yyyy-MM-dd, or empty to take the day off. */
+    fun reschedule(todo: AgendaItem, newDue: String) {}
     fun newEvent() {}
     fun openApp() {}
     fun allowCalendar() {}
@@ -80,6 +90,7 @@ fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
     val scope = rememberCoroutineScope()
     val leading = listOf(!ui.calendarGranted, !ui.vaultConnected, ui.notice.isNotEmpty()).count { it }
     val indexes = sectionIndexes(ui.groups, leading)
+    var moving by remember { mutableStateOf<AgendaItem?>(null) }
     Screen {
         Header("Calendar") { Action("New event", actions::newEvent) }
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -105,12 +116,18 @@ fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
         Rule()
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
             if (!ui.calendarGranted) item(key = "calendar") { ListRow("Allow calendar access", onClick = actions::allowCalendar) }
-            if (!ui.vaultConnected) item(key = "kula") { ListRow("Connect your Kula folder", onClick = actions::connectKula) }
+            if (!ui.vaultConnected) item(key = "kula") { ListRow(
+                    if (ui.vaultLost) "Reconnect your Kula folder (permission was lost)" else "Connect your Kula folder",
+                    onClick = actions::connectKula,
+                ) }
             if (ui.notice.isNotEmpty()) item(key = "notice") { Note(ui.notice) }
             ui.groups.forEachIndexed { g, group ->
                 item(key = "g$g") { SectionLabel(group.label) }
                 group.items.forEachIndexed { i, entry ->
-                    item(key = "g$g-$i") { AgendaRow(entry, group.label == "Overdue", actions) }
+                    item(key = "g$g-$i") {
+                        AgendaRow(entry, group.label == "Overdue", actions) { moving = if (moving == entry) null else entry }
+                        if (moving == entry) MoveRow(ui.today) { due -> moving = null; actions.reschedule(entry, due) }
+                    }
                 }
             }
             if (ui.groups.isEmpty()) item(key = "empty") { ListRow("Nothing in the next two weeks.", color = Calm.Quiet) }
@@ -121,7 +138,7 @@ fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
 }
 
 @Composable
-private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActions) {
+private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActions, move: () -> Unit) {
     val isEvent = item.kind == Kind.Event
     val detail = listOfNotNull(
         if (isEvent) item.endTime.ifEmpty { null }?.let { "until $it" } else item.time.ifEmpty { null },
@@ -131,7 +148,7 @@ private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActio
         item.title,
         detail = detail,
         color = if (overdue) Calm.Quiet else Calm.Text,
-        onClick = if (isEvent) ({ actions.open(item) }) else null,
+        onClick = if (isEvent) ({ actions.open(item) }) else move,
         leading = {
             Box(
                 Modifier.width(56.dp).heightIn(min = Space.Touch)
@@ -143,6 +160,17 @@ private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActio
             }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MoveRow(today: LocalDate, to: (String) -> Unit) {
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Action("Today", { to(today.toString()) })
+        Action("Tomorrow", { to(today.plusDays(1).toString()) })
+        Action("+1 week", { to(today.plusDays(7).toString()) })
+        Action("No day", { to("") }, color = Calm.Quiet)
+    }
 }
 
 /** Hand-offs to the phone's calendar app. Calm ports itself never writes to a calendar. */

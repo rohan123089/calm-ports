@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import com.rohan.calmports.read.ReadList
 import com.rohan.calmports.ui.SectionLabel
+import com.rohan.calmports.vault.SaveResult
 import com.rohan.calmports.vault.Vault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -83,6 +84,7 @@ interface InboxActions {
     /** Returns the line to show under the reply box, and whether the text was sent. */
     fun reply(item: InboxItem, text: String): Pair<String, Boolean> = "" to false
     fun saveLink(url: String) {}
+    fun saveToKula(thread: InboxThread) {}
     fun toRead() {}
     fun allowAccess() {}
 }
@@ -165,6 +167,22 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, onOpen: (InboxItem) -> Unit) {
             scope.launch {
                 val ok = withContext(Dispatchers.IO) { runCatching { vault.addToRead(url) }.getOrDefault(false) }
                 notice = if (ok) "Added to To read." else "Could not save. Choose your Kula folder in Setup."
+            }
+        }
+        override fun saveToKula(thread: InboxThread) {
+            val apps = thread.items.joinToString { InboxLogic.sourceLabel(it.kind, appLabel(context, it.packageName)) }
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        vault.addCaptureResult("Follow up: ${thread.who} ($apps)", source = "calm-ports-inbox")
+                    }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                }
+                notice = when (result) {
+                    SaveResult.Saved -> "Saved to Kula: follow up with ${thread.who}."
+                    SaveResult.NoVault -> "Choose your Kula folder in Setup first."
+                    SaveResult.PermissionLost -> "Kula folder permission was lost. Choose it again in Setup."
+                    SaveResult.Conflict, is SaveResult.IoError -> "Could not save to Kula."
+                }
             }
         }
         override fun toRead() = onToRead()
@@ -315,6 +333,7 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
             }
             Action(if (flagged) "Unflag" else "Flag", { actions.flag(thread) })
             Action("Clear", { actions.clear(listOf(thread)) })
+            Action("Save to Kula", { actions.saveToKula(thread) })
             if (thread.section == Section.Later) {
                 Action("Bring back", { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil - key)) })
             } else {

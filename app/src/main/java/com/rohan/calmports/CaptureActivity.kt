@@ -39,7 +39,10 @@ import androidx.lifecycle.lifecycleScope
 import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.CalmTheme
+import com.rohan.calmports.vault.SaveResult
 import com.rohan.calmports.vault.Vault
+import com.rohan.calmports.vault.VaultLogic
+import com.rohan.calmports.vault.VaultStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,10 +69,15 @@ class CaptureActivity : ComponentActivity() {
                 val vault = remember { Vault(applicationContext) }
                 var text by remember { mutableStateOf(shared) }
                 var why by remember { mutableStateOf("") }
+                var labels by remember { mutableStateOf("") }
                 var status by remember { mutableStateOf("") }
-                var connected by remember { mutableStateOf(vault.hasVault()) }
+                var vaultStatus by remember { mutableStateOf(vault.vaultStatus()) }
                 val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-                    if (uri != null) { vault.remember(uri); connected = true; status = "" }
+                    if (uri != null) {
+                        vault.remember(uri)
+                        vaultStatus = vault.vaultStatus()
+                        status = ""
+                    }
                 }
                 var spoken by remember { mutableStateOf(false) }
                 fun heard(said: String) {
@@ -96,9 +104,31 @@ class CaptureActivity : ComponentActivity() {
                 fun save() {
                     val body = text
                     if (body.isBlank()) { status = "Nothing to save yet"; return }
+                    val source = if (fromShare) "calm-ports-share" else if (spoken) "calm-ports-voice" else "calm-ports"
+                    val parsedLabels = VaultLogic.parseLabels(labels)
                     lifecycleScope.launch {
-                        val ok = withContext(Dispatchers.IO) { runCatching { vault.addCapture(body, why.trim(), if (fromShare) "calm-ports-share" else if (spoken) "calm-ports-voice" else "calm-ports") }.getOrDefault(false) }
-                        if (ok) finish() else status = "Could not save. Is the Kula folder chosen?"
+                        val r = withContext(Dispatchers.IO) {
+                            runCatching {
+                                vault.addCaptureResult(body, why.trim(), source, parsedLabels)
+                            }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                        }
+                        when (r) {
+                            SaveResult.Saved -> finish()
+                            SaveResult.NoVault -> {
+                                vaultStatus = VaultStatus.Missing
+                                status = "Choose your Kula folder first."
+                            }
+                            SaveResult.PermissionLost -> {
+                                vaultStatus = VaultStatus.PermissionLost
+                                status = "Kula folder permission was lost. Reconnect below."
+                            }
+                            SaveResult.Conflict -> {
+                                status = "Conflict saving capture. Try again."
+                            }
+                            is SaveResult.IoError -> {
+                                status = if (r.message.isNotBlank()) "Could not save: ${r.message}" else "Could not save to Kula."
+                            }
+                        }
                     }
                 }
                 Column(
@@ -136,7 +166,27 @@ class CaptureActivity : ComponentActivity() {
                             inner()
                         },
                     )
-                    if (!connected) Text("Choose your Kula folder", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { folder.launch(null) }.padding(vertical = 8.dp))
+                    HorizontalDivider(color = Calm.Line)
+                    BasicTextField(
+                        value = labels,
+                        onValueChange = { labels = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Calm.Text, fontSize = 16.sp),
+                        cursorBrush = SolidColor(Calm.Text),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            if (labels.isEmpty()) Text("Labels (comma separated, optional)", color = Calm.Quiet, fontSize = 16.sp)
+                            inner()
+                        },
+                    )
+                    if (vaultStatus != VaultStatus.Connected) {
+                        val prompt = if (vaultStatus == VaultStatus.PermissionLost) {
+                            "Reconnect your Kula folder (permission was lost)"
+                        } else {
+                            "Choose your Kula folder"
+                        }
+                        Text(prompt, color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { folder.launch(null) }.padding(vertical = 8.dp))
+                    }
                     if (status.isNotEmpty()) Text(status, color = Calm.Quiet, fontSize = 14.sp)
                 }
             }

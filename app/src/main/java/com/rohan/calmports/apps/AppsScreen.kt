@@ -53,6 +53,7 @@ interface AppsActions {
     fun toggleCalm(app: PortedApp) {}
     fun canBeCalm(app: PortedApp): Boolean = true
     fun settings() {}
+    fun kulaInbox() {}
 }
 
 fun AppsUi.shown(): List<PortedApp> =
@@ -107,6 +108,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             if (ui.query.isBlank()) item(key = "settings") {
                 Rule()
                 Note("Long-press an app to put it on Home or open it calmly.")
+                ListRow("Kula inbox", color = Calm.Quiet, onClick = actions::kulaInbox)
                 ListRow("Settings", color = Calm.Quiet, onClick = actions::settings)
             }
         }

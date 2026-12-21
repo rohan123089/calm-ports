@@ -33,9 +33,9 @@ data class AgendaItem(
     val eventId: Long = 0,
     val startMs: Long = 0,
     val endMs: Long = 0,
-    /** For to-dos: the note it lives in and its line text, so it can be ticked. */
-    val notePath: String = "",
-    val raw: String = "",
+    /** For to-dos: the note it lives in and its line text, so it can be edited. */
+    val sourceRel: String = "",
+    val rawTaskText: String = "",
 )
 
 data class AgendaGroup(val label: String, val items: List<AgendaItem>)
@@ -82,14 +82,14 @@ object Agenda {
 
     /** Open to-dos with a day, overdue up to the horizon. Undated to-dos stay in Kula. */
     fun fromTodoNotes(noteTexts: List<String>, today: LocalDate): List<AgendaItem> =
-        fromTodoFiles(noteTexts.map { "" to it }, today)
+        fromTodoNotesWithSource(noteTexts.map { "" to it }, today)
 
-    /** Like [fromTodoNotes], remembering which note (path, text) each to-do came from. */
-    fun fromTodoFiles(notes: List<Pair<String, String>>, today: LocalDate): List<AgendaItem> {
+    /** Like [fromTodoNotes], keeping each note's relative path and raw task line text for editing. */
+    fun fromTodoNotesWithSource(notes: List<Pair<String, String>>, today: LocalDate): List<AgendaItem> {
         val todayStr = TodoFormat.today(today)
         val last = TodoFormat.addDays(todayStr, HORIZON_DAYS)
         val out = mutableListOf<AgendaItem>()
-        for ((path, text) in notes) {
+        for ((rel, text) in notes) {
             for (t in TodoFormat.listTasks(text)) {
                 if (t.done) continue
                 val parsed = TodoFormat.parseTaskText(t.text)
@@ -98,8 +98,13 @@ object Agenda {
                 val title = parsed.title.replace(AT, "").replace(CAL, "").replace(Regex("""\s{2,}"""), " ").trim()
                 if (title.isEmpty()) continue
                 out += AgendaItem(
-                    parsed.due, at, title, Kind.Todo, hasCalendarLink = CAL.containsMatchIn(t.text),
-                    notePath = path, raw = t.text,
+                    day = parsed.due,
+                    time = at,
+                    title = title,
+                    kind = Kind.Todo,
+                    hasCalendarLink = CAL.containsMatchIn(t.text),
+                    sourceRel = rel,
+                    rawTaskText = t.text,
                 )
             }
         }
