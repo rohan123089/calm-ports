@@ -1,0 +1,9 @@
+{"package":"com.android.settings","screen":"com.android.settings.Settings","root":{"class":"android.widget.FrameLayout","bounds":"0,0,1080,2400","children":[
+ {"class":"android.widget.TextView","id":"com.android.settings:id/action_bar_title","text":"Display","bounds":"0,0,1080,150"},
+ {"class":"androidx.recyclerview.widget.RecyclerView","id":"com.android.settings:id/recycler_view","bounds":"0,150,1080,2400","flags":"scroll,collection","children":[
+  {"class":"android.widget.LinearLayout","bounds":"0,150,1080,350","flags":"click","children":[
+   {"class":"android.widget.TextView","id":"android:id/title","text":"Brightness level","bounds":"0,150,1080,230"},
+   {"class":"android.widget.TextView","id":"android:id/summary","text":"On","bounds":"0,230,1080,310"}]},
+  {"class":"android.widget.LinearLayout","bounds":"0,350,1080,550","flags":"click","children":[
+   {"class":"android.widget.TextView","id":"android:id/title","text":"Dark theme","bounds":"0,350,1080,430"},
+   {"class":"android.widget.TextView","id":"android:id/summary","text":"Off","bounds":"0,430,1080,510"}]}]}]}}

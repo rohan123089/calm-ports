@@ -1,0 +1,1 @@
+{"recipeFile":"preference-list.json","recipeName":"Android settings","minRows":2,"requiredRowTitles":["Brightness level","Dark theme"],"secondaryPattern":"^(On|Off)$","forbiddenTexts":["Not a real text"]}

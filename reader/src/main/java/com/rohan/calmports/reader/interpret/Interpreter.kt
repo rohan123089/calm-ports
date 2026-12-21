@@ -1,6 +1,8 @@
 // Borrowed from HarlenPostill/Sidekit (MIT), commit d0d3fd33ca74c24cd0cb6a04a5145fcd385387c6,
 // app/src/main/java/hrln/interactive/sidekit/apps/sideport/interpret/Interpreter.kt
-// Changed: package renamed to com.rohan.calmports.reader. See PARTS.md.
+// Changed: package renamed to com.rohan.calmports.reader. Generic-baseline hardening for recipe-less apps:
+// ad/sponsored subtrees dropped, nested clickables no longer duplicate tabs/toolbar options, icon-only
+// controls no longer leak into row text, engagement-bar rows become text cards. See PARTS.md.
 package com.rohan.calmports.reader.interpret
 
 import com.rohan.calmports.reader.model.IntRect
@@ -35,8 +37,7 @@ object Interpreter {
     private const val MAX_LARGE_TITLE = 32
 
     fun interpret(snapshot: WindowSnapshot, recipe: Recipe? = null): ScreenModel {
-        val root = if (recipe == null || recipe.hide.isEmpty()) snapshot.root
-        else snapshot.root.pruned { node -> recipe.hide.any { it.matches(node) } }
+        val root = snapshot.root.pruned { node -> isAdNode(node) || (recipe != null && recipe.hide.any { it.matches(node) }) }
         return Pass(snapshot, root, recipe).run()
     }
 
@@ -49,6 +50,17 @@ object Interpreter {
             COMMIT.any { l == it || l.startsWith("$it ") } -> Tone.Secondary
             else -> Tone.Primary
         }
+    }
+
+    private val AD_TOKENS = setOf("ad", "ads", "advert", "advertisement", "adview", "sponsored")
+    private val CAMEL = Regex("(?<=[a-z0-9])(?=[A-Z])")
+    private val SPONSORED_TEXT = setOf("sponsored", "advertisement", "promoted")
+
+    /** Banner and native ad containers, by view id words or AdView class. Never matches substrings ("add", "header"). */
+    internal fun isAdNode(n: UiNode): Boolean {
+        if (n.simpleClass.endsWith("AdView")) return true
+        val id = n.idName ?: return false
+        return id.split(CAMEL).flatMap { it.split(Regex("[^A-Za-z0-9]+")) }.any { it.lowercase() in AD_TOKENS }
     }
 
     private val DESTRUCTIVE = listOf("delete", "remove", "uninstall", "block", "report", "erase", "discard", "sign out", "log out")
@@ -181,14 +193,22 @@ object Interpreter {
         fun toolbarTitle(tb: UiNode): String? =
             tb.find { it !== tb && !it.clickable && !it.text.isNullOrBlank() }?.text?.trim()
 
-        fun toolbarOptions(tb: UiNode, title: String?): List<ActionSpec> = tb.filterTree { it !== tb && it.clickable }
+        /** Clickable nodes under [top] that aren't inside another clickable (a tab and its pressable icon are one control). */
+        fun outerClickables(top: UiNode): List<UiNode> {
+            val out = ArrayList<UiNode>()
+            fun go(n: UiNode) { n.children.forEach { c -> if (c.clickable) out += c else go(c) } }
+            go(top)
+            return out
+        }
+
+        fun toolbarOptions(tb: UiNode, title: String?): List<ActionSpec> = outerClickables(tb)
             .mapNotNull { n ->
                 val label = n.label ?: n.texts().firstOrNull() ?: return@mapNotNull null
                 if (label.lowercase() in BACK_LABELS || label == title) return@mapNotNull null
                 ActionSpec("tb.${n.viewId ?: label}", label, n.handle, Tone.Muted)
             }
 
-        fun tabs(nav: UiNode): List<ActionSpec> = nav.filterTree { it !== nav && it.clickable }
+        fun tabs(nav: UiNode): List<ActionSpec> = outerClickables(nav)
             .mapNotNull { n ->
                 val label = n.label ?: n.texts().firstOrNull() ?: return@mapNotNull null
                 ActionSpec("tab.$label", label, n.handle, if (n.selected) Tone.Primary else Tone.Muted, selected = n.selected)
@@ -247,12 +267,43 @@ object Interpreter {
             return cur.children
         }
 
+        /**
+         * A feed card that isn't pressable itself and whose only controls are two or more icon buttons
+         * (like, comment, share) is content with an action strip: read it as a text card.
+         */
+        fun isEngagementCard(row: UiNode): Boolean {
+            if (row.clickable || row.checkable || row.editable || rowTexts(row).isEmpty()) return false
+            val controls = row.filterTree { it.clickable || it.editable || it.checkable }
+            return controls.size >= 2 && controls.all { it.clickable && !it.editable && !it.checkable && iconOnly(it) }
+        }
+
+        /** Pressable with nothing to read but (at most) a description: an icon. */
+        fun iconOnly(n: UiNode): Boolean = n.clickable && !n.checkable && n.children.none { it.clickable } && n.find { !it.text.isNullOrBlank() } == null
+
+        /**
+         * A row's readable strings without the descriptions of icon-only buttons inside it ("More
+         * options", "Share"): they aren't part of what the row says. Falls back to everything.
+         */
+        fun rowTexts(n: UiNode): List<String> {
+            val out = LinkedHashSet<String>()
+            fun go(x: UiNode) {
+                if (x !== n && iconOnly(x)) return
+                val t = x.text?.trim()
+                if (!t.isNullOrEmpty()) out.add(t)
+                else if (x !== n && !x.description.isNullOrBlank() && x.children.isEmpty() && !x.editable) out.add(x.description.trim())
+                x.children.forEach(::go)
+            }
+            go(n)
+            return if (out.isEmpty()) n.texts() else out.toList()
+        }
+
         fun emitRow(row: UiNode, toolbar: UiNode?, bottomNav: UiNode?) {
             if (row.handle in consumed) return
             val interactive = row.find { it.clickable || it.editable || it.checkable } != null
-            if (!interactive) {
+            if (rowTexts(row).any { it.lowercase() in SPONSORED_TEXT }) return
+            if (!interactive || isEngagementCard(row)) {
                 // Non-interactive row: one card (a chat message, a paragraph, a section header).
-                val texts = row.texts()
+                val texts = rowTexts(row)
                 if (texts.isEmpty()) return
                 val heading = texts.size == 1 && (row.heading || row.find { it.heading } != null)
                 items += TextBlock(key("row", row, texts.joinToString("|")), texts.first(), heading, texts.drop(1).joinToString(" · ").ifEmpty { null }, inList = true)
@@ -275,7 +326,7 @@ object Interpreter {
         fun emitPressable(n: UiNode, out: MutableList<Block>, inList: Boolean) {
             val titleNode = recipe?.itemTitle?.let { sel -> n.find(sel::matches) }
             val secondaryNode = recipe?.itemSecondary?.let { sel -> n.find(sel::matches) }
-            val texts = n.texts()
+            val texts = rowTexts(n)
             val title = titleNode?.label ?: texts.firstOrNull()
             if (title == null) { unlabelled++; return }
             val checkNode = if (n.checkable) n else n.find { it.checkable }

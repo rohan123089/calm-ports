@@ -1,0 +1,225 @@
+{
+ "package": "com.example.chat",
+ "screen": "com.example.chat.HomeActivity",
+ "root": {
+  "class": "android.widget.FrameLayout",
+  "bounds": "0,0,1080,2400",
+  "children": [
+   {
+    "class": "android.widget.LinearLayout",
+    "id": "com.example.chat:id/toolbar",
+    "bounds": "0,0,1080,180",
+    "children": [
+     {
+      "class": "android.widget.TextView",
+      "id": "com.example.chat:id/toolbar_title",
+      "text": "Xxxxx",
+      "bounds": "40,60,500,140",
+      "flags": "heading"
+     },
+     {
+      "class": "android.widget.ImageButton",
+      "id": "com.example.chat:id/menuitem_search",
+      "desc": "Xxxxxx",
+      "bounds": "800,60,900,140",
+      "flags": "click"
+     },
+     {
+      "class": "android.widget.ImageButton",
+      "id": "com.example.chat:id/menuitem_camera",
+      "desc": "Xxxxxx",
+      "bounds": "900,60,1000,140",
+      "flags": "click"
+     }
+    ]
+   },
+   {
+    "class": "android.widget.FrameLayout",
+    "id": "com.example.chat:id/promo_banner",
+    "text": "Xxxxxxx xxx",
+    "bounds": "0,180,1080,200"
+   },
+   {
+    "class": "androidx.recyclerview.widget.RecyclerView",
+    "id": "com.example.chat:id/conversations_list",
+    "bounds": "0,200,1080,2100",
+    "flags": "scroll,collection",
+    "children": [
+     {
+      "class": "android.widget.LinearLayout",
+      "id": "com.example.chat:id/row",
+      "bounds": "0,200,1080,340",
+      "flags": "click",
+      "children": [
+       {
+        "class": "android.widget.ImageView",
+        "id": "com.example.chat:id/avatar",
+        "desc": "xxxxxxx xxxxx",
+        "bounds": "0,210,120,330"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/conversation_name",
+        "text": "Xxxxx",
+        "bounds": "140,210,800,260"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/last_message",
+        "text": "xxxx xxx xxxxxxx xxx xxxx xx",
+        "bounds": "140,270,900,330"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/time",
+        "text": "99:99",
+        "bounds": "900,210,1060,260"
+       }
+      ]
+     },
+     {
+      "class": "android.widget.LinearLayout",
+      "id": "com.example.chat:id/row",
+      "bounds": "0,350,1080,490",
+      "flags": "click",
+      "children": [
+       {
+        "class": "android.widget.ImageView",
+        "id": "com.example.chat:id/avatar",
+        "desc": "xxxxxxx xxxxx",
+        "bounds": "0,360,120,480"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/conversation_name",
+        "text": "Xxxxxx",
+        "bounds": "140,360,800,410"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/last_message",
+        "text": "xxxx xxx xxxxxxx xxx xxxx xxx",
+        "bounds": "140,420,900,480"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/time",
+        "text": "99:99",
+        "bounds": "900,360,1060,410"
+       }
+      ]
+     },
+     {
+      "class": "android.widget.LinearLayout",
+      "id": "com.example.chat:id/row",
+      "bounds": "0,500,1080,640",
+      "flags": "click",
+      "children": [
+       {
+        "class": "android.widget.ImageView",
+        "id": "com.example.chat:id/avatar",
+        "desc": "xxxxxxx xxxxx",
+        "bounds": "0,510,120,630"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/conversation_name",
+        "text": "Xxxxxxx",
+        "bounds": "140,510,800,560"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/last_message",
+        "text": "xxxx xxx xxxxxxx xxx xxxx xxxx",
+        "bounds": "140,570,900,630"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/time",
+        "text": "99:99",
+        "bounds": "900,510,1060,560"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/unread_badge",
+        "text": "9",
+        "bounds": "980,510,1040,550"
+       }
+      ]
+     },
+     {
+      "class": "android.widget.LinearLayout",
+      "id": "com.example.chat:id/row",
+      "bounds": "0,650,1080,790",
+      "flags": "click",
+      "children": [
+       {
+        "class": "android.widget.ImageView",
+        "id": "com.example.chat:id/avatar",
+        "desc": "xxxxxxx xxxxx",
+        "bounds": "0,660,120,780"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/conversation_name",
+        "text": "Xxxxx",
+        "bounds": "140,660,800,710"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/last_message",
+        "text": "xxxx xxx xxxxxxx xxx xxxx xxxxx",
+        "bounds": "140,720,900,780"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/time",
+        "text": "99:99",
+        "bounds": "900,660,1060,710"
+       }
+      ]
+     },
+     {
+      "class": "android.widget.LinearLayout",
+      "id": "com.example.chat:id/row",
+      "bounds": "0,800,1080,940",
+      "flags": "click",
+      "children": [
+       {
+        "class": "android.widget.ImageView",
+        "id": "com.example.chat:id/avatar",
+        "desc": "xxxxxxx xxxxx",
+        "bounds": "0,810,120,930"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/conversation_name",
+        "text": "Xxxxxx",
+        "bounds": "140,810,800,860"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/last_message",
+        "text": "xxxx xxx xxxxxxx xxx xxxx xxxxxx",
+        "bounds": "140,870,900,930"
+       },
+       {
+        "class": "android.widget.TextView",
+        "id": "com.example.chat:id/time",
+        "text": "99:99",
+        "bounds": "900,810,1060,860"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "class": "android.widget.ImageButton",
+    "id": "com.example.chat:id/fab_new_chat",
+    "desc": "Xxx xxxx",
+    "bounds": "900,2150,1040,2290",
+    "flags": "click"
+   }
+  ]
+ }
+}

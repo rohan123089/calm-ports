@@ -10,7 +10,7 @@ this project draws its own calm UIs.
 | `model/UiNode.kt` | `model/UiNode.kt` | A plain copy of one accessibility node | package only |
 | `service/NodeReader.kt` | `service/NodeReader.kt` | Reads the live accessibility tree into UiNodes | package only |
 | `service/TreeJson.kt` | `service/TreeJson.kt` | UiNode tree to JSON (for inspecting screens) | package only |
-| `interpret/Interpreter.kt` | `interpret/Interpreter.kt` | Tree to titles, rows, fields, buttons | package only |
+| `interpret/Interpreter.kt` | `interpret/Interpreter.kt` | Tree to titles, rows, fields, buttons | package; generic-baseline hardening (ads and sponsored rows dropped, tabs/toolbar icons not doubled, icon-only controls kept out of row text, engagement-bar cards read as text) |
 | `interpret/ListStitcher.kt` | `interpret/ListStitcher.kt` | Joins scrolled list windows into one list | package only |
 | `interpret/ScreenModel.kt` | `interpret/ScreenModel.kt` | The shape of an interpreted screen | package, one comment |
 | `recipes/Recipe.kt`, `RecipeJson.kt` | `recipes/` | Per-app rules, loaded from JSON | package; asset folder is now `calmports/recipes` |
