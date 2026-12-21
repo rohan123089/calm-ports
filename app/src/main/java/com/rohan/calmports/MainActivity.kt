@@ -18,6 +18,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import com.rohan.calmports.home.*
+import com.rohan.calmports.inbox.CallReader
+import com.rohan.calmports.inbox.Group
+import com.rohan.calmports.inbox.InboxItem
+import com.rohan.calmports.inbox.InboxLogic
+import com.rohan.calmports.inbox.InboxPrefs
+import com.rohan.calmports.inbox.Section
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.vault.Vault
 import kotlinx.coroutines.Dispatchers
@@ -73,12 +79,14 @@ class MainActivity : ComponentActivity() {
 
     private data class Gate(val app: PortedApp, val calm: Boolean, val seconds: Int, val note: String, val canOpen: Boolean)
     private var showModes by mutableStateOf(false)
+    private var page by mutableStateOf(Page.Home)
+
+    private enum class Page { Home, Inbox, ToRead }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             CalmTheme {
-                var inbox by mutableStateOf(false)
                 val g = gate
                 if (showModes) {
                     com.rohan.calmports.modes.ModesScreen(onClose = { showModes = false; refresh++ })
@@ -95,13 +103,19 @@ class MainActivity : ComponentActivity() {
                         },
                         onCancel = { gate = null },
                     )
-                } else if (inbox) {
+                } else if (page == Page.Inbox) {
                     com.rohan.calmports.inbox.InboxScreen(
-                        onClose = { inbox = false },
-                        onOpenApp = { pkg -> packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } },
+                        onClose = { page = Page.Home; refresh++ },
+                        onOpenApp = ::openFromInbox,
+                        onToRead = { page = Page.ToRead },
                     )
+                } else if (page == Page.ToRead) {
+                    com.rohan.calmports.read.ToReadScreen(onClose = { page = Page.Home; refresh++ })
                 } else {
-                    com.rohan.calmports.inbox.SwipeRightToInbox(onTrigger = { inbox = true }) { Home(refresh) { refresh++ } }
+                    com.rohan.calmports.inbox.SwipeSideways(
+                        onRight = { page = Page.Inbox },
+                        onLeft = { page = Page.ToRead },
+                    ) { Home(refresh) { refresh++ } }
                 }
             }
         }
@@ -180,6 +194,7 @@ class MainActivity : ComponentActivity() {
                         when (a) {
                             is QuickAction.Todo -> vault.addTodoLine(a.line())
                             is QuickAction.Note -> vault.addNote(a.text)
+                            is QuickAction.Read -> vault.addToRead(a.text)
                             is QuickAction.Assistant -> false
                         }
                     }.getOrDefault(false)
@@ -232,6 +247,7 @@ class MainActivity : ComponentActivity() {
                     when (action) {
                         is QuickAction.Todo -> action.describe(TodoFormat.today())
                         is QuickAction.Note -> action.describe()
+                        is QuickAction.Read -> action.describe()
                         is QuickAction.Assistant -> action.describe()
                     },
                     color = Calm.Text, fontSize = 19.sp,
@@ -256,7 +272,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 item { Today(data, { folder.launch(null) }, { calendarPermission.launch(it) }) }
-                item { Messages(calm, connected) }
+                item { Waiting(tick) }
                 if (calm.isNotEmpty()) item { SectionLabel("Calm") }
                 items(calm, key = { "c" + it.packageName }) { app -> AppRow(app, true, connected) }
                 item {
@@ -284,47 +300,65 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Who has messaged, from notifications: names and counts only. Tap to open that app calmly. */
+    /** The two places things wait: the inbox (with whoever needs you) and To read. */
     @Composable
-    private fun Messages(calm: List<PortedApp>, connected: Boolean) {
-        val inbox by MessageInbox.list.collectAsState()
-        val allowed = NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
-        if (!allowed) {
-            Text(
-                "Show who messaged: allow Notification access",
-                color = Calm.Quiet,
-                fontSize = 15.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                    .padding(vertical = 10.dp),
-            )
-            return
+    private fun Waiting(tick: Int) {
+        val conversations by MessageInbox.list.collectAsState()
+        val vault = remember { Vault(applicationContext) }
+        var calls by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
+        var unread by remember { mutableIntStateOf(0) }
+        LaunchedEffect(tick) {
+            withContext(Dispatchers.IO) {
+                calls = runCatching { CallReader.missed(applicationContext) }.getOrDefault(emptyList())
+                unread = runCatching { vault.readList().count { !it.done } }.getOrDefault(0)
+            }
         }
-        if (inbox.isEmpty()) return
-        SectionLabel("Messages")
-        inbox.forEach { c ->
+        val prefs = remember(tick) { InboxPrefs(applicationContext) }
+        val threads = InboxLogic.organize(
+            InboxLogic.merge(conversations, InboxLogic.undismissed(calls, prefs.dismissedCalls())),
+            prefs.load(), Group.All, System.currentTimeMillis(),
+        ).filter { it.section != Section.Later && it.section != Section.Updates }
+        val needs = threads.filter { it.section == Section.NeedsYou }
+
+        Entry(
+            "Inbox",
+            when {
+                needs.isNotEmpty() -> "${needs.size} need you, ${threads.size} waiting"
+                threads.isNotEmpty() -> "${threads.size} waiting"
+                else -> "Nothing waiting"
+            },
+        ) { page = Page.Inbox }
+        needs.take(3).forEach { t ->
             Text(
-                c.who + if (c.count > 1) "  \u00B7 ${c.count}" else "",
-                color = Calm.Text,
-                fontSize = 19.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        MessageInbox.clear(c.key)
-                        (calm.firstOrNull { it.packageName == c.packageName }
-                            ?: PortedApps.launchable(this@MainActivity).firstOrNull { it.packageName == c.packageName })
-                            ?.let { open(it, true, connected) }
-                    }
-                    .padding(vertical = 10.dp),
+                t.who + "  \u00B7 " + t.reason,
+                color = Calm.Quiet, fontSize = 15.sp,
+                modifier = Modifier.fillMaxWidth().clickable { page = Page.Inbox }.padding(vertical = 4.dp),
             )
         }
-        Text(
-            "Clear",
-            color = Calm.Quiet,
-            fontSize = 14.sp,
-            modifier = Modifier.clickable { MessageInbox.clearAll() }.padding(vertical = 8.dp),
-        )
+        Entry("To read", if (unread > 0) "$unread unread" else "Nothing saved") { page = Page.ToRead }
+        if (!NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)) {
+            Setup("Show who messaged: allow Notification access") {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+        }
+    }
+
+    @Composable
+    private fun Entry(name: String, state: String, onClick: () -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(name, color = Calm.Text, fontSize = 19.sp)
+            Text(state, color = Calm.Quiet, fontSize = 15.sp)
+        }
+    }
+
+    /** Opened from the inbox: modes and pauses still apply, and chat apps open calmly. */
+    private fun openFromInbox(pkg: String) {
+        val app = PortedApps.launchable(this).firstOrNull { it.packageName == pkg }
+        if (app != null) open(app, pkg in MessageInbox.sources, CalmService.instance != null)
+        else packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) }
     }
 
     @Composable

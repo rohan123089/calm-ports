@@ -24,6 +24,20 @@ Next:
 2. Write a WhatsApp recipe from real screen dumps (an export button is not built yet).
 3. Optional: notifications for "who messaged" without opening anything.
 
+## Inbox and To read
+
+Swipe right from home for the **inbox**, left for **To read**.
+
+The inbox is one row per person (a chat and a missed call from the same name are one row), in sections:
+Needs you, People, Group chats, Email, Updates and Later. "Needs you" shows why: marked important,
+sounds urgent, called, or asked something. Each row can be put off until later, marked important or
+quiet, grouped as Work or Personal, replied to, or cleared. Opening a chat app from the inbox still
+goes through your modes and pauses.
+
+**To read** takes links, text, PDFs and pictures: pick "To read" in any app's Share sheet, type `read …`
+in the home search, or add from the screen itself. It is a plain checklist in your Kula folder
+(`Read/To read.md`, files in `Read/Files/`).
+
 ## Install and update
 
 CI attaches `calm-ports-debug` to every run. Debug builds are signed with a throwaway key that
@@ -38,5 +52,7 @@ service on: App info, the three-dot menu, "Allow restricted settings".
 ## Rules
 
 - Reading happens only while a calm app is open. The service watches nothing otherwise.
-- Message text stays on the phone. No network calls.
+- Message text stays on the phone. No network calls. The inbox reads a message only to spot a question,
+  something urgent or a link, and does not show or store the text. A link is saved only if you tap
+  "Read later" on it.
 - Every borrowed file keeps its provenance header; PARTS.md lists them all.

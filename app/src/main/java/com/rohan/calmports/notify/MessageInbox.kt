@@ -12,9 +12,44 @@ data class Conversation(
     val count: Int,
     val at: Long,
     val kind: SourceKind = SourceKind.Message,
+    val isGroup: Boolean = false,
+    val signal: Signal = Signal.None,
+    val links: List<String> = emptyList(),
 )
 
 enum class SourceKind { Message, Email, Call }
+
+/** What the latest message seems to want. Worked out on arrival; the text itself is then dropped. */
+enum class Signal { None, Question, Urgent }
+
+object MessageSense {
+    private val URL = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE)
+    private val URGENT = Regex("\\b(urgent|asap|emergency|call me|right now|immediately)\\b", RegexOption.IGNORE_CASE)
+    private val ASK = Regex("\\b(can you|could you|would you|are you|will you|did you|do you|let me know|lmk)\\b", RegexOption.IGNORE_CASE)
+
+    fun links(text: String?): List<String> =
+        URL.findAll(text.orEmpty()).map { it.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':') }.distinct().toList()
+
+    /** A subject line with a question is usually marketing, so email only counts when it sounds urgent. */
+    fun signal(text: String?, kind: SourceKind): Signal {
+        val t = URL.replace(text.orEmpty(), " ")
+        return when {
+            URGENT.containsMatchIn(t) -> Signal.Urgent
+            kind == SourceKind.Message && (t.contains('?') || ASK.containsMatchIn(t)) -> Signal.Question
+            else -> Signal.None
+        }
+    }
+
+    private val COUNT_SUFFIX = Regex("\\s*\\((\\d+) (new )?messages?\\)", RegexOption.IGNORE_CASE)
+
+    /** "Study group (3 messages): Sam" is the chat "Study group". */
+    fun chatName(title: String, conversationTitle: String?, isGroup: Boolean): String {
+        val base = (if (isGroup) conversationTitle?.takeIf { it.isNotBlank() } else null) ?: title
+        val counted = COUNT_SUFFIX.find(base)
+        val name = if (counted != null) base.substring(0, counted.range.first) else base
+        return name.trim().ifEmpty { title.trim() }
+    }
+}
 
 object MessageInbox {
     /** Messaging apps whose notifications are collected. */
@@ -38,10 +73,15 @@ object MessageInbox {
 
     fun isVoicemail(title: String?, text: String?): Boolean =
         listOf(title, text).any { it?.contains("voicemail", ignoreCase = true) == true }
-    private const val MAX = 40
+    private const val MAX = 60
+    private const val MAX_LINKS = 3
 
     private val _list = MutableStateFlow<List<Conversation>>(emptyList())
     val list: StateFlow<List<Conversation>> = _list.asStateFlow()
+
+    /** Message times already counted, so an app re-posting a notification doesn't count twice. */
+    private val seen = HashMap<String, MutableSet<Long>>()
+    private val clearedUpTo = HashMap<String, Long>()
 
     /** Notification titles that are the app talking about itself, not a person. */
     fun isNoise(title: String?, appLabel: String, text: String?): Boolean {
@@ -57,19 +97,65 @@ object MessageInbox {
     val voicemail: StateFlow<Boolean> = _voicemail.asStateFlow()
     fun setVoicemail(present: Boolean) { _voicemail.value = present }
 
-    fun record(packageName: String, who: String, at: Long) {
+    /** [stamps] are the times of the messages a notification holds; only unseen ones are counted. */
+    @Synchronized
+    fun record(
+        packageName: String,
+        who: String,
+        at: Long,
+        stamps: Collection<Long> = listOf(at),
+        isGroup: Boolean = false,
+        signal: Signal = Signal.None,
+        links: List<String> = emptyList(),
+    ) {
         val key = "$packageName|$who"
+        val cleared = clearedUpTo[key] ?: Long.MIN_VALUE
+        val known = seen.getOrPut(key) { HashSet() }
+        val fresh = stamps.filter { it > cleared && known.add(it) }
+        if (fresh.isEmpty()) return
         val old = _list.value
         val prev = old.firstOrNull { it.key == key }
-        val next = Conversation(key, packageName, who, (prev?.count ?: 0) + 1, at, kindOf(packageName))
+        val next = Conversation(
+            key, packageName, who,
+            count = (prev?.count ?: 0) + fresh.size,
+            at = maxOf(at, prev?.at ?: at),
+            kind = kindOf(packageName),
+            isGroup = isGroup || prev?.isGroup == true,
+            // An urgent message stays urgent until cleared; a question is answered by what follows it.
+            signal = if (prev?.signal == Signal.Urgent) Signal.Urgent else signal,
+            links = (links + prev?.links.orEmpty()).distinct().take(MAX_LINKS),
+        )
         _list.value = (listOf(next) + old.filter { it.key != key }).take(MAX)
     }
 
+    /** Cleared by hand: the same messages won't come back if the notification is posted again. */
+    @Synchronized
     fun clear(key: String) {
+        seen[key]?.maxOrNull()?.let { clearedUpTo[key] = it }
+        remove(key)
+    }
+
+    /** The app withdrew its notification (read or archived there), so it is no longer waiting. */
+    @Synchronized
+    fun resolve(key: String) {
+        seen.remove(key)
+        remove(key)
+    }
+
+    /** You replied, so nothing is being asked of you any more. It stays listed until cleared. */
+    @Synchronized
+    fun answered(key: String) {
+        _list.value = _list.value.map { if (it.key == key) it.copy(signal = Signal.None) else it }
+    }
+
+    private fun remove(key: String) {
         _list.value = _list.value.filter { it.key != key }
     }
 
+    @Synchronized
     fun clearAll() {
+        seen.clear()
+        clearedUpTo.clear()
         _list.value = emptyList()
     }
 }

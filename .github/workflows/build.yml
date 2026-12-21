@@ -25,6 +25,8 @@ jobs:
         run: ./gradlew :kula:test --no-daemon
       - name: Reader tests
         run: ./gradlew :reader:testDebugUnitTest --no-daemon
+      - name: App tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
       - name: Release APK (signed, only if the signing secrets exist)
