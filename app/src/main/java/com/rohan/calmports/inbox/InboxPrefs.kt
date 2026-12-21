@@ -5,12 +5,38 @@ import android.provider.Telephony
 import com.rohan.calmports.notify.MessageInbox
 
 /**
- * Flags, groups, cleared calls and which apps feed the inbox, in app-private SharedPreferences.
+ * How senders are sorted, flags, cleared calls and which apps feed the inbox, in app-private SharedPreferences.
  * Sender names and times only, never message text.
  */
 class InboxPrefs(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("inbox", Context.MODE_PRIVATE)
+
+    fun sorting(): Sorting {
+        // Flags from the first inbox were per conversation ("package|name"); they become "important" senders.
+        val old = set("flagged").map { InboxLogic.senderKey(it.substringAfter('|')) }
+        return Sorting(
+            important = set("important") + old,
+            quiet = set("quiet"),
+            snoozedUntil = InboxLogic.decodeTimes(set("snoozed")),
+            groups = groups(),
+            flagged = flagged().map { it.key }.toSet(),
+        )
+    }
+
+    /** Saves what you chose about senders; flagged rows are saved with [saveFlagged]. */
+    fun saveSorting(s: Sorting) {
+        val later = s.snoozedUntil.filterValues { it > System.currentTimeMillis() }
+        prefs.edit()
+            .remove("flagged")
+            .putStringSet("important", HashSet(s.important))
+            .putStringSet("quiet", HashSet(s.quiet))
+            .putStringSet("snoozed", HashSet(InboxLogic.encodeTimes(later)))
+            .putStringSet("groups", HashSet(InboxLogic.encodeGroups(s.groups)))
+            .apply()
+    }
+
+    private fun set(name: String): Set<String> = prefs.getStringSet(name, emptySet())!!.toSet()
 
     fun flagged(): List<InboxItem> = prefs.getStringSet("flagged_rows", emptySet())!!.mapNotNull(InboxLogic::decodeFlag)
 
@@ -19,8 +45,6 @@ class InboxPrefs(context: Context) {
     }
 
     fun groups(): Map<String, Group> = InboxLogic.decodeGroups(prefs.getStringSet("groups", emptySet())!!)
-
-    fun saveGroups(v: Map<String, Group>) { prefs.edit().putStringSet("groups", HashSet(InboxLogic.encodeGroups(v))).apply() }
 
     /** Caller key to the time of the newest call you cleared. */
     fun clearedCalls(): Map<String, Long> = prefs.getStringSet("cleared_calls", emptySet())!!.mapNotNull { s ->

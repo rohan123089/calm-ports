@@ -15,8 +15,8 @@ import com.rohan.calmports.inbox.ReplyStore
 import com.rohan.calmports.inbox.remoteReplyHandle
 
 /**
- * Mirrors the notifications of the apps the inbox follows. Sender and message text are held in memory only,
- * for as long as the notification is showing. It never blocks or hides anything in the shade; it dismisses
+ * Mirrors the notifications of the apps the inbox follows. Sender, message text and links are held in memory
+ * only, for as long as the notification is showing. It never blocks or hides anything in the shade; it dismisses
  * a notification only when you press Clear.
  */
 class MessageListener : NotificationListenerService() {
@@ -88,8 +88,8 @@ class MessageListener : NotificationListenerService() {
         val messages = style?.messages.orEmpty()
         // Your own replies sit in the same notification with no sender; they are not incoming.
         val theirs = messages.filter { it.person != null }
-        val group = style?.isGroupConversation == true
-        val who = (style?.conversationTitle?.toString() ?: title)?.trim()
+        val group = style?.isGroupConversation == true || extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)
+        val who = title?.let { MessageSense.chatName(it, style?.conversationTitle?.toString(), group) }
         val body = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: text
         val lines = if (theirs.isNotEmpty()) {
             theirs.map { m -> (if (group) "${m.person?.name}: " else "") + (m.text?.toString() ?: "") }
@@ -98,6 +98,8 @@ class MessageListener : NotificationListenerService() {
                 ?: listOfNotNull(body?.trim()?.takeIf { it.isNotEmpty() })
         }
         if (MessageInbox.isNoise(who, label, text)) return
+        // If the last message is yours, nothing is being asked of you.
+        val latest = if (messages.isEmpty()) body else messages.last().takeIf { it.person != null }?.text?.toString()
 
         MessageInbox.post(
             Incoming(
@@ -110,6 +112,9 @@ class MessageListener : NotificationListenerService() {
                 quiet = isQuiet(sbn.key, currentRanking),
                 group = sbn.groupKey,
                 summary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+                isGroup = group,
+                signal = MessageSense.signal(latest, MessageInbox.kindOf(sbn.packageName)),
+                links = MessageSense.links(latest),
             ),
         )
         n.contentIntent?.let { opens[sbn.key] = it }

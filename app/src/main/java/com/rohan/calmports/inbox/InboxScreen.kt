@@ -39,6 +39,17 @@ import com.rohan.calmports.ui.Rule
 import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import com.rohan.calmports.read.ReadList
+import com.rohan.calmports.ui.SectionLabel
+import com.rohan.calmports.vault.Vault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -47,12 +58,12 @@ import java.util.Locale
 
 /** What the inbox screen draws. */
 data class InboxUi(
-    val sections: Sections,
-    val flagged: Set<String> = emptySet(),
+    val threads: List<InboxThread>,
+    val sorting: Sorting = Sorting(),
     val group: Group = Group.All,
-    val assignments: Map<String, Group> = emptyMap(),
     val expanded: String? = null,
-    val quietOpen: Boolean = false,
+    val unfolded: Set<Section> = emptySet(),
+    val notice: String = "",
     val voicemail: Boolean = false,
     val needsAccess: Boolean = false,
     val appLabels: Map<String, String> = emptyMap(),
@@ -61,15 +72,18 @@ data class InboxUi(
 
 interface InboxActions {
     fun group(g: Group) {}
-    fun expand(key: String?) {}
-    fun quiet() {}
-    fun flag(item: InboxItem) {}
-    fun assign(item: InboxItem, g: Group) {}
+    fun expand(id: String?) {}
+    fun unfold(section: Section) {}
+    /** Keeps the thread listed until unflagged, or lets it go again. */
+    fun flag(thread: InboxThread) {}
+    fun sort(change: Sorting) {}
     fun open(item: InboxItem) {}
-    fun clear(item: InboxItem) {}
+    fun clear(threads: List<InboxThread>) {}
     fun canReply(item: InboxItem): Boolean = false
     /** Returns the line to show under the reply box, and whether the text was sent. */
     fun reply(item: InboxItem, text: String): Pair<String, Boolean> = "" to false
+    fun saveLink(url: String) {}
+    fun toRead() {}
     fun allowAccess() {}
 }
 
@@ -78,58 +92,68 @@ interface InboxActions {
  * [tick] changes whenever the app comes back to the front.
  */
 @Composable
-fun InboxScreen(tick: Int, onOpen: (InboxItem) -> Unit) {
+fun InboxScreen(tick: Int, onToRead: () -> Unit, onOpen: (InboxItem) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { InboxPrefs(context) }
+    val vault = remember { Vault(context.applicationContext) }
+    val scope = rememberCoroutineScope()
     val conversations by MessageInbox.list.collectAsState()
     val voicemail by MessageInbox.voicemail.collectAsState()
     var flagged by remember { mutableStateOf(prefs.flagged()) }
-    var assignments by remember { mutableStateOf(prefs.groups()) }
+    var sorting by remember { mutableStateOf(prefs.sorting()) }
     var cleared by remember { mutableStateOf(prefs.clearedCalls()) }
     var group by rememberSaveable { mutableStateOf(Group.All) }
     var expanded by remember { mutableStateOf<String?>(null) }
-    var quietOpen by rememberSaveable { mutableStateOf(false) }
+    var unfolded by remember { mutableStateOf(emptySet<Section>()) }
+    var notice by remember { mutableStateOf("") }
     var calls by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
-    LaunchedEffect(tick) { calls = CallReader.missed(context) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(tick) { calls = withContext(Dispatchers.IO) { CallReader.missed(context) } }
+    // Rows put off until later come back without you leaving the screen.
+    LaunchedEffect(tick) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
 
-    val flaggedKeys = flagged.map { it.key }.toSet()
     val all = InboxLogic.merge(conversations, calls, flagged, cleared)
+    val current = sorting.copy(flagged = flagged.map { it.key }.toSet())
     val ui = InboxUi(
-        sections = InboxLogic.sections(all, flaggedKeys, group, assignments),
-        flagged = flaggedKeys,
+        threads = InboxLogic.organize(all, current, group, now),
+        sorting = current,
         group = group,
-        assignments = assignments,
         expanded = expanded,
-        quietOpen = quietOpen,
+        unfolded = unfolded,
+        notice = notice,
         voicemail = voicemail,
         needsAccess = remember(tick) { context.packageName !in NotificationManagerCompat.getEnabledListenerPackages(context) },
         appLabels = all.map { it.packageName }.distinct().associateWith { appLabel(context, it) },
+        now = now,
     )
+
+    fun saveFlags(v: List<InboxItem>) { flagged = v; prefs.saveFlagged(v) }
+    fun unflag(thread: InboxThread) = saveFlags(flagged.filter { f -> thread.items.none { it.key == f.key } })
 
     InboxContent(ui, object : InboxActions {
         override fun group(g: Group) { group = g }
-        override fun expand(key: String?) { expanded = key }
-        override fun quiet() { quietOpen = !quietOpen }
-        override fun flag(item: InboxItem) {
-            flagged = if (item.key in flaggedKeys) flagged.filter { it.key != item.key }
-            else flagged + item.copy(lines = emptyList(), sbnKeys = emptySet())
-            prefs.saveFlagged(flagged)
+        override fun expand(id: String?) { expanded = id; notice = "" }
+        override fun unfold(section: Section) { unfolded = if (section in unfolded) unfolded - section else unfolded + section }
+        override fun flag(thread: InboxThread) {
+            if (thread.items.any { it.key in current.flagged }) unflag(thread)
+            else saveFlags(flagged + thread.items.map { it.copy(lines = emptyList(), links = emptyList(), sbnKeys = emptySet()) })
         }
-        override fun assign(item: InboxItem, g: Group) {
-            val k = InboxLogic.senderKey(item.who)
-            assignments = if (g == Group.All) assignments - k else assignments + (k to g)
-            prefs.saveGroups(assignments)
-        }
+        override fun sort(change: Sorting) { sorting = change; prefs.saveSorting(change) }
         override fun open(item: InboxItem) = onOpen(item)
-        override fun clear(item: InboxItem) {
-            if (item.kind == SourceKind.Call) {
-                prefs.clearCall(item.key, item.at)
-                cleared = prefs.clearedCalls()
-            } else {
-                MessageListener.dismiss(item.sbnKeys)
-                ReplyStore.forget(item.key)
+        override fun clear(threads: List<InboxThread>) {
+            threads.forEach { t ->
+                t.items.forEach { item ->
+                    if (item.kind == SourceKind.Call) {
+                        prefs.clearCall(item.key, item.at)
+                    } else {
+                        MessageListener.dismiss(item.sbnKeys)
+                        ReplyStore.forget(item.key)
+                    }
+                }
+                unflag(t)
+                sort(sorting.copy(snoozedUntil = sorting.snoozedUntil - InboxLogic.senderKey(t.who)))
             }
-            if (item.key in flaggedKeys) flag(item)
+            cleared = prefs.clearedCalls()
             expanded = null
         }
         override fun canReply(item: InboxItem) = !item.gone && item.kind != SourceKind.Call && ReplyStore.canReply(item.key)
@@ -137,6 +161,13 @@ fun InboxScreen(tick: Int, onOpen: (InboxItem) -> Unit) {
             val r = ReplyStore.reply(item.key, text)
             return ReplyStore.message(r) to (r == ReplyResult.Sent)
         }
+        override fun saveLink(url: String) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { runCatching { vault.addToRead(url) }.getOrDefault(false) }
+                notice = if (ok) "Added to To read." else "Could not save. Choose your Kula folder in Setup."
+            }
+        }
+        override fun toRead() = onToRead()
         override fun allowAccess() {
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
@@ -169,90 +200,150 @@ fun timeLabel(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): Strin
 
 @Composable
 fun InboxContent(ui: InboxUi, actions: InboxActions) {
+    val sections = ui.threads.groupBy { it.section }
     Screen {
-        Header("Inbox")
+        Header("Inbox") { Action("To read", actions::toRead, color = Calm.Quiet) }
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             Group.values().forEach { g ->
                 Action(g.name, { actions.group(g) }, color = if (g == ui.group) Calm.Text else Calm.Quiet)
             }
         }
         Rule()
+        if (ui.notice.isNotEmpty()) Note(ui.notice)
         LazyColumn(Modifier.fillMaxSize()) {
             if (ui.needsAccess) item(key = "access") {
                 ListRow("Allow notification access", detail = "Needed to list messages and mail", onClick = actions::allowAccess)
             }
             if (ui.voicemail) item(key = "voicemail") { Note("You have a voicemail.") }
-            if (ui.sections.main.isEmpty() && !ui.needsAccess) item(key = "empty") { ListRow("Nothing waiting.", color = Calm.Quiet) }
-            items(ui.sections.main, key = { it.key }) { InboxRow(it, ui, actions) }
-            if (ui.sections.quiet.isNotEmpty()) {
-                item(key = "quiet") {
-                    Rule()
-                    ListRow(
-                        "Quiet (${ui.sections.quiet.size})",
-                        color = Calm.Quiet,
-                        trailing = if (ui.quietOpen) "Hide" else "Show",
-                        onClick = actions::quiet,
-                    )
+            if (ui.threads.isEmpty() && !ui.needsAccess) item(key = "empty") { ListRow("Nothing waiting.", color = Calm.Quiet) }
+            Section.values().forEach { section ->
+                val list = sections[section] ?: return@forEach
+                val shown = !section.folds || section in ui.unfolded
+                item(key = "section|${section.name}") {
+                    if (section.folds) {
+                        ListRow(
+                            "${section.title} (${list.size})",
+                            color = Calm.Quiet,
+                            trailing = if (shown) "Hide" else "Show",
+                            onClick = { actions.unfold(section) },
+                        )
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                            SectionLabel(section.title, Modifier.weight(1f))
+                            if (section == Section.Updates) {
+                                Action(
+                                    "Clear all", { actions.clear(list) }, Modifier.padding(end = Space.Side),
+                                    color = Calm.Quiet, style = Type.Detail,
+                                )
+                            }
+                        }
+                    }
                 }
-                if (ui.quietOpen) items(ui.sections.quiet, key = { it.key }) { InboxRow(it, ui, actions) }
+                if (shown) items(list, key = { "thread|${it.id}" }) { ThreadRow(it, ui, actions) }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun InboxRow(item: InboxItem, ui: InboxUi, actions: InboxActions) {
-    val open = ui.expanded == item.key
-    val flagged = item.key in ui.flagged
-    val group = ui.assignments[InboxLogic.senderKey(item.who)] ?: Group.All
-    val detail = listOfNotNull(
-        InboxLogic.sourceLabel(item.kind, ui.appLabels[item.packageName] ?: item.packageName),
-        if (item.count > 1) "${item.count}" else null,
-        if (group != Group.All) group.name else null,
-        if (flagged) "Flagged" else null,
-    ).joinToString("  ·  ")
+private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
+    val open = ui.expanded == thread.id
+    val sorting = ui.sorting
+    val key = InboxLogic.senderKey(thread.who)
+    val flagged = thread.items.any { it.key in sorting.flagged }
+    val group = sorting.groups[key] ?: Group.All
+    fun label(item: InboxItem) = ui.appLabels[item.packageName] ?: item.packageName
+    val detail = (
+        thread.items.map { item ->
+            InboxLogic.sourceLabel(item.kind, label(item)) + if (item.count > 1) " ${item.count}" else ""
+        } + listOfNotNull(
+            if (thread.links.isNotEmpty()) "link" else null,
+            if (group != Group.All) group.name else null,
+            sorting.snoozedUntil[key]?.takeIf { thread.section == Section.Later }?.let { "back ${timeLabel(it, ui.now)}" },
+        )
+        ).joinToString("  ·  ")
+    val dim = thread.section == Section.Quiet || thread.items.all { it.gone }
     Column(Modifier.fillMaxWidth()) {
         ListRow(
-            item.who,
-            detail = detail,
-            trailing = timeLabel(item.at, ui.now),
-            color = if (item.quiet || item.gone) Calm.Quiet else Calm.Text,
-            onClick = { actions.expand(if (open) null else item.key) },
+            thread.who,
+            detail = listOf(thread.reason, detail).filter { it.isNotEmpty() }.joinToString("\n"),
+            trailing = timeLabel(thread.at, ui.now),
+            color = if (dim) Calm.Quiet else Calm.Text,
+            onClick = { actions.expand(if (open) null else thread.id) },
         )
         if (!open) return@Column
-        item.lines.forEach { line ->
+        thread.items.flatMap { it.lines }.forEach { line ->
             Text(line, style = Type.Row, color = Calm.Text, modifier = Modifier.padding(horizontal = Space.Side, vertical = 4.dp))
         }
-        if (item.gone) Note("The notification is gone. Open the app to read it.")
-        if (item.kind != SourceKind.Call && !item.gone) {
-            if (actions.canReply(item)) {
-                var text by remember(item.key) { mutableStateOf("") }
-                var status by remember(item.key) { mutableStateOf("") }
-                Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Input(text, { text = it }, "Reply", Modifier.weight(1f), singleLine = false)
-                    Action("Send", {
-                        val (message, sent) = actions.reply(item, text)
-                        status = message
-                        if (sent) text = ""
-                    })
+        if (thread.items.all { it.gone }) Note("The notification is gone. Open the app to read it.")
+        val written = thread.items.filter { it.kind != SourceKind.Call && !it.gone }
+        val replyTo = written.firstOrNull { actions.canReply(it) }
+        if (replyTo != null) {
+            var text by remember(thread.id) { mutableStateOf("") }
+            var status by remember(thread.id) { mutableStateOf("") }
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Input(text, { text = it }, "Reply on ${label(replyTo)}", Modifier.weight(1f), singleLine = false)
+                Action("Send", {
+                    val (message, sent) = actions.reply(replyTo, text)
+                    status = message
+                    if (sent) text = ""
+                })
+            }
+            if (status.isNotEmpty()) Note(status)
+        } else if (written.isNotEmpty()) {
+            Note("No quick reply for this one.")
+        }
+        thread.links.forEach { url ->
+            Action(
+                "Read later: ${ReadList.shortUrl(url)}", { actions.saveLink(url) },
+                Modifier.padding(horizontal = Space.Side), style = Type.Detail,
+            )
+        }
+        val rows = Modifier.fillMaxWidth().padding(horizontal = Space.Side)
+        val gap = Arrangement.spacedBy(24.dp)
+        var choosingLater by remember(thread.id) { mutableStateOf(false) }
+        FlowRow(rows, horizontalArrangement = gap) {
+            val ways = thread.items.distinctBy { if (it.kind == SourceKind.Call) "call" else it.packageName }
+            ways.forEach { item ->
+                val word = when {
+                    item.kind == SourceKind.Call -> "Call back"
+                    ways.size > 1 -> "Open ${label(item)}"
+                    else -> "Open"
                 }
-                if (status.isNotEmpty()) Note(status)
+                Action(word, { actions.open(item) })
+            }
+            Action(if (flagged) "Unflag" else "Flag", { actions.flag(thread) })
+            Action("Clear", { actions.clear(listOf(thread)) })
+            if (thread.section == Section.Later) {
+                Action("Bring back", { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil - key)) })
             } else {
-                Note("No quick reply for this one.")
+                Action("Later", { choosingLater = !choosingLater })
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-            Action(if (item.kind == SourceKind.Call) "Call back" else "Open", { actions.open(item) })
-            Action(if (flagged) "Unflag" else "Flag", { actions.flag(item) })
-            Action("Clear", { actions.clear(item) })
+        if (choosingLater && thread.section != Section.Later) FlowRow(rows, horizontalArrangement = gap) {
+            InboxLogic.snoozes(ui.now).forEach { snooze ->
+                Action(snooze.label, { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil + (key to snooze.until))) })
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        FlowRow(rows, horizontalArrangement = gap) {
+            val important = key in sorting.important
+            val quiet = key in sorting.quiet
+            @Composable
+            fun choice(word: String, on: Boolean, change: Sorting) =
+                Action(word, { actions.sort(change) }, color = if (on) Calm.Text else Calm.Quiet, style = Type.Detail)
+            choice(
+                if (important) "Important \u2713" else "Important", important,
+                sorting.copy(important = if (important) sorting.important - key else sorting.important + key, quiet = sorting.quiet - key),
+            )
+            choice(
+                if (quiet) "Quiet \u2713" else "Make quiet", quiet,
+                sorting.copy(quiet = if (quiet) sorting.quiet - key else sorting.quiet + key, important = sorting.important - key),
+            )
             listOf(Group.Work, Group.Personal).forEach { g ->
-                Action(
-                    if (g == group) "In ${g.name}" else "Add to ${g.name}",
-                    { actions.assign(item, if (g == group) Group.All else g) },
-                    color = if (g == group) Calm.Text else Calm.Quiet,
-                    style = Type.Detail,
+                choice(
+                    if (g == group) "In ${g.name}" else "Add to ${g.name}", g == group,
+                    sorting.copy(groups = if (g == group) sorting.groups - key else sorting.groups + (key to g)),
                 )
             }
         }

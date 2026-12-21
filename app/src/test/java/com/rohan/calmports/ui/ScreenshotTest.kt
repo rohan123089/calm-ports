@@ -23,7 +23,9 @@ import com.rohan.calmports.inbox.InboxContent
 import com.rohan.calmports.inbox.InboxItem
 import com.rohan.calmports.inbox.InboxLogic
 import com.rohan.calmports.inbox.InboxUi
+import com.rohan.calmports.inbox.Sorting
 import com.rohan.calmports.modes.ModesScreen
+import com.rohan.calmports.notify.Signal
 import com.rohan.calmports.notify.SourceKind
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.setup.SetupContent
@@ -69,6 +71,7 @@ class ScreenshotTest {
         next = listOf("Today" to standup, "Today" to call, "Overdue" to groups[0].items[0]),
         favorites = listOf("Phone", "Messages", "WhatsApp", "Gmail", "Outlook", "Camera").map(::app),
         waiting = 3,
+        unread = 2,
     )
 
     @Test fun home() = shoot("home") { HomeContent(home, object : HomeActions {}) }
@@ -88,15 +91,15 @@ class ScreenshotTest {
     @Test fun inbox() = shoot("inbox") {
         val now = today.atTime(14, 32).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val items = listOf(
-            InboxItem("a", "whatsapp", "Priya", SourceKind.Message, 2, now - 1_320_000, lines = listOf("are we still on for 6?", "I can book the table")),
+            InboxItem("a", "whatsapp", "Priya", SourceKind.Message, 2, now - 1_320_000, lines = listOf("are we still on for 6?", "the menu: https://example.com/menu"), signal = Signal.Question, links = listOf("https://example.com/menu")),
             InboxItem("b", "outlook", "Dr. Shah", SourceKind.Email, 1, now - 12_600_000),
             InboxItem("c", "dialer", "Mum", SourceKind.Call, 1, now - 17_520_000, number = "+1"),
             InboxItem("d", "gmail", "Library", SourceKind.Email, 3, now - 90_000_000, quiet = true),
         )
         InboxContent(
             InboxUi(
-                sections = InboxLogic.sections(items, emptySet(), Group.All, emptyMap()),
-                expanded = "a",
+                threads = InboxLogic.organize(items, Sorting(), Group.All, now),
+                expanded = "priya",
                 appLabels = mapOf("whatsapp" to "WhatsApp", "outlook" to "Outlook", "gmail" to "Gmail"),
                 now = now,
             ),

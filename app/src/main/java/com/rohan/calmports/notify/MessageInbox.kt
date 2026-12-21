@@ -6,6 +6,38 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class SourceKind { Message, Email, Call }
 
+/** What the latest message seems to want. Worked out on arrival; the text itself is then dropped. */
+enum class Signal { None, Question, Urgent }
+
+object MessageSense {
+    private val URL = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE)
+    private val URGENT = Regex("\\b(urgent|asap|emergency|call me|right now|immediately)\\b", RegexOption.IGNORE_CASE)
+    private val ASK = Regex("\\b(can you|could you|would you|are you|will you|did you|do you|let me know|lmk)\\b", RegexOption.IGNORE_CASE)
+
+    fun links(text: String?): List<String> =
+        URL.findAll(text.orEmpty()).map { it.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':') }.distinct().toList()
+
+    /** A subject line with a question is usually marketing, so email only counts when it sounds urgent. */
+    fun signal(text: String?, kind: SourceKind): Signal {
+        val t = URL.replace(text.orEmpty(), " ")
+        return when {
+            URGENT.containsMatchIn(t) -> Signal.Urgent
+            kind == SourceKind.Message && (t.contains('?') || ASK.containsMatchIn(t)) -> Signal.Question
+            else -> Signal.None
+        }
+    }
+
+    private val COUNT_SUFFIX = Regex("\\s*\\((\\d+) (new )?messages?\\)", RegexOption.IGNORE_CASE)
+
+    /** "Study group (3 messages): Sam" is the chat "Study group". */
+    fun chatName(title: String, conversationTitle: String?, isGroup: Boolean): String {
+        val base = (if (isGroup) conversationTitle?.takeIf { it.isNotBlank() } else null) ?: title
+        val counted = COUNT_SUFFIX.find(base)
+        val name = if (counted != null) base.substring(0, counted.range.first) else base
+        return name.trim().ifEmpty { title.trim() }
+    }
+}
+
 /** One notification as it sits in the shade right now. */
 data class Incoming(
     val sbnKey: String,
@@ -18,6 +50,9 @@ data class Incoming(
     val quiet: Boolean,
     val group: String = "",
     val summary: Boolean = false,
+    val isGroup: Boolean = false,
+    val signal: Signal = Signal.None,
+    val links: List<String> = emptyList(),
 )
 
 /** One person's or thread's row, made of their active notifications. Kept in memory, never written to disk. */
@@ -31,6 +66,9 @@ data class Conversation(
     val quiet: Boolean = false,
     val lines: List<String> = emptyList(),
     val sbnKeys: Set<String> = emptySet(),
+    val isGroup: Boolean = false,
+    val signal: Signal = Signal.None,
+    val links: List<String> = emptyList(),
 )
 
 /**
@@ -54,6 +92,7 @@ object MessageInbox {
     )
 
     private const val MAX_LINES = 10
+    private const val MAX_LINKS = 3
 
     fun kindOf(packageName: String) = if (packageName in emailSources) SourceKind.Email else SourceKind.Message
 
@@ -125,6 +164,10 @@ object MessageInbox {
                     quiet = ordered.all { it.quiet },
                     lines = ordered.flatMap { it.lines }.takeLast(MAX_LINES),
                     sbnKeys = ordered.map { it.sbnKey }.toSet(),
+                    isGroup = ordered.any { it.isGroup },
+                    // Something urgent stays urgent while it shows; a question is answered by what follows it.
+                    signal = if (ordered.any { it.signal == Signal.Urgent }) Signal.Urgent else ordered.last().signal,
+                    links = ordered.asReversed().flatMap { it.links }.distinct().take(MAX_LINKS),
                 )
             }
             .sortedByDescending { it.at }

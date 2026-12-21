@@ -72,4 +72,26 @@ class MessageInboxTest {
         assertTrue(MessageInbox.isNoise("Mona", "WhatsApp", "5 new messages from 2 chats"))
         assertFalse(MessageInbox.isNoise("Mona", "WhatsApp", "dinner at 8?"))
     }
+
+    @Test fun urgentStaysButAQuestionIsAnsweredByWhatFollows() {
+        fun send(key: String, at: Long, signal: Signal, links: List<String> = emptyList()) = MessageInbox.post(
+            Incoming(key, "com.whatsapp", "Mona", listOf("x"), 1, at, false, signal = signal, links = links),
+        )
+        send("1", 1, Signal.Question, listOf("https://a.test"))
+        send("2", 2, Signal.None, listOf("https://b.test"))
+        assertEquals(Signal.None, list[0].signal)
+        assertEquals(listOf("https://b.test", "https://a.test"), list[0].links)
+        send("3", 3, Signal.Urgent)
+        send("4", 4, Signal.None)
+        assertEquals(Signal.Urgent, list[0].signal)
+    }
+
+    @Test fun messageSense() {
+        assertEquals(Signal.Urgent, MessageSense.signal("call me ASAP", SourceKind.Message))
+        assertEquals(Signal.Question, MessageSense.signal("are you free", SourceKind.Message))
+        assertEquals(Signal.None, MessageSense.signal("Big sale, are you in?", SourceKind.Email))
+        assertEquals(Signal.None, MessageSense.signal("see https://a.test/?q=1", SourceKind.Message))
+        assertEquals(listOf("https://a.test/x"), MessageSense.links("see https://a.test/x."))
+        assertEquals("Study group", MessageSense.chatName("Study group (3 messages): Sam", "Study group", true))
+    }
 }

@@ -43,6 +43,7 @@ data class HomeUi(
     val next: List<Pair<String, AgendaItem>> = emptyList(),
     val favorites: List<PortedApp> = emptyList(),
     val waiting: Int = 0,
+    val unread: Int = 0,
     val needsSetup: Boolean = false,
 )
 
@@ -50,6 +51,7 @@ interface HomeActions {
     fun clock() {}
     fun calendar() {}
     fun inbox() {}
+    fun toRead() {}
     fun apps() {}
     fun modes() {}
     fun setup() {}
@@ -101,13 +103,13 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                 ui.favorites.forEach { app -> ListRow(app.label, titleLines = 1, onClick = { actions.open(app) }) }
             }
         }
-        Action(
-            "Capture",
-            { actions.capture(false) },
-            modifier = Modifier.padding(horizontal = Space.Side),
-            color = Calm.Quiet,
-            onLongClick = { actions.capture(true) },
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.Side),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Action("Capture", { actions.capture(false) }, color = Calm.Quiet, onLongClick = { actions.capture(true) })
+            Action(if (ui.unread > 0) "To read ${ui.unread}" else "To read", actions::toRead, color = Calm.Quiet)
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,

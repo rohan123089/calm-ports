@@ -4,9 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.kula.Journal
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.read.ReadEntry
+import com.rohan.calmports.read.ReadList
 import java.time.OffsetDateTime
 
 /**
@@ -80,6 +83,68 @@ class Vault(private val app: Context) {
     }
 
     fun addNote(text: String): Boolean = addCapture(text)
+
+    // ---- To read ----
+
+    fun readList(): List<ReadEntry> = ReadList.parse(readText(ReadList.PATH))
+
+    /** Drops a link or a line of text into To read. */
+    fun addToRead(text: String, subject: String = ""): Boolean {
+        val line = ReadList.lineFor(text, subject, TodoFormat.today()) ?: return false
+        return changeReadList("add to read") { ReadList.add(it, line) }
+    }
+
+    /** Copies a shared or picked file into the vault and lists it. */
+    fun addFileToRead(source: Uri): Boolean = synchronized(LOCK) {
+        // Only content handed over by another app: a file:// path could point at this app's own private files.
+        if (source.scheme != "content") return false
+        val tree = treeUri ?: return false
+        val resolver = app.contentResolver
+        val name = displayName(source)?.replace(Regex("[\\\\/:*?\"<>|#^\\[\\]]+"), " ")?.trim()?.ifEmpty { null } ?: "file"
+        val parent = ensureDir(tree, ReadList.FILES_DIR) ?: return false
+        val created = DocumentsContract.createDocument(
+            resolver, parent, resolver.getType(source) ?: "application/octet-stream", name,
+        ) ?: return false
+        val copied = runCatching {
+            resolver.openInputStream(source)!!.use { input -> resolver.openOutputStream(created, "w")!!.use { input.copyTo(it) } }
+        }.isSuccess
+        // The provider may have renamed it to avoid replacing another file.
+        val saved = displayName(created) ?: name
+        val listed = copied && changeReadList("add file to read") {
+            ReadList.add(it, ReadList.fileLine("${ReadList.FILES_DIR}/$saved", saved, TodoFormat.today()))
+        }
+        if (!listed) runCatching { DocumentsContract.deleteDocument(resolver, created) }
+        listed
+    }
+
+    fun setRead(entry: ReadEntry, done: Boolean): Boolean =
+        changeReadList(if (done) "mark read" else "mark unread") { it?.let { note -> ReadList.setDone(note, entry, done) } }
+
+    /** Takes the line off the list. A dropped file stays in the vault. */
+    fun removeFromRead(entry: ReadEntry): Boolean =
+        changeReadList("remove from to read") { it?.let { note -> ReadList.remove(note, entry) } }
+
+    /** A dropped file, for opening in another app. */
+    fun fileUri(rel: String): Uri? = uriFor(rel)
+
+    private fun changeReadList(reason: String, change: (String?) -> String?): Boolean = synchronized(LOCK) {
+        runCatching {
+            val existing = readText(ReadList.PATH)
+            val next = change(existing) ?: return@runCatching false
+            when {
+                next == existing -> true
+                // createNew refuses if the note exists but could not be read, so nothing is overwritten.
+                existing == null -> createNew(ReadList.PATH, next, reason)
+                else -> writeExisting(ReadList.PATH, next, reason, existing)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
 
     // ---- storage access ----
 
@@ -195,5 +260,6 @@ class Vault(private val app: Context) {
     private companion object {
         const val KEY = "tree_uri"
         const val TOOL = "calm-ports"
+        val LOCK = Any()
     }
 }

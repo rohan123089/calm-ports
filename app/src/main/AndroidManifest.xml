@@ -61,6 +61,29 @@
             </intent-filter>
         </activity>
 
+        <!-- "To read" in any app's Share sheet: a link, some text, PDFs or pictures. -->
+        <activity
+            android:name=".read.ToReadActivity"
+            android:exported="true"
+            android:label="@string/to_read_label"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
         <!-- Off by default. Turning "Use Calm ports as my home" on enables this, so Android offers it as a
              home app. Turning it off disables it and the Pixel launcher is the home again. -->
         <activity-alias

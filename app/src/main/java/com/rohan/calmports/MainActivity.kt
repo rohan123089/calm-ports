@@ -60,6 +60,7 @@ import com.rohan.calmports.notify.SourceKind
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ports.PortedApps
 import com.rohan.calmports.ports.Safety
+import com.rohan.calmports.read.ToReadScreen
 import com.rohan.calmports.service.CalmService
 import com.rohan.calmports.setup.ESSENTIAL
 import com.rohan.calmports.setup.HomeAppsContent
@@ -78,7 +79,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, InboxApps }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, InboxApps, ToRead }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -180,6 +181,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             Page.Modes -> ModesScreen(onClose = ::pop)
+            Page.ToRead -> ToReadScreen(onClose = ::pop)
             Page.HomeApps -> HomeAppsContent(
                 apps = favorites.mapNotNull { byPackage[it] },
                 onBack = ::pop,
@@ -221,16 +223,21 @@ class MainActivity : ComponentActivity() {
 
         HorizontalPager(state = pager) { page ->
             when (page) {
-                INBOX -> InboxScreen(refresh) { item -> openFromInbox(item, byPackage) }
+                INBOX -> InboxScreen(refresh, onToRead = { push(Page.ToRead) }) { item -> openFromInbox(item, byPackage) }
                 CALENDAR -> CalendarPage(vault, now.toLocalDate(), data)
                 else -> {
                     val conversations by MessageInbox.list.collectAsState()
                     val inboxPrefs = remember { InboxPrefs(this@MainActivity) }
+                    var unread by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(refresh, pages.size) {
+                        unread = withContext(Dispatchers.IO) { runCatching { vault.readList().count { !it.done } }.getOrDefault(0) }
+                    }
+                    val nowMs = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    val (sorting, cleared) = remember(refresh, pager.settledPage) { inboxPrefs.sorting() to inboxPrefs.clearedCalls() }
                     val waiting = InboxLogic.waiting(
-                        InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = remember(refresh, pager.settledPage) { inboxPrefs.clearedCalls() }),
+                        InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = cleared), sorting, nowMs,
                     )
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
-                    val nowMs = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                     HomeContent(
                         HomeUi(
                             now = now,
@@ -239,12 +246,14 @@ class MainActivity : ComponentActivity() {
                             next = Agenda.next(data?.agenda.orEmpty(), nowMs, 3),
                             favorites = favorites.filter { ModeEngine.isAppVisible(this@MainActivity, it) }.mapNotNull { byPackage[it] },
                             waiting = waiting,
+                            unread = unread,
                             needsSetup = !done.containsAll(ESSENTIAL),
                         ),
                         object : HomeActions {
                             override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
                             override fun calendar() = swipeTo(CALENDAR)
                             override fun inbox() = swipeTo(INBOX)
+                            override fun toRead() = push(Page.ToRead)
                             override fun apps() = push(Page.Apps)
                             override fun modes() = push(Page.Modes)
                             override fun setup() = push(Page.Setup)
@@ -306,6 +315,7 @@ class MainActivity : ComponentActivity() {
         val command = when (action) {
             is QuickAction.Todo -> action.describe(TodoFormat.today())
             is QuickAction.Note -> action.describe()
+            is QuickAction.Read -> action.describe()
             is QuickAction.Assistant -> action.describe()
             null -> null
         }
@@ -338,6 +348,7 @@ class MainActivity : ComponentActivity() {
                                 when (a) {
                                     is QuickAction.Todo -> vault.addTodoLine(a.line())
                                     is QuickAction.Note -> vault.addNote(a.text)
+                                    is QuickAction.Read -> vault.addToRead(a.text)
                                     is QuickAction.Assistant -> false
                                 }
                             }.getOrDefault(false)
