@@ -19,6 +19,8 @@ data class AgendaItem(
     val kind: Kind,
     val source: String = "",
     val hasCalendarLink: Boolean = false,
+    val sourceRel: String = "",
+    val rawTaskText: String = "",
 )
 
 data class AgendaGroup(val label: String, val items: List<AgendaItem>)
@@ -55,11 +57,15 @@ object Agenda {
     }
 
     /** Open to-dos with a day, overdue up to the horizon. Undated to-dos stay in Kula. */
-    fun fromTodoNotes(noteTexts: List<String>, today: LocalDate): List<AgendaItem> {
+    fun fromTodoNotes(noteTexts: List<String>, today: LocalDate): List<AgendaItem> =
+        fromTodoNotesWithSource(noteTexts.map { "" to it }, today)
+
+    /** Like [fromTodoNotes], keeping each note's relative path and raw task line text for editing. */
+    fun fromTodoNotesWithSource(notes: List<Pair<String, String>>, today: LocalDate): List<AgendaItem> {
         val todayStr = TodoFormat.today(today)
         val last = TodoFormat.addDays(todayStr, HORIZON_DAYS)
         val out = mutableListOf<AgendaItem>()
-        for (text in noteTexts) {
+        for ((rel, text) in notes) {
             for (t in TodoFormat.listTasks(text)) {
                 if (t.done) continue
                 val parsed = TodoFormat.parseTaskText(t.text)
@@ -67,7 +73,15 @@ object Agenda {
                 val at = AT.find(t.text)?.groupValues?.get(1)?.let { pad(it) }.orEmpty()
                 val title = parsed.title.replace(AT, "").replace(CAL, "").replace(Regex("""\s{2,}"""), " ").trim()
                 if (title.isEmpty()) continue
-                out += AgendaItem(parsed.due, at, title, Kind.Todo, hasCalendarLink = CAL.containsMatchIn(t.text))
+                out += AgendaItem(
+                    day = parsed.due,
+                    time = at,
+                    title = title,
+                    kind = Kind.Todo,
+                    hasCalendarLink = CAL.containsMatchIn(t.text),
+                    sourceRel = rel,
+                    rawTaskText = t.text,
+                )
             }
         }
         return out

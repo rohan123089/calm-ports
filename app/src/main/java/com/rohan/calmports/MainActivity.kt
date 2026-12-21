@@ -19,7 +19,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import com.rohan.calmports.home.*
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.vault.SaveResult
 import com.rohan.calmports.vault.Vault
+import com.rohan.calmports.vault.VaultStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -64,6 +66,7 @@ import com.rohan.calmports.ports.Safety
 import com.rohan.calmports.service.CalmService
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.CalmTheme
+import com.rohan.calmports.ui.KulaInboxScreen
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -71,6 +74,7 @@ class MainActivity : ComponentActivity() {
     /** An app waiting behind the pause screen: the app, whether it opens calmly, the seconds to wait. */
     private var gate by mutableStateOf<Triple<PortedApp, Boolean, Int>?>(null)
     private var showModes by mutableStateOf(false)
+    private var showKulaInbox by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,6 +84,11 @@ class MainActivity : ComponentActivity() {
                 val g = gate
                 if (showModes) {
                     com.rohan.calmports.modes.ModesScreen(onClose = { showModes = false; refresh++ })
+                } else if (showKulaInbox) {
+                    KulaInboxScreen(
+                        vault = remember { Vault(applicationContext) },
+                        onClose = { showKulaInbox = false; refresh++ },
+                    )
                 } else if (g != null) {
                     com.rohan.calmports.modes.FrictionGate(
                         appLabel = g.first.label,
@@ -171,17 +180,24 @@ class MainActivity : ComponentActivity() {
                 notice = if (AssistantHandoff.send(this, a.command)) "" else "No Google app found to ask."
                 query = ""
             } else lifecycleScope.launch {
-                val ok = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     runCatching {
                         when (a) {
-                            is QuickAction.Todo -> vault.addTodoLine(a.line())
-                            is QuickAction.Note -> vault.addNote(a.text)
-                            is QuickAction.Assistant -> false
+                            is QuickAction.Todo -> vault.addTodoLineResult(a.line())
+                            is QuickAction.Note -> vault.addCaptureResult(a.text)
+                            is QuickAction.Assistant -> SaveResult.IoError("Unsupported action")
                         }
-                    }.getOrDefault(false)
+                    }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
                 }
-                notice = if (ok) "Saved to Kula" else "Could not save. Choose your Kula folder first."
-                if (ok) query = ""
+                notice = when (result) {
+                    SaveResult.Saved -> "Saved to Kula"
+                    SaveResult.NoVault -> "Choose your Kula folder first."
+                    SaveResult.PermissionLost -> "Kula folder permission was lost. Choose it again."
+                    SaveResult.Conflict -> "Changed in Kula — try again."
+                    is SaveResult.IoError ->
+                        "Could not save to Kula." + if (result.message.isNotBlank()) " (${result.message})" else ""
+                }
+                if (result == SaveResult.Saved) query = ""
                 changed()
             }
         }
@@ -250,8 +266,24 @@ class MainActivity : ComponentActivity() {
                             .clickable { startActivity(Intent(this@MainActivity, CaptureActivity::class.java)) }
                             .padding(vertical = 10.dp),
                     )
+                    Text(
+                        "Kula inbox",
+                        color = Calm.Text, fontSize = 17.sp,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { showKulaInbox = true }
+                            .padding(vertical = 10.dp),
+                    )
                 }
-                item { Today(data, { folder.launch(null) }, { calendarPermission.launch(it) }) }
+                item {
+                    Today(
+                        data = data,
+                        vault = vault,
+                        pickFolder = { folder.launch(null) },
+                        askCalendar = { calendarPermission.launch(it) },
+                        onNotice = { notice = it },
+                        changed = changed,
+                    )
+                }
                 item { Messages(calm, connected) }
                 if (calm.isNotEmpty()) item { SectionLabel("Calm") }
                 items(calm, key = { "c" + it.packageName }) { app -> AppRow(app, true, connected) }
@@ -267,6 +299,7 @@ class MainActivity : ComponentActivity() {
                 items(all, key = { "a" + it.packageName }) { app -> AppRow(app, false, connected) }
                 item {
                     SwipeRow(tick, connected, changed); HomeRow(tick, changed)
+                    KulaFolderRow(data, vault, { folder.launch(null) }, changed)
                     Text(
                         "Modes, pauses and Seal",
                         color = Calm.Text, fontSize = 16.sp,
@@ -380,26 +413,184 @@ class MainActivity : ComponentActivity() {
 
     /** One list for the day: calendar events from every calendar, plus Kula to-dos that have a day. */
     @Composable
-    private fun Today(data: HomeData?, pickFolder: () -> Unit, askCalendar: (String) -> Unit) {
+    private fun Today(
+        data: HomeData?,
+        vault: Vault,
+        pickFolder: () -> Unit,
+        askCalendar: (String) -> Unit,
+        onNotice: (String) -> Unit,
+        changed: () -> Unit,
+    ) {
         if (data == null) return
+        var expandedKey by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+
+        fun applyTodoEdit(item: AgendaItem, op: (com.rohan.calmports.kula.SafeEdit.Snapshot) -> SaveResult) {
+            if (busy) return
+            val snapshot = data.todoSnapshots[item.sourceRel]
+            if (snapshot == null) {
+                expandedKey = null
+                onNotice("Changed in Kula — refreshed. Try again.")
+                changed()
+                return
+            }
+            busy = true
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { op(snapshot) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                }
+                busy = false
+                when (result) {
+                    SaveResult.Saved -> {
+                        expandedKey = null
+                        onNotice("Updated in Kula")
+                        changed()
+                    }
+                    SaveResult.Conflict -> {
+                        expandedKey = null
+                        onNotice("Changed in Kula — refreshed. Try again.")
+                        changed()
+                    }
+                    SaveResult.PermissionLost -> {
+                        expandedKey = null
+                        onNotice("Kula folder permission was lost. Reconnect below.")
+                        changed()
+                    }
+                    SaveResult.NoVault -> {
+                        expandedKey = null
+                        onNotice("Choose your Kula folder first.")
+                        changed()
+                    }
+                    is SaveResult.IoError -> {
+                        onNotice(
+                            "Could not update in Kula." +
+                                if (result.message.isNotBlank()) " (${result.message})" else "",
+                        )
+                    }
+                }
+            }
+        }
+
         data.agenda.forEach { g ->
             SectionLabel(g.label)
-            g.items.forEach { i ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+            g.items.forEachIndexed { idx, i ->
+                val editable = i.kind == Kind.Todo && i.sourceRel.isNotEmpty() && i.rawTaskText.isNotEmpty()
+                val key = "${g.label}|$idx|${i.sourceRel}|${i.rawTaskText}"
+                val expanded = editable && expandedKey == key
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = editable) {
+                                expandedKey = if (expanded) null else key
+                            }
+                            .padding(vertical = 5.dp),
+                    ) {
+                        Text(
+                            if (i.kind == Kind.Todo) "\u25CB" else "\u2022",
+                            color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.padding(end = 8.dp),
+                        )
+                        Text(
+                            (if (i.time.isNotEmpty()) i.time + "  " else "") + i.title,
+                            color = if (g.label == "Overdue") Calm.Quiet else Calm.Text, fontSize = 17.sp,
+                        )
+                    }
+                    if (expanded) {
+                        val today = TodoFormat.today()
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 22.dp, top = 2.dp, bottom = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                TodoAction("Done", enabled = !busy) {
+                                    applyTodoEdit(i) { snap -> vault.tickTodo(i.sourceRel, snap, i.rawTaskText) }
+                                }
+                                TodoAction("Today", enabled = !busy) {
+                                    applyTodoEdit(i) { snap -> vault.rescheduleTodo(i.sourceRel, snap, i.rawTaskText, today) }
+                                }
+                                TodoAction("Tomorrow", enabled = !busy) {
+                                    applyTodoEdit(i) { snap ->
+                                        vault.rescheduleTodo(i.sourceRel, snap, i.rawTaskText, TodoFormat.addDays(today, 1))
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                TodoAction("+1 week", enabled = !busy) {
+                                    applyTodoEdit(i) { snap ->
+                                        vault.rescheduleTodo(i.sourceRel, snap, i.rawTaskText, TodoFormat.addDays(today, 7))
+                                    }
+                                }
+                                TodoAction("Clear due", color = Calm.Quiet, enabled = !busy) {
+                                    applyTodoEdit(i) { snap -> vault.rescheduleTodo(i.sourceRel, snap, i.rawTaskText, "") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!data.vaultConnected) {
+            val prompt = if (data.vaultStatus == VaultStatus.PermissionLost) {
+                "Reconnect your Kula folder (permission was lost)"
+            } else {
+                "Connect your Kula folder (to-dos and notes)"
+            }
+            Setup(prompt) { pickFolder() }
+        }
+        if (!data.calendarGranted) Setup("Show my calendars") { askCalendar(android.Manifest.permission.READ_CALENDAR) }
+        if (!data.usageGranted) Setup("Show the day dots (Usage access)") { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+    }
+
+    @Composable
+    private fun TodoAction(
+        label: String,
+        color: Color = Calm.Text,
+        enabled: Boolean = true,
+        onClick: () -> Unit,
+    ) = Text(
+        label,
+        color = if (enabled) color else Calm.Quiet,
+        fontSize = 14.sp,
+        modifier = Modifier
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 4.dp),
+    )
+
+    @Composable
+    private fun KulaFolderRow(data: HomeData?, vault: Vault, pickFolder: () -> Unit, changed: () -> Unit) {
+        val status = data?.vaultStatus ?: vault.vaultStatus()
+        val label = when (status) {
+            VaultStatus.Connected -> "Kula folder: Connected"
+            VaultStatus.PermissionLost -> "Kula folder: Permission lost"
+            VaultStatus.Missing -> "Kula folder: Not connected"
+        }
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text(label, color = Calm.Text, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp))
+            Row(
+                Modifier.padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Text(
+                    if (status == VaultStatus.Connected) "Change folder" else "Choose folder",
+                    color = Calm.Quiet,
+                    fontSize = 14.sp,
+                    modifier = Modifier.clickable(onClick = pickFolder).padding(vertical = 4.dp),
+                )
+                if (vault.treeUri != null) {
                     Text(
-                        if (i.kind == Kind.Todo) "\u25CB" else "\u2022",
-                        color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.padding(end = 8.dp),
-                    )
-                    Text(
-                        (if (i.time.isNotEmpty()) i.time + "  " else "") + i.title,
-                        color = if (g.label == "Overdue") Calm.Quiet else Calm.Text, fontSize = 17.sp,
+                        "Disconnect",
+                        color = Calm.Quiet,
+                        fontSize = 14.sp,
+                        modifier = Modifier.clickable {
+                            vault.disconnect()
+                            changed()
+                        }.padding(vertical = 4.dp),
                     )
                 }
             }
         }
-        if (!data.vaultConnected) Setup("Connect your Kula folder (to-dos and notes)") { pickFolder() }
-        if (!data.calendarGranted) Setup("Show my calendars") { askCalendar(android.Manifest.permission.READ_CALENDAR) }
-        if (!data.usageGranted) Setup("Show the day dots (Usage access)") { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
     }
 
     @Composable

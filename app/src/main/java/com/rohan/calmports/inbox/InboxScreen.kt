@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,12 +44,19 @@ import androidx.compose.ui.unit.sp
 import com.rohan.calmports.notify.MessageInbox
 import com.rohan.calmports.notify.SourceKind
 import com.rohan.calmports.ui.Calm
+import com.rohan.calmports.vault.SaveResult
+import com.rohan.calmports.vault.Vault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One place for messages, email and missed calls. Plain text on black; nothing leaves the phone. */
 @Composable
 fun InboxScreen(onClose: () -> Unit, onOpenApp: (packageName: String) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { InboxPrefs(context) }
+    val vault = remember { Vault(context) }
+    val scope = rememberCoroutineScope()
     val conversations by MessageInbox.list.collectAsState()
     val voicemail by MessageInbox.voicemail.collectAsState()
     var flagged by remember { mutableStateOf(prefs.flagged()) }
@@ -137,6 +145,24 @@ fun InboxScreen(onClose: () -> Unit, onOpenApp: (packageName: String) -> Unit) {
                     onGroup = { setGroup(item.who, it) },
                     onOpen = { onOpenApp(item.packageName) },
                     onClear = { clear(item) },
+                    onSaveToKula = { appLabel, onResult ->
+                        val noteText = "Follow up: ${item.who} (${InboxLogic.sourceLabel(item.kind, appLabel)})"
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    vault.addCaptureResult(noteText, why = "", source = "calm-ports-inbox")
+                                }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                            }
+                            val msg = when (result) {
+                                SaveResult.Saved -> "Saved to Kula"
+                                SaveResult.NoVault -> "Choose your Kula folder on Home first."
+                                SaveResult.PermissionLost -> "Kula folder permission was lost. Reconnect on Home."
+                                SaveResult.Conflict -> "Conflict saving to Kula. Try again."
+                                is SaveResult.IoError -> "Could not save to Kula."
+                            }
+                            onResult(msg)
+                        }
+                    },
                 )
                 HorizontalDivider(color = Calm.Line)
             }
@@ -155,6 +181,7 @@ private fun InboxRow(
     onGroup: (Group) -> Unit,
     onOpen: () -> Unit,
     onClear: () -> Unit,
+    onSaveToKula: (appLabel: String, onResult: (String) -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
     val appLabel = remember(item.packageName) {
@@ -174,6 +201,8 @@ private fun InboxRow(
         if (expanded) {
             var text by remember(item.key) { mutableStateOf("") }
             var status by remember(item.key) { mutableStateOf<String?>(null) }
+            var kulaStatus by remember(item.key) { mutableStateOf<String?>(null) }
+            var saving by remember(item.key) { mutableStateOf(false) }
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
                 if (item.kind != SourceKind.Call && ReplyStore.canReply(item.key)) {
                     BasicTextField(
@@ -206,6 +235,21 @@ private fun InboxRow(
                     Action(if (flagged) "Unflag" else "Flag", onFlag)
                     Action("Open app", onOpen)
                     Action("Clear", onClear)
+                }
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Action(if (saving) "Saving..." else "Save to Kula") {
+                        if (!saving) {
+                            saving = true
+                            kulaStatus = null
+                            onSaveToKula(appLabel) { msg ->
+                                saving = false
+                                kulaStatus = msg
+                            }
+                        }
+                    }
+                }
+                kulaStatus?.let {
+                    Text(it, color = Calm.Quiet, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
                 }
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Text("Group", color = Calm.Quiet, fontSize = 14.sp)

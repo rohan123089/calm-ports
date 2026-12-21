@@ -75,6 +75,56 @@ class HomeLogicTest {
         assertEquals(Kind.Event, g[2].items[0].kind)
     }
 
+    @Test fun fromTodoNotesWithSourcePreservesSourceAndFilters() {
+        val rawLinked = "Call mum 📅 2026-12-21 [at:: 9:00] [cal:: kula-1]"
+        val rawOverdue = "Overdue task 📅 2026-12-18"
+        val rawToday = "File tax 📅 2026-12-20"
+        val rawAtHorizon = "Horizon task 📅 ${today.plusDays(Agenda.HORIZON_DAYS.toLong())}"
+        val rawPastHorizon = "Too far 📅 ${today.plusDays(Agenda.HORIZON_DAYS.toLong() + 1)}"
+        val noteA = listOf(
+            "- [ ] $rawLinked",
+            "- [ ] $rawOverdue",
+            "- [x] Done task 📅 2026-12-20",
+            "- [ ] Undated task",
+        ).joinToString("\n")
+        val noteB = listOf(
+            "- [ ] $rawToday",
+            "- [ ] $rawAtHorizon",
+            "- [ ] $rawPastHorizon",
+        ).joinToString("\n")
+
+        val todos = Agenda.fromTodoNotesWithSource(
+            listOf("Todo/Work.md" to noteA, "Todo/To-do.md" to noteB),
+            today,
+        )
+        assertEquals(listOf("Call mum", "Overdue task", "File tax", "Horizon task"), todos.map { it.title })
+
+        val linked = todos[0]
+        assertEquals("Todo/Work.md", linked.sourceRel)
+        assertEquals(rawLinked, linked.rawTaskText)
+        assertEquals("09:00", linked.time)
+        assertEquals("Call mum", linked.title)
+        assertTrue(linked.hasCalendarLink)
+
+        val overdue = todos[1]
+        assertEquals("Todo/Work.md", overdue.sourceRel)
+        assertEquals(rawOverdue, overdue.rawTaskText)
+        assertFalse(overdue.hasCalendarLink)
+
+        assertEquals("Todo/To-do.md", todos[2].sourceRel)
+        assertEquals(rawToday, todos[2].rawTaskText)
+        assertEquals("Todo/To-do.md", todos[3].sourceRel)
+        assertEquals(rawAtHorizon, todos[3].rawTaskText)
+
+        // Mirrored calendar event deduplicates against the linked todo.
+        val at = { hh: Int -> today.atStartOfDay(zone).plusHours(hh.toLong()).toInstant().toEpochMilli() }
+        val event = CalEvent("Call mum", at(33), at(34), false, "Kula")
+        val merged = Agenda.merge(Agenda.fromEvents(listOf(event), today, zone) + todos, today)
+        val tomorrow = merged.first { it.label == "Tomorrow" }
+        assertEquals(1, tomorrow.items.size)
+        assertEquals(Kind.Event, tomorrow.items[0].kind)
+    }
+
     @Test fun heyGoogleGoesToTheAssistant() {
         assertEquals(QuickAction.Assistant("turn off the lamp"), ActionParser.parse("Hey Google, turn off the lamp", "2026-12-20"))
         assertNull(ActionParser.parse("google home", "2026-12-20"))
