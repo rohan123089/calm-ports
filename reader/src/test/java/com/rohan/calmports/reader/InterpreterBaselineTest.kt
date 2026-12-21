@@ -56,8 +56,8 @@ class InterpreterBaselineTest {
         val root = n(bounds = IntRect(0, 0, 480, 640), children = arrayOf(
             n(text = "Feed", bounds = IntRect(0, 100, 480, 200)),
             n("com.google.android.material.bottomnavigation.BottomNavigationView", bounds = IntRect(0, 560, 480, 640), children = arrayOf(
-                n(click = true, desc = "Home", bounds = IntRect(0, 560, 240, 640), children = arrayOf(n(click = true, desc = "Home icon"))),
-                n(click = true, desc = "Profile", bounds = IntRect(240, 560, 480, 640), children = arrayOf(n(click = true, desc = "Profile icon"))),
+                n(click = true, desc = "Home", bounds = IntRect(0, 560, 240, 640), children = arrayOf(n(click = true, desc = "Home icon", bounds = IntRect(0, 560, 240, 640)))),
+                n(click = true, desc = "Profile", bounds = IntRect(240, 560, 480, 640), children = arrayOf(n(click = true, desc = "Profile icon", bounds = IntRect(240, 560, 480, 640)))),
             )),
         ))
         assertEquals(listOf("Home", "Profile"), snap(root).options.map { it.label })
