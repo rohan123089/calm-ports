@@ -197,6 +197,15 @@ class MainActivity : ComponentActivity() {
                 )
             }
             if (q.isEmpty()) {
+                item {
+                    Text(
+                        "Capture to Kula",
+                        color = Calm.Text, fontSize = 17.sp,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { startActivity(Intent(this@MainActivity, CaptureActivity::class.java)) }
+                            .padding(vertical = 10.dp),
+                    )
+                }
                 item { Today(data, { folder.launch(null) }, { calendarPermission.launch(it) }) }
                 item { Messages(calm, connected) }
                 if (calm.isNotEmpty()) item { SectionLabel("Calm") }

@@ -53,12 +53,23 @@ class Vault(private val app: Context) {
         }
     }
 
-    /** Drops a note into `Inbox/` as a capture, for Kula to sort. */
-    fun addNote(text: String): Boolean {
+    /**
+     * Kula's capture: one new file in `Inbox/`, never touching an existing one. The kind (note, link, list)
+     * is guessed the way Kula guesses it; [why] is the "why I kept it" line.
+     */
+    fun addCapture(text: String, why: String = "", source: String = "calm-ports"): Boolean {
+        val body = text.trim()
+        if (body.isEmpty()) return false
         val now = OffsetDateTime.now()
-        val rel = CaptureFormat.captureRelPath(text, deviceTag, now)
-        return createNew(rel, CaptureFormat.captureNoteText(text, source = "calm-ports", now = now), "quick note")
+        val kind = CaptureFormat.guessKind(body)
+        val rel = CaptureFormat.captureRelPath(body, deviceTag, now)
+        val note = CaptureFormat.captureNoteText(
+            body, source = source, kind = kind, url = CaptureFormat.extractUrl(body), why = why, now = now,
+        )
+        return createNew(rel, note, "quick capture")
     }
+
+    fun addNote(text: String): Boolean = addCapture(text)
 
     // ---- storage access ----
 

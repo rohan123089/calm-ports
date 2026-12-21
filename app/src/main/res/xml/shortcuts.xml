@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="capture"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/capture_label"
+        android:shortcutLongLabel="@string/capture_label">
+        <intent
+            android:action="com.rohan.calmports.CAPTURE"
+            android:targetPackage="com.rohan.calmports"
+            android:targetClass="com.rohan.calmports.CaptureActivity" />
+    </shortcut>
+</shortcuts>

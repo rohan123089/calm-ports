@@ -1,0 +1,112 @@
+package com.rohan.calmports
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import com.rohan.calmports.kula.CaptureFormat
+import com.rohan.calmports.ui.Calm
+import com.rohan.calmports.ui.CalmTheme
+import com.rohan.calmports.vault.Vault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Kula's quick capture on the phone: a thought, a link or a list, plus a "why I kept it" line, saved as one
+ * new file in the vault's Inbox. Opens from the home screen, the app icon's long-press, or Share in any app.
+ */
+class CaptureActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val shared = if (intent?.action == Intent.ACTION_SEND) {
+            listOfNotNull(
+                intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() },
+                intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() },
+            ).distinct().joinToString("\n")
+        } else ""
+        val fromShare = shared.isNotEmpty()
+        setContent {
+            CalmTheme {
+                val vault = remember { Vault(applicationContext) }
+                var text by remember { mutableStateOf(shared) }
+                var why by remember { mutableStateOf("") }
+                var status by remember { mutableStateOf("") }
+                var connected by remember { mutableStateOf(vault.hasVault()) }
+                val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                    if (uri != null) { vault.remember(uri); connected = true; status = "" }
+                }
+                fun save() {
+                    val body = text
+                    if (body.isBlank()) { status = "Nothing to save yet"; return }
+                    lifecycleScope.launch {
+                        val ok = withContext(Dispatchers.IO) { runCatching { vault.addCapture(body, why.trim(), if (fromShare) "calm-ports-share" else "calm-ports") }.getOrDefault(false) }
+                        if (ok) finish() else status = "Could not save. Is the Kula folder chosen?"
+                    }
+                }
+                Column(
+                    Modifier.fillMaxSize().background(Calm.Black).statusBarsPadding().imePadding().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Cancel", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable { finish() }.padding(vertical = 6.dp))
+                        Text("Save", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { save() }.padding(vertical = 6.dp))
+                    }
+                    val kind = remember(text) { if (text.isBlank()) "" else CaptureFormat.guessKind(text.trim()) }
+                    Text(if (kind.isEmpty()) "Capture to Kula" else "Capture to Kula  \u00B7  $kind", color = Calm.Quiet, fontSize = 13.sp)
+                    BasicTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        textStyle = TextStyle(color = Calm.Text, fontSize = 19.sp),
+                        cursorBrush = SolidColor(Calm.Text),
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        decorationBox = { inner ->
+                            if (text.isEmpty()) Text("A thought, a link, or a list (- [ ] item)", color = Calm.Quiet, fontSize = 19.sp)
+                            inner()
+                        },
+                    )
+                    HorizontalDivider(color = Calm.Line)
+                    BasicTextField(
+                        value = why,
+                        onValueChange = { why = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Calm.Text, fontSize = 16.sp),
+                        cursorBrush = SolidColor(Calm.Text),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            if (why.isEmpty()) Text("Why keep it? (optional)", color = Calm.Quiet, fontSize = 16.sp)
+                            inner()
+                        },
+                    )
+                    if (!connected) Text("Choose your Kula folder", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { folder.launch(null) }.padding(vertical = 8.dp))
+                    if (status.isNotEmpty()) Text(status, color = Calm.Quiet, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
