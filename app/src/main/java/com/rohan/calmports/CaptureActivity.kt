@@ -12,6 +12,7 @@ import com.rohan.calmports.home.QuickAction
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,9 +21,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -51,6 +51,8 @@ import kotlinx.coroutines.withContext
 class CaptureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val bars = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         val shared = if (intent?.action == Intent.ACTION_SEND) {
             listOfNotNull(
                 intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() },
@@ -100,13 +102,13 @@ class CaptureActivity : ComponentActivity() {
                     }
                 }
                 Column(
-                    Modifier.fillMaxSize().background(Calm.Black).statusBarsPadding().imePadding().padding(20.dp),
+                    Modifier.fillMaxSize().background(Calm.Black).safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Cancel", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable { finish() }.padding(vertical = 6.dp))
-                        Text("Speak", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { listen() }.padding(vertical = 6.dp))
-                        Text("Save", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { save() }.padding(vertical = 6.dp))
+                        Text("Cancel", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable { finish() }.padding(vertical = 12.dp))
+                        Text("Speak", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { listen() }.padding(vertical = 12.dp))
+                        Text("Save", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { save() }.padding(vertical = 12.dp))
                     }
                     val kind = remember(text) { if (text.isBlank()) "" else CaptureFormat.guessKind(text.trim()) }
                     Text(if (kind.isEmpty()) "Capture to Kula" else "Capture to Kula  \u00B7  $kind", color = Calm.Quiet, fontSize = 13.sp)

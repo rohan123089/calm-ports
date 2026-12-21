@@ -70,9 +70,21 @@ class HomeLogicTest {
         val g = Agenda.merge(items, today)
         assertEquals(listOf("Overdue", "Today", "Tomorrow"), g.map { it.label })
         assertEquals(listOf("Birthday", "Lecture", "file tax"), g[1].items.map { it.title })
-        // The mirrored to-do is not shown twice.
+        // The mirrored to-do is not shown twice, and the one kept can be ticked.
         assertEquals(1, g[2].items.size)
-        assertEquals(Kind.Event, g[2].items[0].kind)
+        assertEquals(Kind.Todo, g[2].items[0].kind)
+    }
+
+    @Test fun nextSkipsFinishedEventsAndPutsTodayBeforeOverdue() {
+        val at = { hh: Int -> today.atStartOfDay(zone).plusHours(hh.toLong()).toInstant().toEpochMilli() }
+        val events = listOf(
+            CalEvent("Over", at(8), at(9), false, "Uni"),
+            CalEvent("Later", at(15), at(16), false, "Uni"),
+            CalEvent("Tomorrow thing", at(33), at(34), false, "Uni"),
+        )
+        val note = "- [ ] old thing \uD83D\uDCC5 2026-12-18"
+        val g = Agenda.merge(Agenda.fromEvents(events, today, zone) + Agenda.fromTodoNotes(listOf(note), today), today)
+        assertEquals(listOf("Later", "old thing", "Tomorrow thing"), Agenda.next(g, at(12), 3).map { it.second.title })
     }
 
     @Test fun heyGoogleGoesToTheAssistant() {

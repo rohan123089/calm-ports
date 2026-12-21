@@ -24,6 +24,15 @@ Next:
 2. Write a WhatsApp recipe from real screen dumps (an export button is not built yet).
 3. Optional: notifications for "who messaged" without opening anything.
 
+## The screens
+
+- **Home**: time, day dots, the next three things, up to six apps. Swipe right for the Inbox, left for the Calendar, up for all Apps.
+- **Inbox**: one row per sender per app, newest first, flagged rows on top. It mirrors the notification shade for the apps you tick: silent notifications fold under "Quiet", dismissed ones leave. Message text is held in memory only.
+- **Calendar**: two weeks of events (read only) and Kula to-dos, which can be ticked.
+- **Setup** (first run) and **Settings** (bottom of Apps): permissions, apps on Home, inbox apps, modes.
+
+`./gradlew :app:testDebugUnitTest` also draws each screen into `app/build/screenshots`.
+
 ## Install and update
 
 CI attaches `calm-ports-debug` to every run. Debug builds are signed with a throwaway key that

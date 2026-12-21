@@ -76,3 +76,30 @@ class ReplyStoreTest {
         assertEquals(ReplyResult.Failed, ReplyStore.reply("k", "hi"))
     }
 }
+
+class InboxSectionsTest {
+    private fun item(key: String, at: Long, quiet: Boolean = false) =
+        InboxItem(key, "pkg", key, SourceKind.Message, 1, at, quiet = quiet, lines = listOf("secret"))
+
+    @Test fun quietRowsAreFoldedUnlessFlagged() {
+        val s = InboxLogic.sections(listOf(item("a", 1), item("b", 2, true), item("c", 3, true)), setOf("c"), Group.All, emptyMap())
+        assertEquals(listOf("c", "a"), s.main.map { it.key })
+        assertEquals(listOf("b"), s.quiet.map { it.key })
+    }
+
+    @Test fun flaggedRowsOutliveTheirNotificationWithoutText() {
+        val saved = InboxLogic.decodeFlag(InboxLogic.encodeFlag(item("a", 5)))!!
+        assertTrue(saved.lines.isEmpty())
+        val all = InboxLogic.merge(emptyList(), emptyList(), listOf(saved))
+        assertEquals(listOf("a"), all.map { it.key })
+        assertTrue(all[0].gone)
+        assertEquals(0, InboxLogic.waiting(all))
+    }
+
+    @Test fun aClearedCallStaysClearedUntilTheyRingAgain() {
+        val calls = InboxLogic.callItems(listOf(CallRow("+1", "Mum", 10)), "dialer")
+        assertTrue(InboxLogic.merge(emptyList(), calls, clearedCalls = mapOf("call|Mum" to 10L)).isEmpty())
+        val again = InboxLogic.callItems(listOf(CallRow("+1", "Mum", 11)), "dialer")
+        assertEquals(1, InboxLogic.merge(emptyList(), again, clearedCalls = mapOf("call|Mum" to 10L)).size)
+    }
+}

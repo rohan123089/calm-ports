@@ -14,6 +14,12 @@ object HomeMode {
     fun isOn(ctx: Context): Boolean =
         ctx.packageManager.getComponentEnabledSetting(alias(ctx)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
 
+    /** Whether pressing Home actually lands here. */
+    fun isDefault(ctx: Context): Boolean {
+        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+        return ctx.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == ctx.packageName
+    }
+
     fun set(ctx: Context, on: Boolean) {
         ctx.packageManager.setComponentEnabledSetting(
             alias(ctx),

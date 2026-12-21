@@ -38,8 +38,18 @@ class Vault(private val app: Context) {
     // ---- what the home screen asks for ----
 
     /** Text of every to-do note under `Todo/` (not the `_lists.md` bookkeeping). */
-    fun todoNotes(): List<String> =
-        markdownNames("Todo").filter { !it.startsWith("_") }.mapNotNull { readText("Todo/$it") }
+    fun todoNotes(): List<Pair<String, String>> =
+        markdownNames("Todo").filter { !it.startsWith("_") }.mapNotNull { name -> readText("Todo/$name")?.let { "Todo/$name" to it } }
+
+    /**
+     * Ticks the open to-do whose line text is [raw]. False if the note changed so that the line can no longer
+     * be found exactly once; nothing is written then.
+     */
+    fun tickTodo(rel: String, raw: String): Boolean {
+        val before = readText(rel) ?: return false
+        val after = TodoFormat.tickByText(before, raw) ?: return false
+        return writeExisting(rel, after, "tick to-do", before)
+    }
 
     /** Appends a to-do line to `Todo/To-do.md`, creating it the way Satchel does. */
     fun addTodoLine(line: String): Boolean {

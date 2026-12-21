@@ -86,7 +86,7 @@ fun CalmScreen(session: Session) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { optionsOpen = false; session.pressAction(spec.handle) }
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .padding(horizontal = Space.Side, vertical = 14.dp),
                     )
                 }
                 Text(
@@ -96,7 +96,7 @@ fun CalmScreen(session: Session) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { optionsOpen = false; session.showOriginal() }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .padding(horizontal = Space.Side, vertical = 12.dp),
                 )
                 listOf("Copy screen, text hidden" to true, "Copy screen, full text" to false).forEach { (label, hide) ->
                     Text(
@@ -106,16 +106,16 @@ fun CalmScreen(session: Session) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { optionsOpen = false; session.exportScreen(hide) }
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                            .padding(horizontal = Space.Side, vertical = 12.dp),
                     )
                 }
             }
             HorizontalDivider(color = Calm.Line)
         }
         val notice by session.notice.collectAsState()
-        notice?.let { Text(it, color = Calm.Quiet, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
+        notice?.let { Text(it, color = Calm.Quiet, fontSize = 13.sp, modifier = Modifier.padding(horizontal = Space.Side, vertical = 8.dp)) }
         if (model == null) {
-            Text("Opening ${session.app.label}\u2026", color = Calm.Quiet, modifier = Modifier.padding(20.dp))
+            Text("Opening ${session.app.label}\u2026", color = Calm.Quiet, modifier = Modifier.padding(Space.Side))
         } else {
             var limit by remember(session.app.packageName, model.signature) { mutableStateOf(FeedLimit.initial(session.app.packageName)) }
             Body(
@@ -136,25 +136,10 @@ private fun TopBar(
     onAction: (ActionSpec) -> Unit,
     onOptions: () -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-    ) {
-        Text("Back", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onBack))
-        Text(
-            title,
-            color = Calm.Text,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        actions.forEach { a -> Text(a.label, color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { onAction(a) }) }
-        if (hasOptions) Text("More", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onOptions))
-        Text("Exit", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onExit))
+    Header(title, onBack = onBack) {
+        actions.forEach { a -> Action(a.label, { onAction(a) }) }
+        if (hasOptions) Action("More", onOptions, color = Calm.Quiet)
+        Action("Exit", onExit, color = Calm.Quiet)
     }
 }
 
@@ -183,7 +168,7 @@ private fun Body(
     LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
         items(rows, key = { it.key }) { block -> Row(block, session) }
         if (atLimit) item(key = "calm-enough") {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 24.dp)) {
                 Text("That\u2019s enough for now.", color = Calm.Text, fontSize = 18.sp)
                 Text(
                     "Show ${FeedLimit.STEP} more",
@@ -200,7 +185,7 @@ private fun Body(
 @Composable
 private fun Row(block: Block, session: Session) {
     when (block) {
-        is TextBlock -> Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        is TextBlock -> Column(Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 8.dp)) {
             Text(
                 block.text,
                 color = Calm.Text,
@@ -218,7 +203,7 @@ private fun Row(block: Block, session: Session) {
                     onClick = { session.press(block) },
                     onLongClick = { if (block.longClick != null) session.press(block, long = true) },
                 )
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = Space.Side, vertical = 12.dp),
         ) {
             val mark = when (block.checked) {
                 true -> "[x] "
@@ -231,7 +216,7 @@ private fun Row(block: Block, session: Session) {
 
         is FieldBlock -> {
             var value by remember(block.key) { mutableStateOf(block.text) }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 10.dp)) {
                 BasicTextField(
                     value = value,
                     onValueChange = { value = it; session.setText(block.key, it) },
@@ -256,7 +241,7 @@ private fun Row(block: Block, session: Session) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { session.pressAction(block.handle) }
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = Space.Side, vertical = 14.dp),
         )
     }
 }

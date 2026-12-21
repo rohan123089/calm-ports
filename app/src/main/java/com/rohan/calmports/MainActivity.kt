@@ -1,487 +1,382 @@
 package com.rohan.calmports
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
-import android.provider.Settings
+import android.provider.AlarmClock
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.border
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.layout.Arrangement
-import com.rohan.calmports.home.*
-import com.rohan.calmports.kula.TodoFormat
-import com.rohan.calmports.vault.Vault
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.core.app.NotificationManagerCompat
+import com.rohan.calmports.apps.AppsActions
+import com.rohan.calmports.apps.AppsContent
+import com.rohan.calmports.apps.AppsUi
+import com.rohan.calmports.apps.Favorites
+import com.rohan.calmports.calendar.CalendarActions
+import com.rohan.calmports.calendar.CalendarApp
+import com.rohan.calmports.calendar.CalendarContent
+import com.rohan.calmports.calendar.CalendarUi
+import com.rohan.calmports.home.ActionParser
+import com.rohan.calmports.home.Agenda
+import com.rohan.calmports.home.AgendaItem
+import com.rohan.calmports.home.AssistantHandoff
+import com.rohan.calmports.home.HomeActions
+import com.rohan.calmports.home.HomeContent
+import com.rohan.calmports.home.HomeData
+import com.rohan.calmports.home.HomeUi
+import com.rohan.calmports.home.QuickAction
+import com.rohan.calmports.inbox.InboxItem
+import com.rohan.calmports.inbox.InboxLogic
+import com.rohan.calmports.inbox.InboxPrefs
+import com.rohan.calmports.inbox.InboxScreen
+import com.rohan.calmports.inbox.dial
+import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.modes.FrictionGate
+import com.rohan.calmports.modes.ModeEngine
+import com.rohan.calmports.modes.ModesScreen
+import com.rohan.calmports.modes.OpenDecision
 import com.rohan.calmports.notify.MessageInbox
+import com.rohan.calmports.notify.MessageListener
+import com.rohan.calmports.notify.SourceKind
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ports.PortedApps
 import com.rohan.calmports.ports.Safety
 import com.rohan.calmports.service.CalmService
-import com.rohan.calmports.ui.Calm
+import com.rohan.calmports.setup.ESSENTIAL
+import com.rohan.calmports.setup.HomeAppsContent
+import com.rohan.calmports.setup.InboxAppsContent
+import com.rohan.calmports.setup.SettingsContent
+import com.rohan.calmports.setup.SetupScreen
+import com.rohan.calmports.setup.doneSteps
 import com.rohan.calmports.ui.CalmTheme
+import com.rohan.calmports.vault.Vault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/** Screens opened on top of the three you swipe between. */
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, InboxApps }
+
+private const val INBOX = 0
+private const val HOME = 1
+private const val CALENDAR = 2
 
 class MainActivity : ComponentActivity() {
+    /** Bumped whenever something on the phone may have changed. */
     private var refresh by mutableIntStateOf(0)
-    /** An app waiting behind the pause screen: the app, whether it opens calmly, the seconds to wait. */
+    /** Bumped when Home is pressed while we are already showing. */
+    private var goHome by mutableIntStateOf(0)
+    private val pages = mutableStateListOf<Page>()
+    /** An app waiting behind the pause screen. */
     private var gate by mutableStateOf<Gate?>(null)
 
-    private data class Gate(val app: PortedApp, val calm: Boolean, val seconds: Int, val note: String, val canOpen: Boolean)
-    private var showModes by mutableStateOf(false)
+    private class Gate(val app: PortedApp, val seconds: Int, val note: String, val canOpen: Boolean, val openAt: (() -> Boolean)?)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            CalmTheme {
-                var inbox by mutableStateOf(false)
-                val g = gate
-                if (showModes) {
-                    com.rohan.calmports.modes.ModesScreen(onClose = { showModes = false; refresh++ })
-                } else if (g != null) {
-                    com.rohan.calmports.modes.FrictionGate(
-                        appLabel = g.app.label,
-                        seconds = g.seconds,
-                        note = g.note,
-                        canOpen = g.canOpen,
-                        onOpen = {
-                            com.rohan.calmports.modes.ModeEngine.recordOpen(this@MainActivity, g.app.packageName)
-                            gate = null
-                            launch(g.app, g.calm, CalmService.instance != null)
-                        },
-                        onCancel = { gate = null },
-                    )
-                } else if (inbox) {
-                    com.rohan.calmports.inbox.InboxScreen(
-                        onClose = { inbox = false },
-                        onOpenApp = { pkg -> packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } },
-                    )
-                } else {
-                    com.rohan.calmports.inbox.SwipeRightToInbox(onTrigger = { inbox = true }) { Home(refresh) { refresh++ } }
-                }
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+        if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
+        setContent { CalmTheme { App() } }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                ModeEngine.applyGrayscale(this@MainActivity)
+                refresh++
             }
         }
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { com.rohan.calmports.modes.ModeEngine.applyGrayscale(this@MainActivity); refresh++ } }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        pages.clear()
+        gate = null
+        goHome++
+    }
+
+    private fun homePrefs() = getSharedPreferences("calm_home", MODE_PRIVATE)
+
     @Composable
-    private fun Home(tick: Int, changed: () -> Unit) {
-        val connected by CalmService.connected.collectAsState()
-        var picking by remember { mutableStateOf(false) }
+    private fun App() {
+        val pager = rememberPagerState(initialPage = HOME) { 3 }
+        LaunchedEffect(goHome) { pager.scrollToPage(HOME) }
         val vault = remember { Vault(applicationContext) }
+
+        var now by remember { mutableStateOf(LocalDateTime.now()) }
+        LaunchedEffect(refresh) { while (true) { now = LocalDateTime.now(); delay(10_000) } }
         var data by remember { mutableStateOf<HomeData?>(null) }
-        LaunchedEffect(tick) {
+        LaunchedEffect(refresh, now.toLocalDate()) {
             data = withContext(Dispatchers.IO) { runCatching { HomeData.load(applicationContext, vault) }.getOrNull() }
         }
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(Calm.Black)
-                .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-        ) {
-            Text("Calm ports", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Your apps, shown as plain text. Nothing here leaves your phone.",
-                color = Calm.Quiet,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
-            )
-            if (!connected) {
-                Text(
-                    "Switch on \u201CCalm ports\u201D in Accessibility to open apps calmly.",
-                    color = Calm.Text,
-                    fontSize = 17.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                        .padding(vertical = 8.dp),
-                )
-                Text(
-                    "If it is greyed out: open App info for this app, tap the \u22EE menu, choose \u201CAllow restricted settings\u201D, then try again. Tap here for App info.",
-                    color = Calm.Quiet,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")),
-                            )
-                        }
-                        .padding(bottom = 12.dp),
-                )
-            }
-            if (picking) Picker(tick, changed) { picking = false } else Apps(tick, connected, data, vault, changed) { picking = true }
-        }
-    }
+        val apps = remember(refresh) { PortedApps.launchable(this) }
+        val calm = remember(refresh) { PortedApps.chosen(this).map { it.packageName }.toSet() }
+        val favorites = remember(refresh) { Favorites.list(this, apps.map { it.packageName }.toSet(), PortedApps.chosen(this).map { it.packageName }) }
+        val byPackage = remember(apps) { apps.associateBy { it.packageName } }
 
-    @Composable
-    private fun Apps(tick: Int, connected: Boolean, data: HomeData?, vault: Vault, changed: () -> Unit, onChoose: () -> Unit) {
-        var query by remember { mutableStateOf("") }
-        var notice by remember { mutableStateOf("") }
-        var now by remember { mutableStateOf(LocalDateTime.now()) }
-        LaunchedEffect(Unit) { while (true) { now = LocalDateTime.now(); delay(15_000) } }
-        val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) { vault.remember(uri); changed() }
+        fun push(p: Page) { pages.add(p) }
+        fun pop() {
+            if (pages.removeLastOrNull() == Page.Setup) homePrefs().edit().putBoolean("setup_done", true).apply()
+            refresh++
         }
-        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { changed() }
-        val action = remember(query, tick) { ActionParser.parse(query, TodoFormat.today()) }
-        val runAction: (QuickAction) -> Unit = { a ->
-            if (a is QuickAction.Assistant) {
-                notice = if (AssistantHandoff.send(this, a.command)) "" else "No Google app found to ask."
-                query = ""
-            } else lifecycleScope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        when (a) {
-                            is QuickAction.Todo -> vault.addTodoLine(a.line())
-                            is QuickAction.Note -> vault.addNote(a.text)
-                            is QuickAction.Assistant -> false
-                        }
-                    }.getOrDefault(false)
-                }
-                notice = if (ok) "Saved to Kula" else "Could not save. Choose your Kula folder first."
-                if (ok) query = ""
-                changed()
-            }
-        }
-        // The current mode hides some apps from the list; searching still finds them.
-        val allApps = remember(tick) { PortedApps.launchable(this) }
-        val calmApps = remember(tick) { PortedApps.chosen(this) }
-        val hideForMode = query.isBlank()
-        val all = if (hideForMode) allApps.filter { com.rohan.calmports.modes.ModeEngine.isAppVisible(this, it.packageName) } else allApps
-        val calm = if (hideForMode) calmApps.filter { com.rohan.calmports.modes.ModeEngine.isAppVisible(this, it.packageName) } else calmApps
-        val calmPackages = calm.map { it.packageName }.toSet()
-        val q = query.trim()
-        Text(
-            now.format(DateTimeFormatter.ofPattern("HH:mm")),
-            color = Calm.Text, fontSize = 44.sp, fontWeight = FontWeight.Light,
-        )
-        Text(
-            now.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())),
-            color = Calm.Quiet, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp),
-        )
-        data?.dots?.let { dots -> DotBar(dots, now.hour) }
-        BasicTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            textStyle = TextStyle(color = Calm.Text, fontSize = 18.sp),
-            cursorBrush = SolidColor(Calm.Text),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = {
-                if (action != null) { runAction(action); return@KeyboardActions }
-                val first = (calm + all).firstOrNull { it.label.contains(q, ignoreCase = true) }
-                if (q.isNotEmpty() && first != null) open(first, first.packageName in calmPackages, connected)
-            }),
-            modifier = Modifier.fillMaxWidth(),
-            decorationBox = { inner ->
-                if (query.isEmpty()) Text("Search, or: todo call mum friday at 9am", color = Calm.Quiet, fontSize = 18.sp)
-                inner()
-            },
-        )
-        HorizontalDivider(color = Calm.Line, modifier = Modifier.padding(vertical = 8.dp))
-        if (notice.isNotEmpty()) Text(notice, color = Calm.Quiet, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp))
-        LazyColumn {
-            if (action != null) item {
-                Text(
-                    when (action) {
-                        is QuickAction.Todo -> action.describe(TodoFormat.today())
-                        is QuickAction.Note -> action.describe()
-                        is QuickAction.Assistant -> action.describe()
-                    },
-                    color = Calm.Text, fontSize = 19.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { runAction(action) }.padding(vertical = 12.dp),
-                )
-            }
-            if (q.isEmpty()) {
-                item {
-                    Text(
-                        "Speak to Kula",
-                        color = Calm.Text, fontSize = 17.sp,
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable { startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_VOICE, true)) }
-                            .padding(vertical = 10.dp),
-                    )
-                    Text(
-                        "Capture to Kula",
-                        color = Calm.Text, fontSize = 17.sp,
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable { startActivity(Intent(this@MainActivity, CaptureActivity::class.java)) }
-                            .padding(vertical = 10.dp),
-                    )
-                }
-                item { Today(data, { folder.launch(null) }, { calendarPermission.launch(it) }) }
-                item { Messages(calm, connected) }
-                if (calm.isNotEmpty()) item { SectionLabel("Calm") }
-                items(calm, key = { "c" + it.packageName }) { app -> AppRow(app, true, connected) }
-                item {
-                    Text(
-                        "Choose calm apps",
-                        color = Calm.Quiet,
-                        fontSize = 15.sp,
-                        modifier = Modifier.fillMaxWidth().clickable(onClick = onChoose).padding(vertical = 12.dp),
-                    )
-                    SectionLabel("All apps")
-                }
-                items(all, key = { "a" + it.packageName }) { app -> AppRow(app, false, connected) }
-                item {
-                    SwipeRow(tick, connected, changed); HomeRow(tick, changed)
-                    Text(
-                        "Modes, pauses and Seal",
-                        color = Calm.Text, fontSize = 16.sp,
-                        modifier = Modifier.fillMaxWidth().clickable { showModes = true }.padding(bottom = 24.dp),
-                    )
-                }
-            } else {
-                val hits = (calm + all.filter { it.packageName !in calmPackages }).filter { it.label.contains(q, ignoreCase = true) }
-                items(hits, key = { "s" + it.packageName }) { app -> AppRow(app, app.packageName in calmPackages, connected) }
-            }
-        }
-    }
 
-    /** Who has messaged, from notifications: names and counts only. Tap to open that app calmly. */
-    @Composable
-    private fun Messages(calm: List<PortedApp>, connected: Boolean) {
-        val inbox by MessageInbox.list.collectAsState()
-        val allowed = NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
-        if (!allowed) {
-            Text(
-                "Show who messaged: allow Notification access",
-                color = Calm.Quiet,
-                fontSize = 15.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                    .padding(vertical = 10.dp),
+        val g = gate
+        if (g != null) {
+            BackHandler { gate = null }
+            FrictionGate(
+                appLabel = g.app.label,
+                seconds = g.seconds,
+                note = g.note,
+                canOpen = g.canOpen,
+                onOpen = {
+                    ModeEngine.recordOpen(this, g.app.packageName)
+                    gate = null
+                    launch(g.app, g.openAt)
+                },
+                onCancel = { gate = null },
             )
             return
         }
-        if (inbox.isEmpty()) return
-        SectionLabel("Messages")
-        inbox.forEach { c ->
-            Text(
-                c.who + if (c.count > 1) "  \u00B7 ${c.count}" else "",
-                color = Calm.Text,
-                fontSize = 19.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        MessageInbox.clear(c.key)
-                        (calm.firstOrNull { it.packageName == c.packageName }
-                            ?: PortedApps.launchable(this@MainActivity).firstOrNull { it.packageName == c.packageName })
-                            ?.let { open(it, true, connected) }
-                    }
-                    .padding(vertical = 10.dp),
+
+        // Declared before the screens, so a screen with its own Back step gets it first.
+        BackHandler(enabled = pages.isNotEmpty()) { pop() }
+        when (pages.lastOrNull()) {
+            null -> Main(pager, vault, now, data, apps, calm, favorites, byPackage, ::push)
+            Page.Apps -> Apps(vault, apps, calm, favorites, ::push, ::pop)
+            Page.Setup -> SetupScreen(refresh, changed = { refresh++ }, onDone = ::pop)
+            Page.Settings -> {
+                val connected by CalmService.connected.collectAsState()
+                val swipe = remember(refresh) { CalmService.swipeEnabled(this) }
+                SettingsContent(
+                    swipeOn = swipe,
+                    accessibilityOn = connected,
+                    onBack = ::pop,
+                    onSetup = { push(Page.Setup) },
+                    onHomeApps = { push(Page.HomeApps) },
+                    onInboxApps = { push(Page.InboxApps) },
+                    onModes = { push(Page.Modes) },
+                    onSwipe = { CalmService.setSwipe(this, !swipe); refresh++ },
+                )
+            }
+            Page.Modes -> ModesScreen(onClose = ::pop)
+            Page.HomeApps -> HomeAppsContent(
+                apps = favorites.mapNotNull { byPackage[it] },
+                onBack = ::pop,
+                onMove = { app, by -> Favorites.save(this, Favorites.move(favorites, app.packageName, by)); refresh++ },
+                onRemove = { app -> Favorites.save(this, favorites - app.packageName); refresh++ },
             )
-        }
-        Text(
-            "Clear",
-            color = Calm.Quiet,
-            fontSize = 14.sp,
-            modifier = Modifier.clickable { MessageInbox.clearAll() }.padding(vertical = 8.dp),
-        )
-    }
-
-    @Composable
-    private fun SectionLabel(text: String) =
-        Text(text.uppercase(), color = Calm.Quiet, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
-
-    @Composable
-    private fun AppRow(app: PortedApp, calm: Boolean, connected: Boolean) {
-        val blocked = Safety.blocked(app.packageName)
-        Text(
-            app.label,
-            color = if (blocked) Calm.Quiet else Calm.Text,
-            fontSize = 19.sp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { open(app, calm, connected) }
-                .padding(vertical = 11.dp),
-        )
-    }
-
-    /** Calm apps open calmly (once Accessibility is on); everything else opens normally. */
-    private fun open(app: PortedApp, calm: Boolean, connected: Boolean) {
-        when (val d = com.rohan.calmports.modes.ModeEngine.decide(this, app.packageName)) {
-            is com.rohan.calmports.modes.OpenDecision.Open -> launch(app, calm, connected)
-            is com.rohan.calmports.modes.OpenDecision.Wait -> gate = Gate(app, calm, d.seconds, d.note, true)
-            is com.rohan.calmports.modes.OpenDecision.Blocked -> gate = Gate(app, calm, 0, d.note, false)
+            Page.InboxApps -> {
+                val prefs = remember { InboxPrefs(this) }
+                var chosen by remember { mutableStateOf(prefs.sources()) }
+                // Ticked apps first, as they were when the screen opened, so rows do not jump as you tap.
+                val ordered = remember(apps) { apps.sortedBy { it.packageName !in prefs.sources() } }
+                InboxAppsContent(ordered, chosen, onBack = ::pop) { app ->
+                    chosen = if (app.packageName in chosen) chosen - app.packageName else chosen + app.packageName
+                    prefs.saveSources(chosen)
+                    MessageListener.instance?.reload()
+                }
+            }
         }
     }
 
-    private fun launch(app: PortedApp, calm: Boolean, connected: Boolean) {
-        if (calm && connected && !Safety.blocked(app.packageName)) {
-            CalmService.instance?.startSession(app)
-        } else {
-            packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
-        }
-    }
-
+    /** Inbox, Home and Calendar, side by side. */
     @Composable
-    private fun SwipeRow(tick: Int, connected: Boolean, changed: () -> Unit) {
-        val on = remember(tick) { CalmService.swipeEnabled(this) }
-        Column(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 24.dp)) {
-            HorizontalDivider(color = Calm.Line)
-            Text(
-                "Swipe up on the home screen opens this: " + if (on) "On" else "Off",
-                color = if (connected) Calm.Text else Calm.Quiet,
-                fontSize = 16.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = connected) { CalmService.setSwipe(this@MainActivity, !on); changed() }
-                    .padding(top = 14.dp),
-            )
-            Text(
-                "Pixel launcher only. Off puts the Pixel drawer back.",
-                color = Calm.Quiet,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-    }
+    private fun Main(
+        pager: PagerState,
+        vault: Vault,
+        now: LocalDateTime,
+        data: HomeData?,
+        apps: List<PortedApp>,
+        calm: Set<String>,
+        favorites: List<String>,
+        byPackage: Map<String, PortedApp>,
+        push: (Page) -> Unit,
+    ) {
+        val scope = rememberCoroutineScope()
+        fun swipeTo(page: Int) { scope.launch { pager.animateScrollToPage(page) } }
+        // Back goes to Home. On Home, a home app has nowhere further back to go.
+        val isHomeApp = remember(refresh) { HomeMode.isDefault(this) }
+        BackHandler(enabled = pager.currentPage != HOME || isHomeApp) { if (pager.currentPage != HOME) swipeTo(HOME) }
 
-    /** One list for the day: calendar events from every calendar, plus Kula to-dos that have a day. */
-    @Composable
-    private fun Today(data: HomeData?, pickFolder: () -> Unit, askCalendar: (String) -> Unit) {
-        if (data == null) return
-        data.agenda.forEach { g ->
-            SectionLabel(g.label)
-            g.items.forEach { i ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                    Text(
-                        if (i.kind == Kind.Todo) "\u25CB" else "\u2022",
-                        color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.padding(end = 8.dp),
+        HorizontalPager(state = pager) { page ->
+            when (page) {
+                INBOX -> InboxScreen(refresh) { item -> openFromInbox(item, byPackage) }
+                CALENDAR -> CalendarPage(vault, now.toLocalDate(), data)
+                else -> {
+                    val conversations by MessageInbox.list.collectAsState()
+                    val inboxPrefs = remember { InboxPrefs(this@MainActivity) }
+                    val waiting = InboxLogic.waiting(
+                        InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = remember(refresh, pager.settledPage) { inboxPrefs.clearedCalls() }),
                     )
-                    Text(
-                        (if (i.time.isNotEmpty()) i.time + "  " else "") + i.title,
-                        color = if (g.label == "Overdue") Calm.Quiet else Calm.Text, fontSize = 17.sp,
+                    val done = remember(refresh) { doneSteps(this@MainActivity) }
+                    val nowMs = now.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    HomeContent(
+                        HomeUi(
+                            now = now,
+                            mode = remember(refresh, now.minute) { ModeEngine.currentMode(this@MainActivity)?.name },
+                            dots = data?.dots,
+                            next = Agenda.next(data?.agenda.orEmpty(), nowMs, 3),
+                            favorites = favorites.filter { ModeEngine.isAppVisible(this@MainActivity, it) }.mapNotNull { byPackage[it] },
+                            waiting = waiting,
+                            needsSetup = !done.containsAll(ESSENTIAL),
+                        ),
+                        object : HomeActions {
+                            override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
+                            override fun calendar() = swipeTo(CALENDAR)
+                            override fun inbox() = swipeTo(INBOX)
+                            override fun apps() = push(Page.Apps)
+                            override fun modes() = push(Page.Modes)
+                            override fun setup() = push(Page.Setup)
+                            override fun capture(voice: Boolean) {
+                                startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_VOICE, voice))
+                            }
+                            override fun open(app: PortedApp) = this@MainActivity.open(app)
+                        },
                     )
                 }
             }
         }
-        if (!data.vaultConnected) Setup("Connect your Kula folder (to-dos and notes)") { pickFolder() }
-        if (!data.calendarGranted) Setup("Show my calendars") { askCalendar(android.Manifest.permission.READ_CALENDAR) }
-        if (!data.usageGranted) Setup("Show the day dots (Usage access)") { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
     }
 
     @Composable
-    private fun Setup(text: String, go: () -> Unit) =
-        Text(text, color = Calm.Quiet, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().clickable(onClick = go).padding(vertical = 10.dp))
-
-    /** 24 dots, one per hour: white used, red distracting, dim quiet. The current hour is ringed. */
-    @Composable
-    private fun DotBar(dots: List<Dot>, hour: Int) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            dots.forEachIndexed { h, d ->
-                val color = when (d) { Dot.Distracted -> Color(0xFFD64545); Dot.Used -> Color.White; Dot.Quiet -> Color(0xFF2A2A2A) }
-                Box(
-                    Modifier.size(9.dp).clip(CircleShape).background(if (h > hour) Color.Transparent else color)
-                        .border(1.dp, if (h == hour) Color.White else if (h > hour) Color(0xFF2A2A2A) else color, CircleShape),
-                )
-            }
+    private fun CalendarPage(vault: Vault, today: LocalDate, data: HomeData?) {
+        var notice by remember { mutableStateOf("") }
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
+        val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) { vault.remember(uri); refresh++ }
         }
-    }
-
-    /** Switch between the Pixel launcher and this one as the home screen. */
-    @Composable
-    private fun HomeRow(tick: Int, changed: () -> Unit) {
-        val on = remember(tick) { HomeMode.isOn(this) }
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            Text(
-                "Use Calm ports as my home screen: " + if (on) "On" else "Off",
-                color = Calm.Text, fontSize = 16.sp,
-                modifier = Modifier.fillMaxWidth().clickable {
-                    HomeMode.set(this@MainActivity, !on)
-                    if (!on) startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-                    changed()
-                }.padding(top = 4.dp),
-            )
-            Text(
-                if (on) "Pick Calm ports under Home app. Off puts the Pixel launcher straight back."
-                else "On lets you choose Calm ports as the home app. Pixel stays installed either way.",
-                color = Calm.Quiet, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-    }
-
-    @Composable
-    private fun Picker(tick: Int, changed: () -> Unit, onDone: () -> Unit) {
-        var query by remember { mutableStateOf("") }
-        val all = remember(tick) { PortedApps.launchable(this) }
-        val picked = remember(tick) { PortedApps.chosenPackages(this) }
-        val shown = all.filter { it.label.contains(query.trim(), ignoreCase = true) }
-        Text("Done", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable(onClick = onDone).padding(bottom = 10.dp))
-        BasicTextField(
-            value = query,
-            onValueChange = { query = it },
-            textStyle = TextStyle(color = Calm.Text, fontSize = 18.sp),
-            cursorBrush = SolidColor(Calm.Text),
-            modifier = Modifier.fillMaxWidth(),
-            decorationBox = { inner ->
-                if (query.isEmpty()) Text("Search apps", color = Calm.Quiet, fontSize = 18.sp)
-                inner()
+        CalendarContent(
+            CalendarUi(
+                today = today,
+                groups = data?.agenda.orEmpty(),
+                calendarGranted = data?.calendarGranted ?: true,
+                vaultConnected = data?.vaultConnected ?: true,
+                notice = notice,
+            ),
+            object : CalendarActions {
+                override fun open(event: AgendaItem) {
+                    notice = if (CalendarApp.openEvent(this@MainActivity, event)) "" else "No calendar app could open that."
+                }
+                override fun newEvent() {
+                    notice = if (CalendarApp.newEvent(this@MainActivity)) "" else "No calendar app found."
+                }
+                override fun openApp() {
+                    notice = if (CalendarApp.open(this@MainActivity)) "" else "No calendar app found."
+                }
+                override fun allowCalendar() = permission.launch(android.Manifest.permission.READ_CALENDAR)
+                override fun connectKula() = folder.launch(null)
+                override fun tick(todo: AgendaItem) {
+                    lifecycleScope.launch {
+                        val ok = withContext(Dispatchers.IO) { runCatching { vault.tickTodo(todo.notePath, todo.raw) }.getOrDefault(false) }
+                        notice = if (ok) "" else "That note changed. The list has been reloaded."
+                        refresh++
+                    }
+                }
             },
         )
-        HorizontalDivider(color = Calm.Line, modifier = Modifier.padding(vertical = 8.dp))
-        LazyColumn {
-            items(shown, key = { it.packageName }) { app: PortedApp ->
-                val on = app.packageName in picked && !Safety.blocked(app.packageName)
-                val blocked = Safety.blocked(app.packageName)
-                Text(
-                    (if (on) "[x] " else "[ ] ") + app.label + if (blocked) "  (never calm: money, passwords or settings)" else "",
-                    color = if (on) Calm.Text else Calm.Quiet,
-                    fontSize = 18.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !blocked) { PortedApps.choose(this@MainActivity, app.packageName, !on); changed() }
-                        .padding(vertical = 12.dp),
-                )
-            }
+    }
+
+    @Composable
+    private fun Apps(vault: Vault, apps: List<PortedApp>, calm: Set<String>, favorites: List<String>, push: (Page) -> Unit, pop: () -> Unit) {
+        var query by remember { mutableStateOf("") }
+        var notice by remember { mutableStateOf("") }
+        val action = remember(query) { ActionParser.parse(query, TodoFormat.today()) }
+        val visible = remember(refresh) { apps.filter { ModeEngine.isAppVisible(this, it.packageName) } }
+        val command = when (action) {
+            is QuickAction.Todo -> action.describe(TodoFormat.today())
+            is QuickAction.Note -> action.describe()
+            is QuickAction.Assistant -> action.describe()
+            null -> null
+        }
+        AppsContent(
+            AppsUi(visible, apps, calm, favorites, query, command, notice),
+            object : AppsActions {
+                override fun back() = pop()
+                override fun query(text: String) { query = text; notice = "" }
+                override fun open(app: PortedApp) = this@MainActivity.open(app)
+                override fun settings() = push(Page.Settings)
+                override fun canBeCalm(app: PortedApp) = !Safety.blocked(app.packageName)
+                override fun toggleHome(app: PortedApp) {
+                    Favorites.save(this@MainActivity, Favorites.toggle(favorites, app.packageName))
+                    refresh++
+                }
+                override fun toggleCalm(app: PortedApp) {
+                    PortedApps.choose(this@MainActivity, app.packageName, app.packageName !in calm)
+                    refresh++
+                }
+                override fun runCommand() {
+                    val a = action ?: return
+                    if (a is QuickAction.Assistant) {
+                        notice = if (AssistantHandoff.send(this@MainActivity, a.command)) "" else "No Google app found to ask."
+                        query = ""
+                        return
+                    }
+                    lifecycleScope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            runCatching {
+                                when (a) {
+                                    is QuickAction.Todo -> vault.addTodoLine(a.line())
+                                    is QuickAction.Note -> vault.addNote(a.text)
+                                    is QuickAction.Assistant -> false
+                                }
+                            }.getOrDefault(false)
+                        }
+                        if (ok) query = ""
+                        notice = if (ok) "Saved to Kula" else "Could not save. Choose your Kula folder in Setup."
+                        refresh++
+                    }
+                }
+            },
+        )
+    }
+
+    private fun openFromInbox(item: InboxItem, byPackage: Map<String, PortedApp>) {
+        if (item.kind == SourceKind.Call) {
+            dial(this, item.number)
+            return
+        }
+        val app = byPackage[item.packageName] ?: return
+        open(app, openAt = item.sbnKeys.takeIf { it.isNotEmpty() }?.let { keys -> { MessageListener.open(keys) } })
+    }
+
+    /** Opens an app, after the current mode has had its say. */
+    private fun open(app: PortedApp, openAt: (() -> Boolean)? = null) {
+        when (val d = ModeEngine.decide(this, app.packageName)) {
+            is OpenDecision.Open -> launch(app, openAt)
+            is OpenDecision.Wait -> gate = Gate(app, d.seconds, d.note, true, openAt)
+            is OpenDecision.Blocked -> gate = Gate(app, 0, d.note, false, openAt)
+        }
+    }
+
+    /** Apps marked calm open calmly (once Accessibility is on); everything else opens normally. */
+    private fun launch(app: PortedApp, openAt: (() -> Boolean)?) {
+        val service = CalmService.instance
+        val calm = app.packageName in PortedApps.chosenPackages(this) && !Safety.blocked(app.packageName)
+        if (calm && service != null) {
+            service.startSession(app, openAt)
+        } else if (openAt?.invoke() != true) {
+            packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
         }
     }
 }

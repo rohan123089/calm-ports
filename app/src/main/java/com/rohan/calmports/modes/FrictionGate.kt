@@ -1,22 +1,17 @@
 package com.rohan.calmports.modes
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rohan.calmports.ui.Calm
+import com.rohan.calmports.ui.Header
+import com.rohan.calmports.ui.ListRow
+import com.rohan.calmports.ui.Note
+import com.rohan.calmports.ui.Rule
+import com.rohan.calmports.ui.Screen
 import kotlinx.coroutines.delay
 
 /**
@@ -34,28 +29,17 @@ fun FrictionGate(appLabel: String, seconds: Int, onOpen: () -> Unit, onCancel: (
         }
     }
     val left = Friction.secondsRemaining(seconds, startedMs, nowMs)
-    Column(
-        Modifier.fillMaxSize().background(Calm.Black).statusBarsPadding().padding(24.dp),
-    ) {
-        Text("Open $appLabel?", color = Calm.Text, fontSize = 22.sp)
-        if (note.isNotEmpty()) Text(note, color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.padding(top = 12.dp))
+    Screen {
+        Header("Open $appLabel?")
+        Rule()
+        if (note.isNotEmpty()) Note(note)
         if (!canOpen) {
             // Sealed and over the limit: only Cancel.
         } else if (left > 0) {
-            Text("Wait $left seconds.", color = Calm.Quiet, fontSize = 18.sp, modifier = Modifier.padding(top = 16.dp))
+            ListRow("Wait $left seconds.", color = Calm.Quiet)
         } else {
-            Text(
-                "Open $appLabel",
-                color = Calm.Text,
-                fontSize = 20.sp,
-                modifier = Modifier.padding(top = 16.dp).clickable(onClick = onOpen),
-            )
+            ListRow("Open $appLabel", onClick = onOpen)
         }
-        Text(
-            "Cancel",
-            color = Calm.Text,
-            fontSize = 20.sp,
-            modifier = Modifier.padding(top = 24.dp).clickable(onClick = onCancel),
-        )
+        ListRow("Cancel", onClick = onCancel)
     }
 }
