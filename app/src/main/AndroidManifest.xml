@@ -4,6 +4,8 @@
 
     <!-- Today's events from every calendar on the phone (read only). -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Missed calls in the inbox (asked at runtime, names and numbers stay on the phone). -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- Usage access (asked in Settings): which hour you used which app, for the 24 dots. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 
@@ -15,6 +17,10 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <package android:name="com.google.android.gm" />
+        <package android:name="com.microsoft.office.outlook" />
+        <package android:name="com.google.android.dialer" />
+        <package android:name="com.android.dialer" />
     </queries>
 
     <application

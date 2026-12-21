@@ -68,11 +68,40 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var refresh by mutableIntStateOf(0)
+    /** An app waiting behind the pause screen: the app, whether it opens calmly, the seconds to wait. */
+    private var gate by mutableStateOf<Triple<PortedApp, Boolean, Int>?>(null)
+    private var showModes by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { CalmTheme { Home(refresh) { refresh++ } } }
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { refresh++ } }
+        setContent {
+            CalmTheme {
+                var inbox by mutableStateOf(false)
+                val g = gate
+                if (showModes) {
+                    com.rohan.calmports.modes.ModesScreen(onClose = { showModes = false; refresh++ })
+                } else if (g != null) {
+                    com.rohan.calmports.modes.FrictionGate(
+                        appLabel = g.first.label,
+                        seconds = g.third,
+                        onOpen = {
+                            com.rohan.calmports.modes.ModeEngine.recordOpen(this@MainActivity, g.first.packageName)
+                            gate = null
+                            launch(g.first, g.second, CalmService.instance != null)
+                        },
+                        onCancel = { gate = null },
+                    )
+                } else if (inbox) {
+                    com.rohan.calmports.inbox.InboxScreen(
+                        onClose = { inbox = false },
+                        onOpenApp = { pkg -> packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } },
+                    )
+                } else {
+                    com.rohan.calmports.inbox.SwipeRightToInbox(onTrigger = { inbox = true }) { Home(refresh) { refresh++ } }
+                }
+            }
+        }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { com.rohan.calmports.modes.ModeEngine.applyGrayscale(this@MainActivity); refresh++ } }
     }
 
     @Composable
@@ -156,8 +185,12 @@ class MainActivity : ComponentActivity() {
                 changed()
             }
         }
-        val all = remember(tick) { PortedApps.launchable(this) }
-        val calm = remember(tick) { PortedApps.chosen(this) }
+        // The current mode hides some apps from the list; searching still finds them.
+        val allApps = remember(tick) { PortedApps.launchable(this) }
+        val calmApps = remember(tick) { PortedApps.chosen(this) }
+        val hideForMode = query.isBlank()
+        val all = if (hideForMode) allApps.filter { com.rohan.calmports.modes.ModeEngine.isAppVisible(this, it.packageName) } else allApps
+        val calm = if (hideForMode) calmApps.filter { com.rohan.calmports.modes.ModeEngine.isAppVisible(this, it.packageName) } else calmApps
         val calmPackages = calm.map { it.packageName }.toSet()
         val q = query.trim()
         Text(
@@ -232,7 +265,14 @@ class MainActivity : ComponentActivity() {
                     SectionLabel("All apps")
                 }
                 items(all, key = { "a" + it.packageName }) { app -> AppRow(app, false, connected) }
-                item { SwipeRow(tick, connected, changed); HomeRow(tick, changed) }
+                item {
+                    SwipeRow(tick, connected, changed); HomeRow(tick, changed)
+                    Text(
+                        "Modes, pauses and Seal",
+                        color = Calm.Text, fontSize = 16.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { showModes = true }.padding(bottom = 24.dp),
+                    )
+                }
             } else {
                 val hits = (calm + all.filter { it.packageName !in calmPackages }).filter { it.label.contains(q, ignoreCase = true) }
                 items(hits, key = { "s" + it.packageName }) { app -> AppRow(app, app.packageName in calmPackages, connected) }
@@ -303,6 +343,11 @@ class MainActivity : ComponentActivity() {
 
     /** Calm apps open calmly (once Accessibility is on); everything else opens normally. */
     private fun open(app: PortedApp, calm: Boolean, connected: Boolean) {
+        val wait = com.rohan.calmports.modes.ModeEngine.delayFor(this, app.packageName)
+        if (wait > 0) gate = Triple(app, calm, wait) else launch(app, calm, connected)
+    }
+
+    private fun launch(app: PortedApp, calm: Boolean, connected: Boolean) {
         if (calm && connected && !Safety.blocked(app.packageName)) {
             CalmService.instance?.startSession(app)
         } else {
