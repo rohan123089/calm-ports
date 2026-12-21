@@ -69,7 +69,9 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private var refresh by mutableIntStateOf(0)
     /** An app waiting behind the pause screen: the app, whether it opens calmly, the seconds to wait. */
-    private var gate by mutableStateOf<Triple<PortedApp, Boolean, Int>?>(null)
+    private var gate by mutableStateOf<Gate?>(null)
+
+    private data class Gate(val app: PortedApp, val calm: Boolean, val seconds: Int, val note: String, val canOpen: Boolean)
     private var showModes by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,12 +84,14 @@ class MainActivity : ComponentActivity() {
                     com.rohan.calmports.modes.ModesScreen(onClose = { showModes = false; refresh++ })
                 } else if (g != null) {
                     com.rohan.calmports.modes.FrictionGate(
-                        appLabel = g.first.label,
-                        seconds = g.third,
+                        appLabel = g.app.label,
+                        seconds = g.seconds,
+                        note = g.note,
+                        canOpen = g.canOpen,
                         onOpen = {
-                            com.rohan.calmports.modes.ModeEngine.recordOpen(this@MainActivity, g.first.packageName)
+                            com.rohan.calmports.modes.ModeEngine.recordOpen(this@MainActivity, g.app.packageName)
                             gate = null
-                            launch(g.first, g.second, CalmService.instance != null)
+                            launch(g.app, g.calm, CalmService.instance != null)
                         },
                         onCancel = { gate = null },
                     )
@@ -343,8 +347,11 @@ class MainActivity : ComponentActivity() {
 
     /** Calm apps open calmly (once Accessibility is on); everything else opens normally. */
     private fun open(app: PortedApp, calm: Boolean, connected: Boolean) {
-        val wait = com.rohan.calmports.modes.ModeEngine.delayFor(this, app.packageName)
-        if (wait > 0) gate = Triple(app, calm, wait) else launch(app, calm, connected)
+        when (val d = com.rohan.calmports.modes.ModeEngine.decide(this, app.packageName)) {
+            is com.rohan.calmports.modes.OpenDecision.Open -> launch(app, calm, connected)
+            is com.rohan.calmports.modes.OpenDecision.Wait -> gate = Gate(app, calm, d.seconds, d.note, true)
+            is com.rohan.calmports.modes.OpenDecision.Blocked -> gate = Gate(app, calm, 0, d.note, false)
+        }
     }
 
     private fun launch(app: PortedApp, calm: Boolean, connected: Boolean) {

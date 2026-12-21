@@ -139,28 +139,53 @@ private fun WindowEditor(n: Int, w: TimeWindow?, modes: List<Mode>, editable: Bo
 @Composable
 private fun ModeEditor(m: Mode, editable: Boolean, onChange: (Mode) -> Unit) {
     var name by remember(m.id) { mutableStateOf(m.name) }
-    var apps by remember(m.id) { mutableStateOf(m.packages.joinToString(", ")) }
-    var delayApps by remember(m.id) { mutableStateOf(m.delayPackages.joinToString(", ")) }
+    var apps by remember(m.id) { mutableStateOf(m.packages) }
+    var delayApps by remember(m.id) { mutableStateOf(m.delayPackages) }
+    var picking by remember(m.id) { mutableStateOf(0) }
     var cap by remember(m.id) { mutableStateOf(if (m.capMinutes == 0) "" else m.capMinutes.toString()) }
     var delaySec by remember(m.id) { mutableStateOf(if (m.delaySeconds == 0) "" else m.delaySeconds.toString()) }
     fun pkgs(t: String) = t.split(",", "\n", " ").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     fun commit(gray: Boolean = m.grayscale) = onChange(
         m.copy(
             name = name.ifBlank { m.name },
-            packages = pkgs(apps),
-            delayPackages = pkgs(delayApps),
+            packages = apps,
+            delayPackages = delayApps,
             capMinutes = cap.toIntOrNull()?.coerceIn(0, 1440) ?: 0,
             delaySeconds = delaySec.toIntOrNull()?.coerceIn(0, 120) ?: 0,
             grayscale = gray,
         ),
     )
+    if (picking != 0) {
+        val chosen = if (picking == 1) apps else delayApps
+        AppChooser(
+            title = if (picking == 1) "Apps shown in this mode (none ticked = all)" else "Apps that get the pause",
+            chosen = chosen,
+            onChange = { if (picking == 1) apps = it else delayApps = it },
+            onDone = { picking = 0; commit() },
+        )
+        return
+    }
     Field("Name", name, editable) { name = it }
-    Field("Visible app packages, comma separated (empty = all)", apps, editable) { apps = it }
+    Act("Apps shown: " + if (apps.isEmpty()) "all" else "${apps.size} chosen", enabled = editable) { picking = 1 }
     Field("Daily screen-time cap in minutes (empty = none)", cap, editable) { cap = it }
     Field("Pause before opening, seconds (empty = none)", delaySec, editable) { delaySec = it }
-    Field("Apps that get the pause, comma separated", delayApps, editable) { delayApps = it }
+    Act("Apps that get the pause: ${delayApps.size} chosen", enabled = editable) { picking = 2 }
     Act((if (m.grayscale) "[x] " else "[ ] ") + "Grayscale", enabled = editable) { commit(!m.grayscale) }
     Act("Save ${m.name}", enabled = editable) { commit() }
+}
+
+/** Tick apps from the phone's list. Never offers apps that are always shown (calls, messages, Settings, money). */
+@Composable
+private fun AppChooser(title: String, chosen: Set<String>, onChange: (Set<String>) -> Unit, onDone: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val apps = remember { com.rohan.calmports.ports.PortedApps.launchable(ctx).filter { !ModeEngine.exempt(it.packageName) } }
+    Line(title, quiet = true)
+    Act("Done", onClick = onDone)
+    apps.forEach { a ->
+        val on = a.packageName in chosen
+        Act((if (on) "[x] " else "[ ] ") + a.label) { onChange(if (on) chosen - a.packageName else chosen + a.packageName) }
+    }
+    Act("Done", onClick = onDone)
 }
 
 @Composable

@@ -61,4 +61,23 @@ object ModeEngine {
     /** Sets system grayscale to match the current mode. Returns false if it could not be written. */
     fun applyGrayscale(ctx: Context): Boolean =
         GrayscaleController.set(ctx, currentMode(ctx)?.grayscale == true)
+
+    /** True once today's time in non-exempt apps has reached the current mode's cap. */
+    fun capReached(ctx: Context): Boolean {
+        val cap = capMinutes(ctx)
+        if (cap <= 0) return false
+        val today = java.time.LocalDate.now()
+        val used = com.rohan.calmports.home.UsageReader.spans(ctx, today, java.time.ZoneId.systemDefault())
+            .filter { !exempt(it.packageName) }
+            .sumOf { it.endMs - it.startMs }
+        return OpenPolicy.capReached(used, cap)
+    }
+
+    fun decide(ctx: Context, pkg: String): OpenDecision {
+        if (exempt(pkg)) return OpenDecision.Open
+        val store = ModeStore(ctx)
+        val policy = SealPolicy()
+        val seal = store.seal()
+        return OpenPolicy.decide(delayFor(ctx, pkg), capReached(ctx), seal.sealed, policy.passActive(seal))
+    }
 }

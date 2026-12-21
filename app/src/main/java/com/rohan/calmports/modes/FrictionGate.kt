@@ -24,7 +24,7 @@ import kotlinx.coroutines.delay
  * Back should be wired by the caller to [onCancel].
  */
 @Composable
-fun FrictionGate(appLabel: String, seconds: Int, onOpen: () -> Unit, onCancel: () -> Unit) {
+fun FrictionGate(appLabel: String, seconds: Int, onOpen: () -> Unit, onCancel: () -> Unit, note: String = "", canOpen: Boolean = true) {
     val startedMs = remember { System.currentTimeMillis() }
     var nowMs by remember { mutableLongStateOf(startedMs) }
     LaunchedEffect(Unit) {
@@ -38,7 +38,10 @@ fun FrictionGate(appLabel: String, seconds: Int, onOpen: () -> Unit, onCancel: (
         Modifier.fillMaxSize().background(Calm.Black).statusBarsPadding().padding(24.dp),
     ) {
         Text("Open $appLabel?", color = Calm.Text, fontSize = 22.sp)
-        if (left > 0) {
+        if (note.isNotEmpty()) Text(note, color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.padding(top = 12.dp))
+        if (!canOpen) {
+            // Sealed and over the limit: only Cancel.
+        } else if (left > 0) {
             Text("Wait $left seconds.", color = Calm.Quiet, fontSize = 18.sp, modifier = Modifier.padding(top = 16.dp))
         } else {
             Text(
