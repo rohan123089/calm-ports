@@ -16,6 +16,11 @@ sealed interface QuickAction {
         }
     }
 
+    /** "hey google turn off the lamp": handed to Google's assistant, not saved. */
+    data class Assistant(val command: String) : QuickAction {
+        fun describe() = "Ask Google: $command"
+    }
+
     /** A quick note, dropped into Kula's Inbox. */
     data class Note(val text: String) : QuickAction {
         fun describe() = "Save note: $text"
@@ -29,6 +34,7 @@ sealed interface QuickAction {
 object ActionParser {
     private val TODO = Regex("""^(?:(?:todo|task)\s+|\+\s*)(.+)$""", RegexOption.IGNORE_CASE)
     private val NOTE = Regex("""^(?:note|n)\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val ASSISTANT = Regex("""^(?:hey|ok|okay)\s+google[,\s]+(.+)$""", RegexOption.IGNORE_CASE)
     private val TIME = Regex("""^(\d{1,2})(?::(\d{2}))?(am|pm)?$""", RegexOption.IGNORE_CASE)
     private val ISO = Regex("""^\d{4}-\d{2}-\d{2}$""")
     private val DAY_WORDS = setOf(
@@ -39,6 +45,7 @@ object ActionParser {
 
     fun parse(input: String, today: String): QuickAction? {
         val s = input.trim()
+        ASSISTANT.matchEntire(s)?.let { return QuickAction.Assistant(it.groupValues[1].trim().trimStart(',', ' ')) }
         NOTE.matchEntire(s)?.let { return QuickAction.Note(it.groupValues[1].trim()) }
         val body = TODO.matchEntire(s)?.groupValues?.get(1)?.trim() ?: return null
         val words = body.split(Regex("""\s+""")).toMutableList()

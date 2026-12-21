@@ -138,12 +138,16 @@ class MainActivity : ComponentActivity() {
         val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { changed() }
         val action = remember(query, tick) { ActionParser.parse(query, TodoFormat.today()) }
         val runAction: (QuickAction) -> Unit = { a ->
-            lifecycleScope.launch {
+            if (a is QuickAction.Assistant) {
+                notice = if (AssistantHandoff.send(this, a.command)) "" else "No Google app found to ask."
+                query = ""
+            } else lifecycleScope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     runCatching {
                         when (a) {
                             is QuickAction.Todo -> vault.addTodoLine(a.line())
                             is QuickAction.Note -> vault.addNote(a.text)
+                            is QuickAction.Assistant -> false
                         }
                     }.getOrDefault(false)
                 }
@@ -191,6 +195,7 @@ class MainActivity : ComponentActivity() {
                     when (action) {
                         is QuickAction.Todo -> action.describe(TodoFormat.today())
                         is QuickAction.Note -> action.describe()
+                        is QuickAction.Assistant -> action.describe()
                     },
                     color = Calm.Text, fontSize = 19.sp,
                     modifier = Modifier.fillMaxWidth().clickable { runAction(action) }.padding(vertical = 12.dp),
@@ -198,6 +203,13 @@ class MainActivity : ComponentActivity() {
             }
             if (q.isEmpty()) {
                 item {
+                    Text(
+                        "Speak to Kula",
+                        color = Calm.Text, fontSize = 17.sp,
+                        modifier = Modifier.fillMaxWidth()
+                            .clickable { startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_VOICE, true)) }
+                            .padding(vertical = 10.dp),
+                    )
                     Text(
                         "Capture to Kula",
                         color = Calm.Text, fontSize = 17.sp,

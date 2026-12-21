@@ -1,7 +1,14 @@
 package com.rohan.calmports
 
 import android.content.Intent
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import androidx.compose.runtime.LaunchedEffect
+import com.rohan.calmports.home.ActionParser
+import com.rohan.calmports.home.AssistantHandoff
+import com.rohan.calmports.home.QuickAction
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -51,6 +58,7 @@ class CaptureActivity : ComponentActivity() {
             ).distinct().joinToString("\n")
         } else ""
         val fromShare = shared.isNotEmpty()
+        val startWithVoice = intent?.getBooleanExtra(EXTRA_VOICE, false) == true
         setContent {
             CalmTheme {
                 val vault = remember { Vault(applicationContext) }
@@ -61,11 +69,33 @@ class CaptureActivity : ComponentActivity() {
                 val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
                     if (uri != null) { vault.remember(uri); connected = true; status = "" }
                 }
+                var spoken by remember { mutableStateOf(false) }
+                fun heard(said: String) {
+                    spoken = true
+                    // "Hey Google, ..." goes to Google's assistant (lights, thermostat...); anything else is captured.
+                    val cmd = ActionParser.parse(said, "")
+                    if (cmd is QuickAction.Assistant) {
+                        status = if (AssistantHandoff.send(this@CaptureActivity, cmd.command)) { finish(); "" } else "No Google app found to ask."
+                    } else text = if (text.isBlank()) said else text.trimEnd() + " " + said
+                }
+                val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+                    if (r.resultCode == Activity.RESULT_OK) {
+                        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let(::heard)
+                    }
+                }
+                fun listen() {
+                    val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                        .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak")
+                    try { speech.launch(i) } catch (_: ActivityNotFoundException) { status = "No speech recogniser on this phone." }
+                }
+                LaunchedEffect(Unit) { if (startWithVoice) listen() }
                 fun save() {
                     val body = text
                     if (body.isBlank()) { status = "Nothing to save yet"; return }
                     lifecycleScope.launch {
-                        val ok = withContext(Dispatchers.IO) { runCatching { vault.addCapture(body, why.trim(), if (fromShare) "calm-ports-share" else "calm-ports") }.getOrDefault(false) }
+                        val ok = withContext(Dispatchers.IO) { runCatching { vault.addCapture(body, why.trim(), if (fromShare) "calm-ports-share" else if (spoken) "calm-ports-voice" else "calm-ports") }.getOrDefault(false) }
                         if (ok) finish() else status = "Could not save. Is the Kula folder chosen?"
                     }
                 }
@@ -75,6 +105,7 @@ class CaptureActivity : ComponentActivity() {
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Cancel", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable { finish() }.padding(vertical = 6.dp))
+                        Text("Speak", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { listen() }.padding(vertical = 6.dp))
                         Text("Save", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { save() }.padding(vertical = 6.dp))
                     }
                     val kind = remember(text) { if (text.isBlank()) "" else CaptureFormat.guessKind(text.trim()) }
@@ -109,4 +140,6 @@ class CaptureActivity : ComponentActivity() {
             }
         }
     }
+
+    companion object { const val EXTRA_VOICE = "voice" }
 }

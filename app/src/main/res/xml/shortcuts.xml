@@ -10,4 +10,16 @@
             android:targetPackage="com.rohan.calmports"
             android:targetClass="com.rohan.calmports.CaptureActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="speak"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/speak_label"
+        android:shortcutLongLabel="@string/speak_label">
+        <intent
+            android:action="com.rohan.calmports.CAPTURE"
+            android:targetPackage="com.rohan.calmports"
+            android:targetClass="com.rohan.calmports.CaptureActivity">
+            <extra android:name="voice" android:value="true" />
+        </intent>
+    </shortcut>
 </shortcuts>

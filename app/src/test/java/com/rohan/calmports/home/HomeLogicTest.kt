@@ -74,4 +74,9 @@ class HomeLogicTest {
         assertEquals(1, g[2].items.size)
         assertEquals(Kind.Event, g[2].items[0].kind)
     }
+
+    @Test fun heyGoogleGoesToTheAssistant() {
+        assertEquals(QuickAction.Assistant("turn off the lamp"), ActionParser.parse("Hey Google, turn off the lamp", "2026-12-20"))
+        assertNull(ActionParser.parse("google home", "2026-12-20"))
+    }
 }
