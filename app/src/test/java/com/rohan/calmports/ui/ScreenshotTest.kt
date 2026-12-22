@@ -28,6 +28,8 @@ import com.rohan.calmports.modes.ModesScreen
 import com.rohan.calmports.notify.Signal
 import com.rohan.calmports.notify.SourceKind
 import com.rohan.calmports.ports.PortedApp
+import com.rohan.calmports.setup.CalmAppsContent
+import com.rohan.calmports.setup.CalmOffContent
 import com.rohan.calmports.setup.SetupContent
 import com.rohan.calmports.setup.Step
 import org.junit.Rule
@@ -110,6 +112,10 @@ class ScreenshotTest {
     @Test fun calendar() = shoot("calendar") { CalendarContent(CalendarUi(today, groups), object : CalendarActions {}) }
 
     @Test fun setup() = shoot("setup") { SetupContent(setOf(Step.Calendar, Step.Kula), onDone = {}) {} }
+
+    @Test fun calmOff() = shoot("calm-off") { CalmOffContent("WhatsApp", switchedOn = false, {}, {}, {}, {}) }
+
+    @Test fun calmApps() = shoot("calm-apps") { CalmAppsContent(apps, setOf("whatsapp"), onBack = {}) {} }
 
     @Test fun modes() = shoot("modes") { ModesScreen(onClose = {}) }
 }

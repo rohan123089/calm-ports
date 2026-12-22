@@ -6,13 +6,13 @@ import android.content.Intent
 /** An app that can be opened calmly. */
 data class PortedApp(val id: String, val label: String, val packageName: String)
 
-/** Any installed app can be opened calmly; [chosen] are the ones listed on the home screen. */
+/** Every app opens normally until it is switched to calm in Settings; [chosen] are the calm ones. */
 object PortedApps {
     private const val PREFS = "calm_apps"
     private const val KEY = "chosen"
 
-    /** Listed the first time, if installed. Messaging first, then the feeds that need calming most. */
-    private val defaults = listOf(
+    /** Put on Home the first time, if installed. Being on Home does not make an app calm. */
+    val homeSuggestions = listOf(
         "com.whatsapp", "com.whatsapp.w4b", "com.google.android.youtube", "com.instagram.android",
     )
 
@@ -35,7 +35,7 @@ object PortedApps {
 
     fun chosenPackages(context: Context): Set<String> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return prefs.getStringSet(KEY, null) ?: defaults.toSet()
+        return prefs.getStringSet(KEY, null).orEmpty()
     }
 
     fun chosen(context: Context): List<PortedApp> {
