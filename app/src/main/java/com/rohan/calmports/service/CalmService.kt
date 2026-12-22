@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import com.rohan.calmports.HomeMode
 import com.rohan.calmports.ports.PortedApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -74,20 +75,25 @@ class CalmService : AccessibilityService() {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     private fun detectDrawer(event: AccessibilityEvent) {
+        if (HomeMode.isOn(this)) return
         if (event.packageName?.toString() != LAUNCHER) return
         val now = System.currentTimeMillis()
         if (now < quietUntil) return
         val root = rootInActiveWindow ?: return
-        var open = false
+        val visibleIds = mutableSetOf<String>()
         try {
-            for (id in DRAWER_IDS) {
+            for (id in SessionPolicy.OVERVIEW_IDS + SessionPolicy.DRAWER_IDS) {
                 val hits = root.findAccessibilityNodeInfosByViewId("$LAUNCHER:id/$id") ?: continue
-                if (hits.any { it.isVisibleToUser }) { open = true; break }
+                try {
+                    if (hits.any { it.isVisibleToUser }) visibleIds.add(id)
+                } finally {
+                    hits.forEach { it.recycle() }
+                }
             }
         } finally {
             root.recycle()
         }
-        if (!open) return
+        if (!SessionPolicy.shouldInterceptPixelDrawer(visibleIds)) return
         quietUntil = now + 2500   // never loop
         performGlobalAction(GLOBAL_ACTION_HOME)   // closes the Pixel drawer, so Back from here lands on home
         main.postDelayed({
@@ -119,10 +125,7 @@ class CalmService : AccessibilityService() {
     }
 
     companion object {
-        private const val LAUNCHER = "com.google.android.apps.nexuslauncher"
-
-        /** Ids the Pixel launcher gives its all-apps screen. Best known names; update here if a Pixel update renames them. */
-        private val DRAWER_IDS = listOf("apps_view", "apps_list_view", "search_container_all_apps")
+        private const val LAUNCHER = SessionPolicy.PIXEL_LAUNCHER_PACKAGE
 
         private const val PREFS = "calm_service"
 

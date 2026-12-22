@@ -61,6 +61,9 @@ class Session(
 
     @Volatile private var ended = false
     @Volatile private var projecting = true
+    @Volatile private var seenTarget = false
+    @Volatile private var overlayHidden = false
+    @Volatile private var suspendOverlayUntil = 0L
     private var refreshPending = false
     private var lastReadAt = 0L
     private var shown = false
@@ -87,7 +90,7 @@ class Session(
             end()
             return
         }
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         if (openAt?.invoke() != true) service.startActivity(launch)
         main.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS)
         requestRead(INITIAL_READ_DELAY_MS)
@@ -124,6 +127,7 @@ class Session(
 
     private fun read(): ScreenModel? {
         if (ended) return null
+        if (SystemClock.uptimeMillis() < suspendOverlayUntil) return null
         val windows = try {
             service.windows
         } catch (e: RuntimeException) {
@@ -134,35 +138,87 @@ class Session(
         var bubbleLeft = 0
         var bubbleRight = 0
         var open = false
-        val (w, h) = overlay.screenSize
+        val appBounds = mutableListOf<WindowRect>()
+        val systemWindows = mutableListOf<Pair<Int, WindowRect>>()
+        val (screenW, screenH) = overlay.screenSize
         for (window in windows.sortedByDescending { it.layer }) {
+            val r = android.graphics.Rect().also(window::getBoundsInScreen)
+            val wr = WindowRect(r.left, r.top, r.right, r.bottom, window.isFocused, window.isActive)
             when (window.type) {
-                AccessibilityWindowInfo.TYPE_INPUT_METHOD -> {
-                    val r = android.graphics.Rect().also(window::getBoundsInScreen)
-                    imeHeight = r.height()
-                }
+                AccessibilityWindowInfo.TYPE_INPUT_METHOD -> imeHeight = r.height()
                 // The mini window (a call, Maps, video) floats above everything. It is not the app in front:
                 // taking it for one would keep the calm screen over Home, hiding the mini window itself.
-                AccessibilityWindowInfo.TYPE_APPLICATION ->
-                    if (target == null && !window.isInPictureInPictureMode) target = window
+                // Nor does it make the screen split.
+                AccessibilityWindowInfo.TYPE_APPLICATION -> if (!window.isInPictureInPictureMode) {
+                    appBounds.add(wr)
+                    if (target == null) target = window
+                }
                 AccessibilityWindowInfo.TYPE_SYSTEM -> {
-                    if (window.root?.packageName?.toString() != SYSTEM_UI) continue
-                    val r = android.graphics.Rect().also(window::getBoundsInScreen)
-                    when (Floating.of(r.left, r.top, r.right, r.bottom, w, h)) {
+                    // A bubble or the shade is made room for below; anything else large hides the calm screen.
+                    val floating = if (window.root?.packageName?.toString() == SYSTEM_UI) {
+                        Floating.of(r.left, r.top, r.right, r.bottom, screenW, screenH)
+                    } else {
+                        Floating.None
+                    }
+                    when (floating) {
                         Floating.BubbleLeft -> bubbleLeft = maxOf(bubbleLeft, r.right)
-                        Floating.BubbleRight -> bubbleRight = maxOf(bubbleRight, w - r.left)
+                        Floating.BubbleRight -> bubbleRight = maxOf(bubbleRight, screenW - r.left)
                         Floating.Open -> open = true
-                        Floating.None -> {}
+                        Floating.None -> systemWindows.add(window.layer to wr)
                     }
                 }
             }
         }
         val root = target?.root ?: return null
         val pkg = root.packageName?.toString() ?: return null
-        // The person went Home (or to this app): stop showing the calm screen.
-        if (pkg == service.packageName || pkg in homePackages) {
-            main.post { if (shown) end() }
-            return null
+        if (pkg == app.packageName) seenTarget = true
+        val targetLayer = target.layer
+        val isSplit = SessionPolicy.isMultiWindow(appBounds, screenW, screenH)
+        val hasBlockingSystem = systemWindows.any { (layer, wr) ->
+            layer > targetLayer && SessionPolicy.isBlockingSystemWindow(wr, screenW, screenH)
+        }
+        val decision = SessionPolicy.decide(
+            targetPackage = app.packageName,
+            topPackage = pkg,
+            ownPackage = service.packageName,
+            homePackages = homePackages,
+            seenTarget = seenTarget,
+            isProjecting = projecting,
+            isSplitScreen = isSplit,
+            hasBlockingSystemWindow = hasBlockingSystem,
+            isSafetyBlocked = Safety.blocked(pkg),
+        )
+        when (decision) {
+            ForegroundAction.WaitForLaunch -> return null
+            ForegroundAction.EndSession -> {
+                main.post { if (!ended) end() }
+                return null
+            }
+            ForegroundAction.HideTemporarily -> {
+                if (!overlayHidden) {
+                    overlayHidden = true
+                    main.post { if (!ended) overlay.hide() }
+                }
+                return null
+            }
+            ForegroundAction.ShowPill -> {
+                main.post {
+                    if (!ended) {
+                        if (!shown) {
+                            shown = true
+                            main.removeCallbacks(launchTimeout)
+                        }
+                        overlayHidden = false
+                        overlay.showPill(app.label) { showCalm() }
+                    }
+                }
+                return null
+            }
+            ForegroundAction.ShowCalm -> {
+                // Also brings the calm screen back after split screen or a system screen left the pill.
+                overlayHidden = false
+                main.post { if (!ended && projecting) overlay.show() }
+            }
         }
         if (!projecting) return null
         // An open bubble or the shade: hide until it closes, and keep the last reading.
@@ -174,7 +230,7 @@ class Session(
             return null
         }
         val tree = reader.read(root) ?: return null
-        val snapshot = WindowSnapshot(pkg, target.title?.toString(), tree, w, h)
+        val snapshot = WindowSnapshot(pkg, target.title?.toString(), tree, screenW, screenH)
         val model = try {
             Interpreter.interpret(snapshot, recipes.forScreen(snapshot))
         } catch (e: RuntimeException) {
@@ -264,13 +320,52 @@ class Session(
     /** Hide the calm screen and show the real app, with a small button to come back (video, long reads). */
     fun showOriginal() {
         projecting = false
+        overlayHidden = false
         overlay.showPill(app.label) { showCalm() }
     }
 
     fun showCalm() {
         projecting = true
+        overlayHidden = false
         overlay.show()
         requestRead(ACTION_READ_DELAY_MS)
+    }
+
+    /** Hide the overlay and open Android's native Recents / app switcher. */
+    fun recents() {
+        overlayHidden = true
+        suspendOverlayUntil = SystemClock.uptimeMillis() + RECENTS_SUSPEND_MS
+        overlay.hide()
+        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        requestRead(RECENTS_SUSPEND_MS)
+    }
+
+    /**
+     * Hide the overlay so Android captures the real app screen (with Pixel's native preview, Edit,
+     * Share and Capture more toolbar), then leave the small Calm pill to return when ready.
+     */
+    fun screenshot() {
+        projecting = false
+        overlayHidden = true
+        suspendOverlayUntil = SystemClock.uptimeMillis() + SCREENSHOT_HIDE_DELAY_MS + SCREENSHOT_RESTORE_DELAY_MS
+        overlay.hide()
+        main.postDelayed({
+            if (ended) return@postDelayed
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+            main.postDelayed({
+                if (!ended && !projecting) {
+                    suspendOverlayUntil = 0L
+                    overlayHidden = false
+                    overlay.showPill(app.label) { showCalm() }
+                }
+            }, SCREENSHOT_RESTORE_DELAY_MS)
+        }, SCREENSHOT_HIDE_DELAY_MS)
+    }
+
+    /** Step out to the real app and toggle Android split screen. */
+    fun splitScreen() {
+        showOriginal()
+        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
     }
 
     fun back() {
@@ -314,6 +409,9 @@ class Session(
         const val LAUNCH_TIMEOUT_MS = 8000L
         const val NOTICE_MS = 7000L
         const val WATCH_DELAY_MS = 350L
+        const val RECENTS_SUSPEND_MS = 400L
+        const val SCREENSHOT_HIDE_DELAY_MS = 180L
+        const val SCREENSHOT_RESTORE_DELAY_MS = 500L
         const val SEEK_STEPS = 10
         const val SEEK_SETTLE_MS = 220L
     }
