@@ -1,0 +1,186 @@
+package com.rohan.calmports.service
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionPolicyTest {
+    private val own = "com.rohan.calmports"
+    private val homes = setOf("com.google.android.apps.nexuslauncher")
+    private val whatsapp = "com.whatsapp"
+
+    @Test fun waitsWhileTargetIsStillLaunching() {
+        assertEquals(
+            ForegroundAction.WaitForLaunch,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = "com.google.android.apps.nexuslauncher",
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = false,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+            ),
+        )
+    }
+
+    @Test fun endsSessionWhenReturningHomeOrRecents() {
+        assertEquals(
+            ForegroundAction.EndSession,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = "com.google.android.apps.nexuslauncher",
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+            ),
+        )
+    }
+
+    @Test fun endsSessionWhenSwitchingToAnotherApp() {
+        assertEquals(
+            ForegroundAction.EndSession,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = "com.android.chrome",
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+            ),
+        )
+    }
+
+    @Test fun hidesOverlayForTransientShareScreenshotAndPermissionDialogs() {
+        listOf(
+            "com.android.systemui",
+            "com.android.intentresolver",
+            "com.google.android.markup",
+            "com.google.android.permissioncontroller",
+            "com.google.android.photopicker",
+        ).forEach { pkg ->
+            assertEquals(
+                pkg,
+                ForegroundAction.HideTemporarily,
+                SessionPolicy.decide(
+                    targetPackage = whatsapp,
+                    topPackage = pkg,
+                    ownPackage = own,
+                    homePackages = homes,
+                    seenTarget = true,
+                    isProjecting = true,
+                    isSplitScreen = false,
+                    hasBlockingSystemWindow = false,
+                    isSafetyBlocked = pkg.contains("permission") || pkg.contains("systemui"),
+                ),
+            )
+        }
+    }
+
+    @Test fun showsPillForSensitiveNonTransientScreen() {
+        assertEquals(
+            ForegroundAction.ShowPill,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = "com.android.settings",
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = true,
+            ),
+        )
+    }
+
+    @Test fun showsPillInSplitScreenAndRestoresCalmWhenSingleApp() {
+        assertEquals(
+            ForegroundAction.ShowPill,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = whatsapp,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = true,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+            ),
+        )
+        assertEquals(
+            ForegroundAction.ShowCalm,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = whatsapp,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+            ),
+        )
+    }
+
+    @Test fun hidesOverlayForBlockingSystemWindow() {
+        assertEquals(
+            ForegroundAction.HideTemporarily,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = whatsapp,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = true,
+                isSafetyBlocked = false,
+            ),
+        )
+    }
+
+    @Test fun detectsSplitScreenAndIgnoresSingleOrTinyWindows() {
+        val top = WindowRect(0, 0, 1080, 1180)
+        val bottom = WindowRect(0, 1200, 1080, 2400)
+        val pip = WindowRect(700, 1800, 1050, 2050)
+        assertTrue(SessionPolicy.isMultiWindow(listOf(top, bottom), 1080, 2400))
+        assertFalse(SessionPolicy.isMultiWindow(listOf(WindowRect(0, 0, 1080, 2400)), 1080, 2400))
+        assertFalse(SessionPolicy.isMultiWindow(listOf(WindowRect(0, 0, 1080, 2400), pip), 1080, 2400))
+        assertFalse(SessionPolicy.isMultiWindow(listOf(top, top), 1080, 2400))
+    }
+
+    @Test fun detectsNotificationShadeAndActiveDialogButIgnoresSystemBars() {
+        val statusBar = WindowRect(0, 0, 1080, 100)
+        val navBar = WindowRect(0, 2320, 1080, 2400)
+        val volumeSlider = WindowRect(950, 600, 1060, 1100, focused = false, active = false)
+        val shade = WindowRect(0, 0, 1080, 2200)
+        val powerMenu = WindowRect(100, 600, 980, 1200, focused = true, active = true)
+        assertFalse(SessionPolicy.isBlockingSystemWindow(statusBar, 1080, 2400))
+        assertFalse(SessionPolicy.isBlockingSystemWindow(navBar, 1080, 2400))
+        assertFalse(SessionPolicy.isBlockingSystemWindow(volumeSlider, 1080, 2400))
+        assertTrue(SessionPolicy.isBlockingSystemWindow(shade, 1080, 2400))
+        assertTrue(SessionPolicy.isBlockingSystemWindow(powerMenu, 1080, 2400))
+    }
+
+    @Test fun neverInterceptsPixelRecentsAsAppDrawer() {
+        assertTrue(SessionPolicy.shouldInterceptPixelDrawer(setOf("apps_view")))
+        assertTrue(SessionPolicy.shouldInterceptPixelDrawer(setOf("search_container_all_apps")))
+        assertFalse(SessionPolicy.shouldInterceptPixelDrawer(setOf("apps_view", "overview_panel")))
+        assertFalse(SessionPolicy.shouldInterceptPixelDrawer(setOf("search_container_all_apps", "action_screenshot")))
+        assertFalse(SessionPolicy.shouldInterceptPixelDrawer(setOf("overview_actions_view", "task_view")))
+        assertFalse(SessionPolicy.shouldInterceptPixelDrawer(emptySet()))
+    }
+}

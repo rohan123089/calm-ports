@@ -98,6 +98,33 @@ fun CalmScreen(session: Session) {
                         .clickable { optionsOpen = false; session.showOriginal() }
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                 )
+                Text(
+                    "Switch app (Recents)",
+                    color = Calm.Quiet,
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { optionsOpen = false; session.recents() }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+                Text(
+                    "Take screenshot",
+                    color = Calm.Quiet,
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { optionsOpen = false; session.screenshot() }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+                Text(
+                    "Split screen",
+                    color = Calm.Quiet,
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { optionsOpen = false; session.splitScreen() }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                )
                 listOf("Copy screen, text hidden" to true, "Copy screen, full text" to false).forEach { (label, hide) ->
                     Text(
                         label,

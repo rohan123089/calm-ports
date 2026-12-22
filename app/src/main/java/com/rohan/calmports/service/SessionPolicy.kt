@@ -1,0 +1,131 @@
+package com.rohan.calmports.service
+
+/** Plain screen bounds used by [SessionPolicy] so multi-window checks stay unit-testable. */
+data class WindowRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val focused: Boolean = false,
+    val active: Boolean = false,
+) {
+    val width: Int get() = (right - left).coerceAtLeast(0)
+    val height: Int get() = (bottom - top).coerceAtLeast(0)
+}
+
+/** What [Session] should do with its overlay after inspecting the live window stack. */
+enum class ForegroundAction {
+    WaitForLaunch,
+    ShowCalm,
+    ShowPill,
+    HideTemporarily,
+    EndSession,
+}
+
+/** Pure rules keeping Pixel Recents, multitasking, split screen, screenshots and system dialogs usable. */
+object SessionPolicy {
+    /**
+     * System UI, pickers, share sheets, screenshot editors and permission prompts that appear on top
+     * of a calm app temporarily. The overlay hides completely while one is up and restores afterward.
+     */
+    private val transientSystemPackages = setOf(
+        "android",
+        "com.android.systemui",
+        "com.android.intentresolver",
+        "com.google.android.markup",
+        "com.android.markup",
+        "com.google.android.providers.media.module",
+        "com.android.providers.media.module",
+        "com.google.android.photopicker",
+        "com.android.photopicker",
+        "com.google.android.documentsui",
+        "com.android.documentsui",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.google.android.googlequicksearchbox",
+        "com.google.android.gms",
+    )
+
+    fun isTransientSystemPackage(packageName: String): Boolean =
+        packageName in transientSystemPackages
+
+    /**
+     * True when two or more substantial application windows are visible at once (split screen or
+     * freeform multi-window), so the overlay should step aside instead of covering both apps.
+     */
+    fun isMultiWindow(appBounds: List<WindowRect>, screenWidth: Int, screenHeight: Int): Boolean {
+        if (screenWidth <= 0 || screenHeight <= 0) return false
+        val minW = (screenWidth * 0.25f).toInt()
+        val minH = (screenHeight * 0.20f).toInt()
+        val substantial = appBounds.filter { it.width >= minW && it.height >= minH }
+        if (substantial.size < 2) return false
+        val distinctRegions = substantial
+            .map { listOf(it.left / 40, it.top / 40, it.width / 40, it.height / 40) }
+            .distinct()
+        return distinctRegions.size >= 2
+    }
+
+    /**
+     * True when a system window above the target app is big enough to be the notification shade,
+     * Quick Settings, power menu or an active system dialog (ignoring thin status/navigation bars
+     * and tiny unfocused volume pips).
+     */
+    fun isBlockingSystemWindow(rect: WindowRect, screenWidth: Int, screenHeight: Int): Boolean {
+        if (screenWidth <= 0 || screenHeight <= 0) return false
+        val largeOverlay = rect.height >= screenHeight * 0.35f && rect.width >= screenWidth * 0.50f
+        val activeDialog = (rect.focused || rect.active) &&
+            rect.height >= screenHeight * 0.12f && rect.width >= screenWidth * 0.25f
+        return largeOverlay || activeDialog
+    }
+
+    fun decide(
+        targetPackage: String,
+        topPackage: String,
+        ownPackage: String,
+        homePackages: Set<String>,
+        seenTarget: Boolean,
+        isProjecting: Boolean,
+        isSplitScreen: Boolean,
+        hasBlockingSystemWindow: Boolean,
+        isSafetyBlocked: Boolean,
+    ): ForegroundAction {
+        if (topPackage == ownPackage || topPackage in homePackages) {
+            return if (seenTarget) ForegroundAction.EndSession else ForegroundAction.WaitForLaunch
+        }
+        if (hasBlockingSystemWindow) return ForegroundAction.HideTemporarily
+        if (isSplitScreen) return ForegroundAction.ShowPill
+        if (topPackage != targetPackage) {
+            if (!seenTarget) return ForegroundAction.WaitForLaunch
+            if (isTransientSystemPackage(topPackage)) return ForegroundAction.HideTemporarily
+            // Sensitive screen launched inside the current flow: show it untouched with a way back.
+            if (isSafetyBlocked) return ForegroundAction.ShowPill
+            // User switched to another app (Recents, quick-switch pill, or an external link): step out cleanly.
+            return ForegroundAction.EndSession
+        }
+        return if (isProjecting) ForegroundAction.ShowCalm else ForegroundAction.ShowPill
+    }
+
+    /** Pixel Launcher view ids for the all-apps drawer vs. Overview / Recents. */
+    const val PIXEL_LAUNCHER_PACKAGE = "com.google.android.apps.nexuslauncher"
+    val DRAWER_IDS = listOf("apps_view", "apps_list_view", "search_container_all_apps")
+    val OVERVIEW_IDS = listOf(
+        "overview_panel",
+        "overview_actions_view",
+        "clear_all",
+        "snapshot",
+        "task_view",
+        "action_screenshot",
+        "action_select",
+        "action_split",
+        "recents_view",
+    )
+
+    /**
+     * Only treat the Pixel launcher hierarchy as the app drawer if no Overview / Recents element
+     * is visible, so swiping up to switch apps or tap Screenshot is never hijacked.
+     */
+    fun shouldInterceptPixelDrawer(visibleIds: Set<String>): Boolean {
+        if (visibleIds.any { it in OVERVIEW_IDS }) return false
+        return visibleIds.any { it in DRAWER_IDS }
+    }
+}

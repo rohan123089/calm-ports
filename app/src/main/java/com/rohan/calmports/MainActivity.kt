@@ -4,8 +4,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
@@ -32,6 +34,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -77,6 +81,10 @@ class MainActivity : ComponentActivity() {
     private var showKulaInbox by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         setContent {
             CalmTheme {
@@ -103,7 +111,7 @@ class MainActivity : ComponentActivity() {
                 } else if (inbox) {
                     com.rohan.calmports.inbox.InboxScreen(
                         onClose = { inbox = false },
-                        onOpenApp = { pkg -> packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } },
+                        onOpenApp = { pkg -> launchExternalApp(pkg) },
                     )
                 } else {
                     com.rohan.calmports.inbox.SwipeRightToInbox(onTrigger = { inbox = true }) { Home(refresh) { refresh++ } }
@@ -127,6 +135,8 @@ class MainActivity : ComponentActivity() {
                 .fillMaxSize()
                 .background(Calm.Black)
                 .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {
             Text("Calm ports", color = Calm.Text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
@@ -384,8 +394,15 @@ class MainActivity : ComponentActivity() {
         if (calm && connected && !Safety.blocked(app.packageName)) {
             CalmService.instance?.startSession(app)
         } else {
-            packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
+            launchExternalApp(app.packageName)
         }
+    }
+
+    /** Launch apps in their own task so Recents and quick-switching keep every open app separate. */
+    private fun launchExternalApp(packageName: String) {
+        packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        }?.let { startActivity(it) }
     }
 
     @Composable
@@ -403,7 +420,7 @@ class MainActivity : ComponentActivity() {
                     .padding(top = 14.dp),
             )
             Text(
-                "Pixel launcher only. Off puts the Pixel drawer back.",
+                "Pixel launcher only. Keeps Pixel Recents and Screenshot working; Off puts the Pixel drawer back.",
                 color = Calm.Quiet,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 4.dp),
@@ -626,7 +643,7 @@ class MainActivity : ComponentActivity() {
                 }.padding(top = 4.dp),
             )
             Text(
-                if (on) "Pick Calm ports under Home app. Off puts the Pixel launcher straight back."
+                if (on) "Pick Calm ports under Home app. On some Pixels, Recents Screenshot/Select buttons only work with Pixel launcher; Power + Vol Down and the Calm menu's Screenshot still work. Off puts Pixel straight back."
                 else "On lets you choose Calm ports as the home app. Pixel stays installed either way.",
                 color = Calm.Quiet, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
             )

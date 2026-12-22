@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
@@ -35,7 +36,7 @@ fun FrictionGate(appLabel: String, seconds: Int, onOpen: () -> Unit, onCancel: (
     }
     val left = Friction.secondsRemaining(seconds, startedMs, nowMs)
     Column(
-        Modifier.fillMaxSize().background(Calm.Black).statusBarsPadding().padding(24.dp),
+        Modifier.fillMaxSize().background(Calm.Black).statusBarsPadding().navigationBarsPadding().padding(24.dp),
     ) {
         Text("Open $appLabel?", color = Calm.Text, fontSize = 22.sp)
         if (left > 0) {
