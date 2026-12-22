@@ -2,6 +2,8 @@ package com.rohan.calmports
 
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.provider.Settings
 import android.os.Bundle
 import android.provider.AlarmClock
 import androidx.activity.ComponentActivity
@@ -63,6 +65,8 @@ import com.rohan.calmports.ports.PortedApps
 import com.rohan.calmports.ports.Safety
 import com.rohan.calmports.read.ToReadScreen
 import com.rohan.calmports.service.CalmService
+import com.rohan.calmports.setup.CalmAppsContent
+import com.rohan.calmports.setup.CalmOffContent
 import com.rohan.calmports.setup.ESSENTIAL
 import com.rohan.calmports.setup.HomeAppsContent
 import com.rohan.calmports.setup.InboxAppsContent
@@ -83,7 +87,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, InboxApps, ToRead, KulaInbox }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, InboxApps, CalmApps, ToRead, KulaInbox }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -99,6 +103,11 @@ class MainActivity : ComponentActivity() {
     private var gate by mutableStateOf<Gate?>(null)
 
     private class Gate(val app: PortedApp, val seconds: Int, val note: String, val canOpen: Boolean, val openAt: (() -> Boolean)?)
+
+    /** A calm app that was asked for while the service that makes it calm was not running. */
+    private class CalmOff(val app: PortedApp, val openAt: (() -> Boolean)?)
+
+    private var calmOff by mutableStateOf<CalmOff?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,6 +127,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         pages.clear()
         gate = null
+        calmOff = null
         goHome++
     }
 
@@ -137,7 +147,7 @@ class MainActivity : ComponentActivity() {
         }
         val apps = remember(refresh) { PortedApps.launchable(this) }
         val calm = remember(refresh) { PortedApps.chosen(this).map { it.packageName }.toSet() }
-        val favorites = remember(refresh) { Favorites.list(this, apps.map { it.packageName }.toSet(), PortedApps.chosen(this).map { it.packageName }) }
+        val favorites = remember(refresh) { Favorites.list(this, apps.map { it.packageName }.toSet(), PortedApps.homeSuggestions) }
         val byPackage = remember(apps) { apps.associateBy { it.packageName } }
 
         fun push(p: Page) { pages.add(p) }
@@ -164,6 +174,35 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        val off = calmOff
+        if (off != null) {
+            val connected by CalmService.connected.collectAsState()
+            // Back from Settings with the service on: carry on to the app that was asked for.
+            LaunchedEffect(connected) {
+                if (connected) {
+                    calmOff = null
+                    launch(off.app, off.openAt)
+                }
+            }
+            BackHandler { calmOff = null }
+            CalmOffContent(
+                appLabel = off.app.label,
+                switchedOn = remember(refresh) { CalmService.isEnabled(this) },
+                onBack = { calmOff = null },
+                onSettings = { runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } },
+                onAppInfo = {
+                    runCatching {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                    }
+                },
+                onOpenNormally = {
+                    calmOff = null
+                    openNormally(off.app, off.openAt)
+                },
+            )
+            return
+        }
+
         // Declared before the screens, so a screen with its own Back step gets it first.
         BackHandler(enabled = pages.isNotEmpty()) { pop() }
         when (pages.lastOrNull()) {
@@ -181,6 +220,7 @@ class MainActivity : ComponentActivity() {
                     onHomeApps = { push(Page.HomeApps) },
                     onInboxApps = { push(Page.InboxApps) },
                     onModes = { push(Page.Modes) },
+                    onCalmApps = { push(Page.CalmApps) },
                     onSwipe = { CalmService.setSwipe(this, !swipe); refresh++ },
                     kulaConnected = remember(refresh) { vault.hasVault() },
                     onDisconnectKula = { vault.disconnect(); refresh++ },
@@ -195,6 +235,17 @@ class MainActivity : ComponentActivity() {
                 onMove = { app, by -> Favorites.save(this, Favorites.move(favorites, app.packageName, by)); refresh++ },
                 onRemove = { app -> Favorites.save(this, favorites - app.packageName); refresh++ },
             )
+            Page.CalmApps -> {
+                // Ticked apps first, as they were when the screen opened, so rows do not jump as you tap.
+                val ordered = remember(apps) {
+                    val ticked = PortedApps.chosenPackages(this)
+                    apps.filter { !Safety.blocked(it.packageName) }.sortedBy { it.packageName !in ticked }
+                }
+                CalmAppsContent(ordered, calm, onBack = ::pop) { app ->
+                    PortedApps.choose(this, app.packageName, app.packageName !in calm)
+                    refresh++
+                }
+            }
             Page.InboxApps -> {
                 val prefs = remember { InboxPrefs(this) }
                 var chosen by remember { mutableStateOf(prefs.sources()) }
@@ -343,13 +394,8 @@ class MainActivity : ComponentActivity() {
                 override fun open(app: PortedApp) = this@MainActivity.open(app)
                 override fun settings() = push(Page.Settings)
                 override fun kulaInbox() = push(Page.KulaInbox)
-                override fun canBeCalm(app: PortedApp) = !Safety.blocked(app.packageName)
                 override fun toggleHome(app: PortedApp) {
                     Favorites.save(this@MainActivity, Favorites.toggle(favorites, app.packageName))
-                    refresh++
-                }
-                override fun toggleCalm(app: PortedApp) {
-                    PortedApps.choose(this@MainActivity, app.packageName, app.packageName !in calm)
                     refresh++
                 }
                 override fun runCommand() {
@@ -409,9 +455,15 @@ class MainActivity : ComponentActivity() {
     private fun launch(app: PortedApp, openAt: (() -> Boolean)?) {
         val service = CalmService.instance
         val calm = app.packageName in PortedApps.chosenPackages(this) && !Safety.blocked(app.packageName)
-        if (calm && service != null) {
-            service.startSession(app, openAt)
-        } else if (openAt?.invoke() != true) {
+        when {
+            !calm -> openNormally(app, openAt)
+            service != null -> service.startSession(app, openAt)
+            else -> calmOff = CalmOff(app, openAt)
+        }
+    }
+
+    private fun openNormally(app: PortedApp, openAt: (() -> Boolean)?) {
+        if (openAt?.invoke() != true) {
             packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
         }
     }

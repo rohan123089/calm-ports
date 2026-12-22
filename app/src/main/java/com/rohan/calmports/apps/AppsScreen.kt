@@ -50,8 +50,6 @@ interface AppsActions {
     fun runCommand() {}
     fun open(app: PortedApp) {}
     fun toggleHome(app: PortedApp) {}
-    fun toggleCalm(app: PortedApp) {}
-    fun canBeCalm(app: PortedApp): Boolean = true
     fun settings() {}
     fun kulaInbox() {}
 }
@@ -98,16 +96,13 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                             if (onHome) "Remove from Home" else if (full) "Home is full" else "Add to Home",
                             { actions.toggleHome(app) }, enabled = !full,
                         )
-                        if (actions.canBeCalm(app)) {
-                            Action(if (calm) "Open normally" else "Open calmly", { actions.toggleCalm(app) })
-                        }
                     }
                     Rule()
                 }
             }
             if (ui.query.isBlank()) item(key = "settings") {
                 Rule()
-                Note("Long-press an app to put it on Home or open it calmly.")
+                Note("Long-press an app to put it on Home. Calm apps are chosen in Settings.")
                 ListRow("Kula inbox", color = Calm.Quiet, onClick = actions::kulaInbox)
                 ListRow("Settings", color = Calm.Quiet, onClick = actions::settings)
             }

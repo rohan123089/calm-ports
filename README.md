@@ -15,11 +15,11 @@ phone.** What exists:
 - `reader/`: Sidekit's screen reading and interpretation (borrowed, see PARTS.md).
 - `app/`: a Compose app. YouTube and Instagram open as words; tapping a row shows the real app so you can watch, with a small "Calm" button to return. A session-scoped accessibility service launches the real app, draws a
   black, text-only screen over it (an accessibility overlay), and sends taps and typing back.
-  Home lists WhatsApp and WhatsApp Business.
+  Every app opens normally until you tick it under Settings, "Calm apps". Apps open calmly only when opened from Calm ports, with Accessibility on.
 
 Next:
 
-1. Install the CI APK, switch on "Calm ports" in Accessibility, open WhatsApp from the list, and
+1. Install the CI APK, switch on "Calm ports" in Accessibility, tick WhatsApp under Settings > Calm apps, open it, and
    see what the generic interpreter makes of it.
 2. Write a WhatsApp recipe from real screen dumps (an export button is not built yet).
 3. Optional: notifications for "who messaged" without opening anything.

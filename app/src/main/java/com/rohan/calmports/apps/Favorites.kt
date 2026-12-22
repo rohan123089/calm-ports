@@ -23,22 +23,22 @@ object Favorites {
             .putString(KEY, packages.distinct().take(MAX).joinToString("\n")).apply()
     }
 
-    /** First run: phone, messages, the apps already chosen as calm, then camera. */
-    fun seed(phone: String?, sms: String?, calm: List<String>, camera: String?, installed: Set<String>): List<String> {
+    /** First run: phone, messages, the suggested apps, then camera. */
+    fun seed(phone: String?, sms: String?, suggested: List<String>, camera: String?, installed: Set<String>): List<String> {
         val ends = listOfNotNull(phone, sms).distinct().filter { it in installed }
         val cam = camera?.takeIf { it in installed }
         val room = MAX - ends.size - (if (cam != null) 1 else 0)
-        val middle = calm.filter { it in installed && it !in ends && it != cam }.take(room)
+        val middle = suggested.filter { it in installed && it !in ends && it != cam }.take(room)
         return (ends + middle + listOfNotNull(cam)).distinct()
     }
 
-    fun list(context: Context, installed: Set<String>, calm: List<String>): List<String> {
+    fun list(context: Context, installed: Set<String>, suggested: List<String>): List<String> {
         stored(context)?.let { return it.filter { p -> p in installed } }
         val pm = context.packageManager
         val phone = runCatching { context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull()
         val sms = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
         val camera = pm.resolveActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), 0)?.activityInfo?.packageName
-        return seed(phone, sms, calm, camera, installed).also { save(context, it) }
+        return seed(phone, sms, suggested, camera, installed).also { save(context, it) }
     }
 
     fun toggle(current: List<String>, packageName: String): List<String> =

@@ -29,6 +29,7 @@ fun SettingsContent(
     onHomeApps: () -> Unit,
     onInboxApps: () -> Unit,
     onModes: () -> Unit,
+    onCalmApps: () -> Unit,
     onSwipe: () -> Unit,
     kulaConnected: Boolean = false,
     onDisconnectKula: () -> Unit = {},
@@ -37,6 +38,7 @@ fun SettingsContent(
         Header("Settings", onBack = onBack)
         Rule()
         ListRow("Setup", detail = "Permissions and home screen", onClick = onSetup)
+        ListRow("Calm apps", detail = "Which apps open as plain text", onClick = onCalmApps)
         ListRow("Apps on Home", detail = "Order and remove", onClick = onHomeApps)
         ListRow("Inbox apps", detail = "Whose notifications are listed", onClick = onInboxApps)
         ListRow("Modes and Seal", detail = "Pauses, limits, grayscale", onClick = onModes)
@@ -67,6 +69,20 @@ fun HomeAppsContent(apps: List<PortedApp>, onBack: () -> Unit, onMove: (PortedAp
             }
         }
         Note("Up to six. Long-press an app under Apps to add it.")
+    }
+}
+
+@Composable
+fun CalmAppsContent(apps: List<PortedApp>, calm: Set<String>, onBack: () -> Unit, onToggle: (PortedApp) -> Unit) {
+    Screen {
+        Header("Calm apps", onBack = onBack)
+        Rule()
+        LazyColumn(Modifier.fillMaxSize()) {
+            item { Note("Apps open normally. Tick one to open it as plain text from Calm ports. Money, password and system apps are not listed.") }
+            items(apps, key = { it.packageName }) { app ->
+                CheckRow(app.label, app.packageName in calm, { onToggle(app) })
+            }
+        }
     }
 }
 
