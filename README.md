@@ -24,6 +24,17 @@ Next:
 2. Write a WhatsApp recipe from real screen dumps (an export button is not built yet).
 3. Optional: notifications for "who messaged" without opening anything.
 
+## The screens
+
+- **Home**: time, day dots, the next three things, up to six apps. Swipe right for the Inbox, left for the Calendar, up for all Apps; **To read** sits above the bottom row.
+- **Inbox**: one row per person (a chat and a missed call from the same name are one row), under Needs you, People, Group chats, Email, Updates, Quiet and Later. It mirrors the notification shade for the apps you tick and hides no sender: silent notifications and people you make quiet fold under Quiet, dismissed ones leave. "Needs you" says why: flagged, marked important, sounds urgent, called, or asked something. A row can be replied to, flagged so it stays, put off until later, grouped as Work or Personal, or cleared.
+- **Calendar**: two weeks of events (read only) and Kula to-dos, which can be ticked.
+- **To read**: links, text, PDFs and pictures. Pick "To read" in any app's Share sheet, type `read …` in the Apps search, or add them on the screen. It is a plain checklist in your Kula folder (`Read/To read.md`, files in `Read/Files/`).
+- **Kula**: tap a to-do in the Calendar to move its day; **Kula inbox** (bottom of Apps) lists recent captures; an inbox row can be saved to Kula as a follow-up.
+- **Setup** (first run) and **Settings** (bottom of Apps): permissions, apps on Home, inbox apps, modes.
+
+`./gradlew :app:testDebugUnitTest` also draws each screen into `app/build/screenshots`.
+
 ## Install and update
 
 CI attaches `calm-ports-debug` to every run. Debug builds are signed with a throwaway key that
@@ -38,5 +49,7 @@ service on: App info, the three-dot menu, "Allow restricted settings".
 ## Rules
 
 - Reading happens only while a calm app is open. The service watches nothing otherwise.
-- Message text stays on the phone. No network calls.
+- Message text stays on the phone. No network calls. The inbox holds text and links in memory while the
+  notification shows, shows text only when you open a row, and never stores it. A link is saved only if
+  you tap "Read later" on it.
 - Every borrowed file keeps its provenance header; PARTS.md lists them all.

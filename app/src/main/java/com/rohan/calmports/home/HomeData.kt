@@ -2,8 +2,12 @@ package com.rohan.calmports.home
 
 import android.content.Context
 import com.rohan.calmports.calendar.CalendarReader
+import com.rohan.calmports.inbox.CallReader
+import com.rohan.calmports.inbox.InboxItem
+import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.ports.PortedApps
 import com.rohan.calmports.vault.Vault
+import com.rohan.calmports.vault.VaultStatus
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -14,6 +18,9 @@ data class HomeData(
     val calendarGranted: Boolean,
     val usageGranted: Boolean,
     val vaultConnected: Boolean,
+    val calls: List<InboxItem> = emptyList(),
+    val vaultStatus: VaultStatus = if (vaultConnected) VaultStatus.Connected else VaultStatus.Missing,
+    val todoSnapshots: Map<String, SafeEdit.Snapshot> = emptyMap(),
 ) {
     companion object {
         fun load(ctx: Context, vault: Vault): HomeData {
@@ -21,15 +28,29 @@ data class HomeData(
             val zone = ZoneId.systemDefault()
             val calendar = CalendarReader.granted(ctx)
             val usage = UsageReader.granted(ctx)
+            val status = vault.vaultStatus()
+            val todoFiles = if (status == VaultStatus.Connected) vault.todoFiles() else emptyList()
+            val todoSnapshots = todoFiles.associate { it.rel to it.snapshot }
             val items = buildList {
                 if (calendar) addAll(Agenda.fromEvents(CalendarReader.events(ctx, today, Agenda.HORIZON_DAYS, zone), today, zone))
-                if (vault.hasVault()) addAll(Agenda.fromTodoNotes(vault.todoNotes(), today))
+                if (status == VaultStatus.Connected) {
+                    addAll(Agenda.fromTodoNotesWithSource(todoFiles.map { it.rel to it.text }, today))
+                }
             }
             val dots = if (usage) {
                 val watched = PortedApps.watchOnOpen
                 ActivityBar.hours(UsageReader.spans(ctx, today, zone), ActivityBar.DISTRACTING + watched, today, zone)
             } else null
-            return HomeData(Agenda.merge(items, today), dots, calendar, usage, vault.hasVault())
+            return HomeData(
+                agenda = Agenda.merge(items, today),
+                dots = dots,
+                calendarGranted = calendar,
+                usageGranted = usage,
+                vaultConnected = status == VaultStatus.Connected,
+                vaultStatus = status,
+                todoSnapshots = todoSnapshots,
+                calls = CallReader.missed(ctx),
+            )
         }
     }
 }

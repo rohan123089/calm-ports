@@ -7,7 +7,15 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 /** A calendar event as the phone's calendar provider reports it. */
-data class CalEvent(val title: String, val startMs: Long, val endMs: Long, val allDay: Boolean, val calendar: String)
+data class CalEvent(
+    val title: String,
+    val startMs: Long,
+    val endMs: Long,
+    val allDay: Boolean,
+    val calendar: String,
+    val eventId: Long = 0,
+    val location: String = "",
+)
 
 enum class Kind { Event, Todo }
 
@@ -19,13 +27,23 @@ data class AgendaItem(
     val kind: Kind,
     val source: String = "",
     val hasCalendarLink: Boolean = false,
+    val endTime: String = "",
+    val location: String = "",
+    /** For events: what the calendar app needs to open this one. */
+    val eventId: Long = 0,
+    val startMs: Long = 0,
+    val endMs: Long = 0,
+    /** For to-dos: the note it lives in and its line text, so it can be edited. */
+    val sourceRel: String = "",
+    val rawTaskText: String = "",
 )
 
 data class AgendaGroup(val label: String, val items: List<AgendaItem>)
 
 /** Merges calendar events (all your calendars, read only) with Kula to-dos that have a day. */
 object Agenda {
-    const val HORIZON_DAYS = 6
+    /** Days after today that are read: today plus these makes two weeks. */
+    const val HORIZON_DAYS = 13
     private val AT = Regex("""\[at::\s*(\d{1,2}:\d{2})\s*]""")
     private val CAL = Regex("""\[cal::\s*[^\]]*]""")
 
@@ -40,7 +58,10 @@ object Agenda {
                 var d = maxOf(first, today)
                 val end = if (after.isAfter(first)) after.minusDays(1) else first
                 while (!d.isAfter(minOf(end, last))) {
-                    out += AgendaItem(d.toString(), "", e.title, Kind.Event, e.calendar)
+                    out += AgendaItem(
+                        d.toString(), "", e.title, Kind.Event, e.calendar,
+                        location = e.location, eventId = e.eventId, startMs = e.startMs, endMs = e.endMs,
+                    )
                     d = d.plusDays(1)
                 }
             } else {
@@ -48,18 +69,27 @@ object Agenda {
                 val day = maxOf(start.toLocalDate(), today)
                 if (day.isAfter(last)) continue
                 val time = if (start.toLocalDate() < today) "" else "%02d:%02d".format(start.hour, start.minute)
-                out += AgendaItem(day.toString(), time, e.title, Kind.Event, e.calendar)
+                val end = Instant.ofEpochMilli(e.endMs).atZone(zone)
+                val endTime = if (time.isEmpty() || end.toLocalDate() != day || e.endMs <= e.startMs) "" else "%02d:%02d".format(end.hour, end.minute)
+                out += AgendaItem(
+                    day.toString(), time, e.title, Kind.Event, e.calendar, endTime = endTime,
+                    location = e.location, eventId = e.eventId, startMs = e.startMs, endMs = e.endMs,
+                )
             }
         }
         return out
     }
 
     /** Open to-dos with a day, overdue up to the horizon. Undated to-dos stay in Kula. */
-    fun fromTodoNotes(noteTexts: List<String>, today: LocalDate): List<AgendaItem> {
+    fun fromTodoNotes(noteTexts: List<String>, today: LocalDate): List<AgendaItem> =
+        fromTodoNotesWithSource(noteTexts.map { "" to it }, today)
+
+    /** Like [fromTodoNotes], keeping each note's relative path and raw task line text for editing. */
+    fun fromTodoNotesWithSource(notes: List<Pair<String, String>>, today: LocalDate): List<AgendaItem> {
         val todayStr = TodoFormat.today(today)
         val last = TodoFormat.addDays(todayStr, HORIZON_DAYS)
         val out = mutableListOf<AgendaItem>()
-        for (text in noteTexts) {
+        for ((rel, text) in notes) {
             for (t in TodoFormat.listTasks(text)) {
                 if (t.done) continue
                 val parsed = TodoFormat.parseTaskText(t.text)
@@ -67,7 +97,15 @@ object Agenda {
                 val at = AT.find(t.text)?.groupValues?.get(1)?.let { pad(it) }.orEmpty()
                 val title = parsed.title.replace(AT, "").replace(CAL, "").replace(Regex("""\s{2,}"""), " ").trim()
                 if (title.isEmpty()) continue
-                out += AgendaItem(parsed.due, at, title, Kind.Todo, hasCalendarLink = CAL.containsMatchIn(t.text))
+                out += AgendaItem(
+                    day = parsed.due,
+                    time = at,
+                    title = title,
+                    kind = Kind.Todo,
+                    hasCalendarLink = CAL.containsMatchIn(t.text),
+                    sourceRel = rel,
+                    rawTaskText = t.text,
+                )
             }
         }
         return out
@@ -75,9 +113,9 @@ object Agenda {
 
     fun merge(items: List<AgendaItem>, today: LocalDate): List<AgendaGroup> {
         val todayStr = TodoFormat.today(today)
-        // Kula writes dated to-dos to its own calendar too; show that one only once.
-        val eventKeys = items.filter { it.kind == Kind.Event }.map { it.day to it.title.lowercase() }.toSet()
-        val kept = items.filter { !(it.kind == Kind.Todo && it.hasCalendarLink && (it.day to it.title.lowercase()) in eventKeys) }
+        // Kula writes dated to-dos to its own calendar too; show that one only once, as the to-do you can tick.
+        val mirrored = items.filter { it.kind == Kind.Todo && it.hasCalendarLink }.map { it.day to it.title.lowercase() }.toSet()
+        val kept = items.filter { !(it.kind == Kind.Event && (it.day to it.title.lowercase()) in mirrored) }
         val overdue = kept.filter { it.kind == Kind.Todo && it.day < todayStr }.sortedBy { it.day }
         val groups = mutableListOf<AgendaGroup>()
         if (overdue.isNotEmpty()) groups += AgendaGroup("Overdue", overdue)
@@ -88,6 +126,18 @@ object Agenda {
                 groups += AgendaGroup(TodoFormat.dayLabel(day, todayStr), list.sortedWith(compareBy({ rank(it) }, { it.time }, { it.title })))
             }
         return groups
+    }
+
+    /**
+     * The few lines the home screen shows: what is left of today first, then overdue to-dos, then later days.
+     * Each comes with its day label.
+     */
+    fun next(groups: List<AgendaGroup>, nowMs: Long, count: Int): List<Pair<String, AgendaItem>> {
+        val labelled = groups.flatMap { g -> g.items.map { g.label to it } }
+        val today = labelled.filter { (label, i) -> label == "Today" && !(i.kind == Kind.Event && i.time.isNotEmpty() && i.endMs <= nowMs) }
+        val overdue = labelled.filter { it.first == "Overdue" }
+        val later = labelled.filter { it.first != "Today" && it.first != "Overdue" }
+        return (today + overdue + later).take(count)
     }
 
     private fun rank(i: AgendaItem): Int = when {

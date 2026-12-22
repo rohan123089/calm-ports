@@ -1,5 +1,6 @@
 package com.rohan.calmports.inbox
 
+import com.rohan.calmports.notify.Signal
 import com.rohan.calmports.notify.SourceKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -7,33 +8,94 @@ import org.junit.Before
 import org.junit.Test
 
 class InboxLogicTest {
-    private fun item(key: String, who: String, at: Long, kind: SourceKind = SourceKind.Message) =
-        InboxItem(key, "pkg", who, kind, 1, at)
+    private fun item(
+        who: String,
+        at: Long = 1,
+        kind: SourceKind = SourceKind.Message,
+        isGroup: Boolean = false,
+        signal: Signal = Signal.None,
+        count: Int = 1,
+        quiet: Boolean = false,
+    ) = InboxItem("$kind|$who", "pkg-$kind", who, kind, count, at, quiet = quiet, isGroup = isGroup, signal = signal)
 
-    private val a = item("a", "Ann", 1)
-    private val b = item("b", "Bob", 3)
-    private val c = item("c", "Cy", 2)
+    private fun organize(vararg items: InboxItem, sorting: Sorting = Sorting(), filter: Group = Group.All) =
+        InboxLogic.organize(items.toList(), sorting, filter, now = 1_000)
 
-    @Test fun flaggedFirstThenNewest() {
-        assertEquals(listOf("a", "b", "c"), InboxLogic.sort(listOf(a, b, c), setOf("a")).map { it.key })
-        assertEquals(listOf("b", "c", "a"), InboxLogic.sort(listOf(a, b, c), emptySet()).map { it.key })
+    private fun sectionOf(item: InboxItem, sorting: Sorting = Sorting()) = organize(item, sorting = sorting).single().section
+
+    @Test fun aCallAndAChatFromOnePersonAreOneThread() {
+        val t = organize(item("Mona", 5), item("mona ", 9, SourceKind.Call)).single()
+        assertEquals(2, t.items.size)
+        assertEquals(9L, t.at)
+        assertEquals(Section.NeedsYou, t.section)
+        assertEquals("Called you", t.reason)
+    }
+
+    @Test fun groupChatStaysApartFromAPersonOfTheSameName() {
+        assertEquals(2, organize(item("Lab"), item("Lab", isGroup = true)).size)
+    }
+
+    @Test fun sections() {
+        assertEquals(Section.People, sectionOf(item("Ann")))
+        assertEquals(Section.NeedsYou, sectionOf(item("Ann", signal = Signal.Question)))
+        assertEquals(Section.Groups, sectionOf(item("Study", isGroup = true, signal = Signal.Question)))
+        assertEquals(Section.Email, sectionOf(item("Dr Lee", kind = SourceKind.Email)))
+        assertEquals(Section.Updates, sectionOf(item("Canvas Notifications", kind = SourceKind.Email)))
+        assertEquals(Section.Updates, sectionOf(item("no-reply@bank.com", kind = SourceKind.Email, signal = Signal.Urgent)))
+        assertEquals(Section.Updates, sectionOf(item("72727")))
+        assertEquals(Section.People, sectionOf(item("+1 (555) 010-9999", kind = SourceKind.Call)))
+        assertEquals(Section.NeedsYou, sectionOf(item("+1 (555) 010-9999", kind = SourceKind.Call, count = 2)))
+    }
+
+    @Test fun silentNotificationsAreQuietEvenWhenTheyAsk() {
+        assertEquals(Section.Quiet, sectionOf(item("Ann", quiet = true, signal = Signal.Question)))
+        assertEquals(Section.NeedsYou, sectionOf(item("Ann", quiet = true), Sorting(important = setOf("ann"))))
+    }
+
+    @Test fun whatYouSaidAboutASenderWins() {
+        val news = item("Canvas Notifications", kind = SourceKind.Email)
+        val key = InboxLogic.senderKey(news.who)
+        assertEquals(Section.NeedsYou, sectionOf(news, Sorting(important = setOf(key))))
+        assertEquals(Section.Quiet, sectionOf(item("Ann", signal = Signal.Urgent), Sorting(quiet = setOf("ann"))))
+        assertEquals(Section.Later, sectionOf(item("Ann"), Sorting(important = setOf("ann"), snoozedUntil = mapOf("ann" to 2_000L))))
+        assertEquals(Section.People, sectionOf(item("Ann"), Sorting(snoozedUntil = mapOf("ann" to 500L))))
+    }
+
+    @Test fun orderedBySectionThenPriorityThenNewest() {
+        val order = organize(
+            item("Old", 1), item("New", 8), item("Asks", 9, signal = Signal.Question),
+            item("Vip", 2), item("Urgent", 3, signal = Signal.Urgent), item("Kept", 1),
+            sorting = Sorting(important = setOf("vip"), flagged = setOf("Message|Kept")),
+        ).map { it.who }
+        assertEquals(listOf("Kept", "Vip", "Urgent", "Asks", "New", "Old"), order)
     }
 
     @Test fun groupFilter() {
-        val m = mapOf("ann" to Group.Work, "bob" to Group.Personal)
-        assertEquals(3, InboxLogic.filter(listOf(a, b, c), Group.All, m).size)
-        assertEquals(listOf("a"), InboxLogic.filter(listOf(a, b, c), Group.Work, m).map { it.key })
-        assertEquals(listOf("b"), InboxLogic.filter(listOf(a, b, c), Group.Personal, m).map { it.key })
+        val sorting = Sorting(groups = mapOf("ann" to Group.Work, "bob" to Group.Personal))
+        val items = arrayOf(item("Ann"), item("Bob"), item("Cy"))
+        assertEquals(3, organize(*items, sorting = sorting).size)
+        assertEquals(listOf("Ann"), organize(*items, sorting = sorting, filter = Group.Work).map { it.who })
     }
 
-    @Test fun senderKeyIgnoresCaseAndSpace() {
-        assertEquals(listOf("a"), InboxLogic.filter(listOf(a), Group.Work, mapOf(InboxLogic.senderKey(" ANN ") to Group.Work)).map { it.key })
+    @Test fun homeCountsWhoIsWaitingButNotQuietOrPutOff() {
+        val items = listOf(item("Ann"), item("Ann", 2, SourceKind.Call), item("Bob", quiet = true), item("Cy"), item("Canvas Notifications"))
+        assertEquals(2, InboxLogic.waiting(items, Sorting(snoozedUntil = mapOf("cy" to 2_000L)), 1_000))
     }
 
-    @Test fun groupsRoundTrip() {
-        val m = mapOf("ann" to Group.Work, "a|b" to Group.Personal)
-        assertEquals(m, InboxLogic.decodeGroups(InboxLogic.encodeGroups(m)))
+    @Test fun storageRoundTrips() {
+        val groups = mapOf("ann" to Group.Work, "a|b" to Group.Personal)
+        assertEquals(groups, InboxLogic.decodeGroups(InboxLogic.encodeGroups(groups)))
         assertTrue(InboxLogic.decodeGroups(setOf("junk", "All|x", "Nope|y")).isEmpty())
+        val times = mapOf("a|b" to 12L)
+        assertEquals(times, InboxLogic.decodeTimes(InboxLogic.encodeTimes(times)))
+        assertTrue(InboxLogic.decodeTimes(setOf("junk", "x|y")).isEmpty())
+    }
+
+    @Test fun snoozeChoicesDropThisEveningWhenItIsLate() {
+        val utc = java.time.ZoneId.of("UTC")
+        fun at(hour: Int) = java.time.LocalDateTime.of(2026, 12, 21, hour, 0).atZone(utc).toInstant().toEpochMilli()
+        assertEquals(listOf("3 hours", "This evening", "Tomorrow"), InboxLogic.snoozes(at(9), utc).map { it.label })
+        assertEquals(listOf("3 hours", "Tomorrow"), InboxLogic.snoozes(at(20), utc).map { it.label })
     }
 
     @Test fun missedCallsUseNameElseNumberNewestFirst() {
@@ -74,5 +136,28 @@ class ReplyStoreTest {
     @Test fun throwingHandleIsFailure() {
         ReplyStore.put("k", "s", ReplyHandle { throw IllegalStateException() })
         assertEquals(ReplyResult.Failed, ReplyStore.reply("k", "hi"))
+    }
+}
+
+class InboxKeepingTest {
+    private fun item(key: String, at: Long) =
+        InboxItem(key, "pkg", key, SourceKind.Message, 1, at, lines = listOf("secret"), links = listOf("https://x.test"), isGroup = true)
+
+    @Test fun flaggedRowsOutliveTheirNotificationWithoutText() {
+        val saved = InboxLogic.decodeFlag(InboxLogic.encodeFlag(item("a", 5)))!!
+        assertTrue(saved.lines.isEmpty())
+        assertTrue(saved.links.isEmpty())
+        assertTrue(saved.isGroup)
+        val all = InboxLogic.merge(emptyList(), emptyList(), listOf(saved))
+        assertEquals(listOf("a"), all.map { it.key })
+        assertTrue(all[0].gone)
+        assertEquals(0, InboxLogic.waiting(all, Sorting(), 1_000))
+    }
+
+    @Test fun aClearedCallStaysClearedUntilTheyRingAgain() {
+        val calls = InboxLogic.callItems(listOf(CallRow("+1", "Mum", 10)), "dialer")
+        assertTrue(InboxLogic.merge(emptyList(), calls, clearedCalls = mapOf("call|Mum" to 10L)).isEmpty())
+        val again = InboxLogic.callItems(listOf(CallRow("+1", "Mum", 11)), "dialer")
+        assertEquals(1, InboxLogic.merge(emptyList(), again, clearedCalls = mapOf("call|Mum" to 10L)).size)
     }
 }

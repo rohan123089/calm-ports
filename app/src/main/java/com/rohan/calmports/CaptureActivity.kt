@@ -12,6 +12,7 @@ import com.rohan.calmports.home.QuickAction
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,9 +21,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -39,7 +39,10 @@ import androidx.lifecycle.lifecycleScope
 import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.CalmTheme
+import com.rohan.calmports.vault.SaveResult
 import com.rohan.calmports.vault.Vault
+import com.rohan.calmports.vault.VaultLogic
+import com.rohan.calmports.vault.VaultStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +54,8 @@ import kotlinx.coroutines.withContext
 class CaptureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val bars = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         val shared = if (intent?.action == Intent.ACTION_SEND) {
             listOfNotNull(
                 intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() },
@@ -64,10 +69,15 @@ class CaptureActivity : ComponentActivity() {
                 val vault = remember { Vault(applicationContext) }
                 var text by remember { mutableStateOf(shared) }
                 var why by remember { mutableStateOf("") }
+                var labels by remember { mutableStateOf("") }
                 var status by remember { mutableStateOf("") }
-                var connected by remember { mutableStateOf(vault.hasVault()) }
+                var vaultStatus by remember { mutableStateOf(vault.vaultStatus()) }
                 val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-                    if (uri != null) { vault.remember(uri); connected = true; status = "" }
+                    if (uri != null) {
+                        vault.remember(uri)
+                        vaultStatus = vault.vaultStatus()
+                        status = ""
+                    }
                 }
                 var spoken by remember { mutableStateOf(false) }
                 fun heard(said: String) {
@@ -94,19 +104,41 @@ class CaptureActivity : ComponentActivity() {
                 fun save() {
                     val body = text
                     if (body.isBlank()) { status = "Nothing to save yet"; return }
+                    val source = if (fromShare) "calm-ports-share" else if (spoken) "calm-ports-voice" else "calm-ports"
+                    val parsedLabels = VaultLogic.parseLabels(labels)
                     lifecycleScope.launch {
-                        val ok = withContext(Dispatchers.IO) { runCatching { vault.addCapture(body, why.trim(), if (fromShare) "calm-ports-share" else if (spoken) "calm-ports-voice" else "calm-ports") }.getOrDefault(false) }
-                        if (ok) finish() else status = "Could not save. Is the Kula folder chosen?"
+                        val r = withContext(Dispatchers.IO) {
+                            runCatching {
+                                vault.addCaptureResult(body, why.trim(), source, parsedLabels)
+                            }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                        }
+                        when (r) {
+                            SaveResult.Saved -> finish()
+                            SaveResult.NoVault -> {
+                                vaultStatus = VaultStatus.Missing
+                                status = "Choose your Kula folder first."
+                            }
+                            SaveResult.PermissionLost -> {
+                                vaultStatus = VaultStatus.PermissionLost
+                                status = "Kula folder permission was lost. Reconnect below."
+                            }
+                            SaveResult.Conflict -> {
+                                status = "Conflict saving capture. Try again."
+                            }
+                            is SaveResult.IoError -> {
+                                status = if (r.message.isNotBlank()) "Could not save: ${r.message}" else "Could not save to Kula."
+                            }
+                        }
                     }
                 }
                 Column(
-                    Modifier.fillMaxSize().background(Calm.Black).statusBarsPadding().imePadding().padding(20.dp),
+                    Modifier.fillMaxSize().background(Calm.Black).safeDrawingPadding().padding(horizontal = 24.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Cancel", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable { finish() }.padding(vertical = 6.dp))
-                        Text("Speak", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { listen() }.padding(vertical = 6.dp))
-                        Text("Save", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { save() }.padding(vertical = 6.dp))
+                        Text("Cancel", color = Calm.Quiet, fontSize = 16.sp, modifier = Modifier.clickable { finish() }.padding(vertical = 12.dp))
+                        Text("Speak", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { listen() }.padding(vertical = 12.dp))
+                        Text("Save", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { save() }.padding(vertical = 12.dp))
                     }
                     val kind = remember(text) { if (text.isBlank()) "" else CaptureFormat.guessKind(text.trim()) }
                     Text(if (kind.isEmpty()) "Capture to Kula" else "Capture to Kula  \u00B7  $kind", color = Calm.Quiet, fontSize = 13.sp)
@@ -134,7 +166,27 @@ class CaptureActivity : ComponentActivity() {
                             inner()
                         },
                     )
-                    if (!connected) Text("Choose your Kula folder", color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { folder.launch(null) }.padding(vertical = 8.dp))
+                    HorizontalDivider(color = Calm.Line)
+                    BasicTextField(
+                        value = labels,
+                        onValueChange = { labels = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Calm.Text, fontSize = 16.sp),
+                        cursorBrush = SolidColor(Calm.Text),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            if (labels.isEmpty()) Text("Labels (comma separated, optional)", color = Calm.Quiet, fontSize = 16.sp)
+                            inner()
+                        },
+                    )
+                    if (vaultStatus != VaultStatus.Connected) {
+                        val prompt = if (vaultStatus == VaultStatus.PermissionLost) {
+                            "Reconnect your Kula folder (permission was lost)"
+                        } else {
+                            "Choose your Kula folder"
+                        }
+                        Text(prompt, color = Calm.Text, fontSize = 16.sp, modifier = Modifier.clickable { folder.launch(null) }.padding(vertical = 8.dp))
+                    }
                     if (status.isNotEmpty()) Text(status, color = Calm.Quiet, fontSize = 14.sp)
                 }
             }

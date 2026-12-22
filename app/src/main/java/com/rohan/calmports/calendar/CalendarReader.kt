@@ -36,6 +36,8 @@ object CalendarReader {
                     CalendarContract.Instances.END,
                     CalendarContract.Instances.ALL_DAY,
                     CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+                    CalendarContract.Instances.EVENT_ID,
+                    CalendarContract.Instances.EVENT_LOCATION,
                 ),
                 "${CalendarContract.Instances.VISIBLE} = 1",
                 null,
@@ -43,7 +45,10 @@ object CalendarReader {
             )?.use { c ->
                 while (c.moveToNext()) {
                     val title = c.getString(0)?.trim().orEmpty().ifEmpty { "(no title)" }
-                    out += CalEvent(title, c.getLong(1), c.getLong(2), c.getInt(3) == 1, c.getString(4).orEmpty())
+                    out += CalEvent(
+                        title, c.getLong(1), c.getLong(2), c.getInt(3) == 1, c.getString(4).orEmpty(),
+                        eventId = c.getLong(5), location = c.getString(6)?.trim().orEmpty(),
+                    )
                 }
             }
         }

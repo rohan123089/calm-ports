@@ -21,6 +21,11 @@ sealed interface QuickAction {
         fun describe() = "Ask Google: $command"
     }
 
+    /** A link or title, dropped into To read. */
+    data class Read(val text: String) : QuickAction {
+        fun describe() = "Add to To read: $text"
+    }
+
     /** A quick note, dropped into Kula's Inbox. */
     data class Note(val text: String) : QuickAction {
         fun describe() = "Save note: $text"
@@ -28,12 +33,13 @@ sealed interface QuickAction {
 }
 
 /**
- * `todo buy milk tomorrow at 9am`, `+ call mum friday`, `note idea for the poster`.
+ * `todo buy milk tomorrow at 9am`, `+ call mum friday`, `note idea for the poster`, `read https://…`.
  * Dates are only the plain words Kula already understands; anything else stays in the title.
  */
 object ActionParser {
     private val TODO = Regex("""^(?:(?:todo|task)\s+|\+\s*)(.+)$""", RegexOption.IGNORE_CASE)
     private val NOTE = Regex("""^(?:note|n)\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val READ = Regex("""^read\s+(.+)$""", RegexOption.IGNORE_CASE)
     private val ASSISTANT = Regex("""^(?:hey|ok|okay)\s+google[,\s]+(.+)$""", RegexOption.IGNORE_CASE)
     private val TIME = Regex("""^(\d{1,2})(?::(\d{2}))?(am|pm)?$""", RegexOption.IGNORE_CASE)
     private val ISO = Regex("""^\d{4}-\d{2}-\d{2}$""")
@@ -46,6 +52,7 @@ object ActionParser {
     fun parse(input: String, today: String): QuickAction? {
         val s = input.trim()
         ASSISTANT.matchEntire(s)?.let { return QuickAction.Assistant(it.groupValues[1].trim().trimStart(',', ' ')) }
+        READ.matchEntire(s)?.let { return QuickAction.Read(it.groupValues[1].trim()) }
         NOTE.matchEntire(s)?.let { return QuickAction.Note(it.groupValues[1].trim()) }
         val body = TODO.matchEntire(s)?.groupValues?.get(1)?.trim() ?: return null
         val words = body.split(Regex("""\s+""")).toMutableList()

@@ -41,15 +41,15 @@ class CalmService : AccessibilityService() {
         _connected.value = false
     }
 
-    fun startSession(app: PortedApp) {
+    fun startSession(app: PortedApp, openAt: (() -> Boolean)? = null) {
         session?.end()
-        val s = Session(this, app) { ended ->
+        val s = Session(this, app, openAt = openAt, onEnded = { ended ->
             if (session === ended) {
                 session = null
                 _session.value = null
                 listen(false)
             }
-        }
+        })
         session = s
         _session.value = app.packageName
         listen(true)

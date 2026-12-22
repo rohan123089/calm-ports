@@ -45,6 +45,8 @@ class Session(
     private val service: CalmService,
     val app: PortedApp,
     private val onEnded: (Session) -> Unit,
+    /** Opens one particular chat or mail instead of the app's front page. False if it could not. */
+    private val openAt: (() -> Boolean)? = null,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("calmports-read").apply { start() }
@@ -86,7 +88,7 @@ class Session(
             return
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        service.startActivity(launch)
+        if (openAt?.invoke() != true) service.startActivity(launch)
         main.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS)
         requestRead(INITIAL_READ_DELAY_MS)
     }
