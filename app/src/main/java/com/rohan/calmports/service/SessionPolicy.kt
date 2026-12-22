@@ -78,6 +78,17 @@ object SessionPolicy {
         return largeOverlay || activeDialog
     }
 
+    /**
+     * True when a non-Calm-Ports `TYPE_APPLICATION_OVERLAY` window is shaped like a floating video
+     * call or mini-player (ignoring tiny edge strips/handles and full-screen dimmers).
+     */
+    fun isFloatingOverlay(rect: WindowRect, screenWidth: Int, screenHeight: Int): Boolean {
+        if (screenWidth <= 0 || screenHeight <= 0) return false
+        val wOk = rect.width >= screenWidth * 0.18f && rect.width <= screenWidth * 0.90f
+        val hOk = rect.height >= screenHeight * 0.10f && rect.height <= screenHeight * 0.70f
+        return wOk && hOk
+    }
+
     fun decide(
         targetPackage: String,
         topPackage: String,
@@ -88,10 +99,15 @@ object SessionPolicy {
         isSplitScreen: Boolean,
         hasBlockingSystemWindow: Boolean,
         isSafetyBlocked: Boolean,
+        hasFloatingVideo: Boolean = false,
     ): ForegroundAction {
         if (topPackage == ownPackage || topPackage in homePackages) {
-            return if (seenTarget) ForegroundAction.EndSession else ForegroundAction.WaitForLaunch
+            if (seenTarget) return ForegroundAction.EndSession
+            return if (hasFloatingVideo) ForegroundAction.HideTemporarily else ForegroundAction.WaitForLaunch
         }
+        // TYPE_ACCESSIBILITY_OVERLAY sits above PiP and floating call windows, so step completely
+        // out of the way whenever a PiP or floating video-call window is visible.
+        if (hasFloatingVideo) return ForegroundAction.HideTemporarily
         if (hasBlockingSystemWindow) return ForegroundAction.HideTemporarily
         if (isSplitScreen) return ForegroundAction.ShowPill
         if (topPackage != targetPackage) {

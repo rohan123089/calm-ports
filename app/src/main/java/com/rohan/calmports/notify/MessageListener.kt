@@ -5,11 +5,13 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.rohan.calmports.inbox.InboxPrefs
 import com.rohan.calmports.inbox.ReplyStore
 import com.rohan.calmports.inbox.remoteReplyHandle
@@ -24,7 +26,7 @@ class MessageListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         instance = this
-        reload()
+        sync()
     }
 
     override fun onListenerDisconnected() {
@@ -33,20 +35,48 @@ class MessageListener : NotificationListenerService() {
     }
 
     /** Rebuilds the mirror from the shade, after connecting or after the list of apps changes. */
-    fun reload() {
-        MessageInbox.clearAll()
-        ReplyStore.clearAll()
-        opens.clear()
+    fun reload() = sync()
+
+    /**
+     * Reconciles the in-memory mirror with the live notification shade without clearing the UI first.
+     * Recovers from any dropped/batched posted or removed callbacks.
+     */
+    @Synchronized
+    fun sync() {
+        val current = runCatching { activeNotifications }.getOrNull() ?: return
+        val ranking = runCatching { currentRanking }.getOrNull()
+        val sources = InboxPrefs(this).sources()
+        val liveKeys = HashSet<String>(current.size)
+        val liveVoicemail = HashSet<String>()
+        val nextIncoming = ArrayList<Incoming>(current.size)
+        val nextOpens = HashMap<String, PendingIntent>()
+        for (sbn in current) {
+            val result = parse(sbn, ranking, sources)
+            if (result.isVoicemail) liveVoicemail.add(sbn.key)
+            val incoming = result.incoming ?: continue
+            liveKeys.add(sbn.key)
+            nextIncoming.add(incoming)
+            result.contentIntent?.let { nextOpens[sbn.key] = it }
+            val reply = result.replyHandle
+            if (reply != null) ReplyStore.put("${sbn.packageName}|${incoming.who}", sbn.key, reply)
+            else ReplyStore.removeBySbn(sbn.key)
+        }
         voicemailKeys.clear()
-        MessageInbox.setVoicemail(false)
-        runCatching { activeNotifications }.getOrNull()?.forEach(::take)
+        voicemailKeys.addAll(liveVoicemail)
+        MessageInbox.setVoicemail(voicemailKeys.isNotEmpty())
+        opens.keys.retainAll(liveKeys)
+        opens.putAll(nextOpens)
+        ReplyStore.retainBySbn(liveKeys)
+        MessageInbox.sync(nextIncoming)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) = take(sbn)
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        forget(sbn.key)
-        if (voicemailKeys.remove(sbn.key)) MessageInbox.setVoicemail(voicemailKeys.isNotEmpty())
+        synchronized(this) {
+            forget(sbn.key)
+            if (voicemailKeys.remove(sbn.key)) MessageInbox.setVoicemail(voicemailKeys.isNotEmpty())
+        }
     }
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap) {
@@ -65,19 +95,47 @@ class MessageListener : NotificationListenerService() {
         return ranking.importance < NotificationManager.IMPORTANCE_DEFAULT || !ranking.matchesInterruptionFilter()
     }
 
+    @Synchronized
     private fun take(sbn: StatusBarNotification) {
+        val result = parse(sbn, runCatching { currentRanking }.getOrNull(), InboxPrefs(this).sources())
+        if (result.isVoicemail) {
+            voicemailKeys.add(sbn.key)
+            MessageInbox.setVoicemail(true)
+        } else if (voicemailKeys.remove(sbn.key)) {
+            MessageInbox.setVoicemail(voicemailKeys.isNotEmpty())
+        }
+        val incoming = result.incoming
+        if (incoming == null) {
+            // An existing notification updated into noise, empty text, ongoing or an unselected source:
+            // drop the old copy so it cannot stay stuck in the inbox.
+            forget(sbn.key)
+            return
+        }
+        MessageInbox.post(incoming)
+        val contentIntent = result.contentIntent
+        if (contentIntent != null) opens[sbn.key] = contentIntent else opens.remove(sbn.key)
+        val reply = result.replyHandle
+        if (reply != null) ReplyStore.put("${sbn.packageName}|${incoming.who}", sbn.key, reply)
+        else ReplyStore.removeBySbn(sbn.key)
+    }
+
+    private class Parsed(
+        val incoming: Incoming? = null,
+        val isVoicemail: Boolean = false,
+        val contentIntent: PendingIntent? = null,
+        val replyHandle: com.rohan.calmports.inbox.ReplyHandle? = null,
+    )
+
+    private fun parse(sbn: StatusBarNotification, ranking: RankingMap?, sources: Set<String>): Parsed {
         val n = sbn.notification
         val extras = n.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        if (sbn.packageName in MessageInbox.dialerSources) {
-            if (MessageInbox.isVoicemail(title, text)) {
-                voicemailKeys.add(sbn.key)
-                MessageInbox.setVoicemail(true)
-            }
+        val isVoicemail = sbn.packageName in MessageInbox.dialerSources && MessageInbox.isVoicemail(title, text)
+        if (sbn.packageName !in sources) return Parsed(isVoicemail = isVoicemail)
+        if (n.flags and Notification.FLAG_ONGOING_EVENT != 0 || n.category in IGNORED) {
+            return Parsed(isVoicemail = isVoicemail)
         }
-        if (sbn.packageName !in InboxPrefs(this).sources()) return
-        if (n.flags and Notification.FLAG_ONGOING_EVENT != 0 || n.category in IGNORED) return
         val label = try {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
         } catch (e: PackageManager.NameNotFoundException) {
@@ -97,28 +155,31 @@ class MessageListener : NotificationListenerService() {
             extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }
                 ?: listOfNotNull(body?.trim()?.takeIf { it.isNotEmpty() })
         }
-        if (MessageInbox.isNoise(who, label, text)) return
+        if (who.isNullOrBlank() || MessageInbox.isNoise(who, label, text)) return Parsed(isVoicemail = isVoicemail)
         // If the last message is yours, nothing is being asked of you.
         val latest = if (messages.isEmpty()) body else messages.last().takeIf { it.person != null }?.text?.toString()
+        // WhatsApp, Signal and Messages update existing notifications in place; prefer the newest message time.
+        val latestAt = maxOf(sbn.postTime, theirs.maxOfOrNull { it.timestamp } ?: 0L)
 
-        MessageInbox.post(
-            Incoming(
+        return Parsed(
+            incoming = Incoming(
                 sbnKey = sbn.key,
                 packageName = sbn.packageName,
-                who = who!!,
+                who = who,
                 lines = lines,
                 count = maxOf(1, theirs.size),
-                at = sbn.postTime,
-                quiet = isQuiet(sbn.key, currentRanking),
+                at = latestAt,
+                quiet = isQuiet(sbn.key, ranking),
                 group = sbn.groupKey,
                 summary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
                 isGroup = group,
                 signal = MessageSense.signal(latest, MessageInbox.kindOf(sbn.packageName)),
                 links = MessageSense.links(latest),
             ),
+            isVoicemail = isVoicemail,
+            contentIntent = n.contentIntent,
+            replyHandle = remoteReplyHandle(applicationContext, n),
         )
-        n.contentIntent?.let { opens[sbn.key] = it }
-        remoteReplyHandle(applicationContext, n)?.let { ReplyStore.put("${sbn.packageName}|$who", sbn.key, it) }
     }
 
     companion object {
@@ -128,6 +189,19 @@ class MessageListener : NotificationListenerService() {
         private val IGNORED = setOf(Notification.CATEGORY_SERVICE, Notification.CATEGORY_PROGRESS, Notification.CATEGORY_TRANSPORT)
 
         private val opens = java.util.concurrent.ConcurrentHashMap<String, PendingIntent>()
+
+        /**
+         * Keeps the inbox mirror fresh: syncs immediately if connected, or asks Android to rebind
+         * the listener if Notification access is granted but the service was dropped.
+         */
+        fun syncOrRebind(context: Context) {
+            val listener = instance
+            if (listener != null) {
+                listener.sync()
+            } else if (context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)) {
+                runCatching { requestRebind(ComponentName(context, MessageListener::class.java)) }
+            }
+        }
 
         /** Opens the exact chat or mail behind one of these notifications. False if none can. */
         fun open(sbnKeys: Collection<String>): Boolean {
@@ -144,10 +218,16 @@ class MessageListener : NotificationListenerService() {
         }
 
         fun dismiss(sbnKeys: Collection<String>) {
-            val listener = instance ?: return
+            val listener = instance
             sbnKeys.forEach { key ->
-                runCatching { listener.cancelNotification(key) }
-                listener.forget(key)
+                if (listener != null) {
+                    runCatching { listener.cancelNotification(key) }
+                    listener.forget(key)
+                } else {
+                    MessageInbox.remove(key)
+                    ReplyStore.removeBySbn(key)
+                    opens.remove(key)
+                }
             }
         }
     }

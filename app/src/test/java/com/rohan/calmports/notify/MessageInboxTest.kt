@@ -86,6 +86,32 @@ class MessageInboxTest {
         assertEquals(Signal.Urgent, list[0].signal)
     }
 
+    @Test fun syncReplacesMirrorAtomicallyAndRemovesGoneRows() {
+        post("1", "Mona", 10, listOf("old"))
+        post("2", "Sam", 20, listOf("gone"))
+        MessageInbox.sync(
+            listOf(
+                Incoming("1", "com.whatsapp", "Mona", listOf("new"), 1, 30, false),
+                Incoming("3", "com.whatsapp", "Priya", listOf("hello"), 1, 40, false),
+            ),
+        )
+        assertEquals(listOf("Priya", "Mona"), list.map { it.who })
+        assertEquals(listOf("new"), list[1].lines)
+        assertEquals(30L, list[1].at)
+        // Empty sync clears everything cleanly.
+        MessageInbox.sync(emptyList())
+        assertTrue(list.isEmpty())
+    }
+
+    @Test fun replyStoreRetainsOnlyLiveSbnKeys() {
+        com.rohan.calmports.inbox.ReplyStore.clearAll()
+        com.rohan.calmports.inbox.ReplyStore.put("wa|Mona", "1", com.rohan.calmports.inbox.ReplyHandle { true })
+        com.rohan.calmports.inbox.ReplyStore.put("wa|Sam", "2", com.rohan.calmports.inbox.ReplyHandle { true })
+        com.rohan.calmports.inbox.ReplyStore.retainBySbn(setOf("1"))
+        assertTrue(com.rohan.calmports.inbox.ReplyStore.canReply("wa|Mona"))
+        assertFalse(com.rohan.calmports.inbox.ReplyStore.canReply("wa|Sam"))
+    }
+
     @Test fun messageSense() {
         assertEquals(Signal.Urgent, MessageSense.signal("call me ASAP", SourceKind.Message))
         assertEquals(Signal.Question, MessageSense.signal("are you free", SourceKind.Message))

@@ -175,6 +175,80 @@ class SessionPolicyTest {
         assertTrue(SessionPolicy.isBlockingSystemWindow(powerMenu, 1080, 2400))
     }
 
+    @Test fun hidesOverlayWhenPipOrFloatingVideoIsVisibleAndRestoresWhenClosed() {
+        assertEquals(
+            ForegroundAction.HideTemporarily,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = whatsapp,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                hasFloatingVideo = true,
+            ),
+        )
+        assertEquals(
+            ForegroundAction.HideTemporarily,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = "com.google.android.apps.nexuslauncher",
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = false,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                hasFloatingVideo = true,
+            ),
+        )
+        assertEquals(
+            ForegroundAction.EndSession,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = "com.google.android.apps.nexuslauncher",
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                hasFloatingVideo = true,
+            ),
+        )
+        assertEquals(
+            ForegroundAction.ShowCalm,
+            SessionPolicy.decide(
+                targetPackage = whatsapp,
+                topPackage = whatsapp,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                hasFloatingVideo = false,
+            ),
+        )
+    }
+
+    @Test fun detectsFloatingVideoOverlayAndIgnoresTinyOrFullScreenOverlays() {
+        val youtubePip = WindowRect(560, 1720, 1040, 1990) // ~44% wide, ~11% tall (landscape 16:9)
+        val whatsappCall = WindowRect(620, 1400, 1040, 2000) // portrait mini-window
+        val edgeHandle = WindowRect(1040, 800, 1080, 1200) // thin side handle
+        val fullDimmer = WindowRect(0, 0, 1080, 2400) // full-screen dimmer/tint
+        assertTrue(SessionPolicy.isFloatingOverlay(youtubePip, 1080, 2400))
+        assertTrue(SessionPolicy.isFloatingOverlay(whatsappCall, 1080, 2400))
+        assertFalse(SessionPolicy.isFloatingOverlay(edgeHandle, 1080, 2400))
+        assertFalse(SessionPolicy.isFloatingOverlay(fullDimmer, 1080, 2400))
+    }
+
     @Test fun neverInterceptsPixelRecentsAsAppDrawer() {
         assertTrue(SessionPolicy.shouldInterceptPixelDrawer(setOf("apps_view")))
         assertTrue(SessionPolicy.shouldInterceptPixelDrawer(setOf("search_container_all_apps")))

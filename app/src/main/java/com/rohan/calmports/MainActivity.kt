@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 ModeEngine.applyGrayscale(this@MainActivity)
+                withContext(Dispatchers.IO) { MessageListener.syncOrRebind(this@MainActivity) }
                 refresh++
             }
         }

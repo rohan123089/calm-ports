@@ -113,9 +113,19 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, onOpen: (InboxItem) -> Unit) {
     var notice by remember { mutableStateOf("") }
     var calls by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(tick) { calls = withContext(Dispatchers.IO) { CallReader.missed(context) } }
-    // Rows put off until later come back without you leaving the screen.
-    LaunchedEffect(tick) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
+    LaunchedEffect(tick) {
+        flagged = prefs.flagged()
+        sorting = prefs.sorting()
+        cleared = prefs.clearedCalls()
+        while (true) {
+            calls = withContext(Dispatchers.IO) {
+                MessageListener.syncOrRebind(context)
+                CallReader.missed(context)
+            }
+            now = System.currentTimeMillis()
+            delay(30_000)
+        }
+    }
 
     val all = InboxLogic.merge(conversations, calls, flagged, cleared)
     val current = sorting.copy(flagged = flagged.map { it.key }.toSet())

@@ -30,6 +30,8 @@ object ReplyStore {
 
     @Synchronized fun removeBySbn(sbnKey: String) { entries.values.removeAll { it.sbnKey == sbnKey } }
 
+    @Synchronized fun retainBySbn(liveKeys: Set<String>) { entries.values.removeAll { it.sbnKey !in liveKeys } }
+
     @Synchronized fun forget(convKey: String) { entries.remove(convKey) }
 
     @Synchronized fun clearAll() { entries.clear() }

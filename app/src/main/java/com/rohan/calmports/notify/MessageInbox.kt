@@ -127,6 +127,17 @@ object MessageInbox {
         if (active.remove(sbnKey) != null) publish()
     }
 
+    /** Atomically replaces the active mirror without flickering through an empty list. */
+    @Synchronized fun sync(all: Collection<Incoming>) {
+        val next = LinkedHashMap<String, Incoming>(all.size)
+        for (n in all) next[n.sbnKey] = n
+        if (next != active) {
+            active.clear()
+            active.putAll(next)
+            publish()
+        }
+    }
+
     /** New rankings from the system, by notification key. */
     @Synchronized fun setQuiet(quiet: Map<String, Boolean>) {
         var changed = false

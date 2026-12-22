@@ -138,6 +138,7 @@ class Session(
         var bubbleLeft = 0
         var bubbleRight = 0
         var open = false
+        var hasFloatingVideo = false
         val appBounds = mutableListOf<WindowRect>()
         val systemWindows = mutableListOf<Pair<Int, WindowRect>>()
         val (screenW, screenH) = overlay.screenSize
@@ -146,30 +147,46 @@ class Session(
             val wr = WindowRect(r.left, r.top, r.right, r.bottom, window.isFocused, window.isActive)
             when (window.type) {
                 AccessibilityWindowInfo.TYPE_INPUT_METHOD -> imeHeight = r.height()
-                // The mini window (a call, Maps, video) floats above everything. It is not the app in front:
-                // taking it for one would keep the calm screen over Home, hiding the mini window itself.
-                // Nor does it make the screen split.
-                AccessibilityWindowInfo.TYPE_APPLICATION -> if (!window.isInPictureInPictureMode) {
+                // A PiP window (WhatsApp call, FaceTime in Chrome, YouTube, Maps) floats above apps,
+                // but below TYPE_ACCESSIBILITY_OVERLAY. Track it so the calm overlay steps completely
+                // aside instead of covering it, without treating it as the foreground app or split screen.
+                AccessibilityWindowInfo.TYPE_APPLICATION -> if (window.isInPictureInPictureMode) {
+                    hasFloatingVideo = true
+                } else {
                     appBounds.add(wr)
                     if (target == null) target = window
                 }
                 AccessibilityWindowInfo.TYPE_SYSTEM -> {
-                    // A bubble or the shade is made room for below; anything else large hides the calm screen.
-                    val floating = if (window.root?.packageName?.toString() == SYSTEM_UI) {
-                        Floating.of(r.left, r.top, r.right, r.bottom, screenW, screenH)
+                    val sysPkg = window.root?.packageName?.toString()
+                    // Non-SystemUI app overlays (WindowManager TYPE_APPLICATION_OVERLAY, such as
+                    // WhatsApp's floating call window) are reported as TYPE_SYSTEM by Accessibility.
+                    if (sysPkg != service.packageName && sysPkg != SYSTEM_UI && SessionPolicy.isFloatingOverlay(wr, screenW, screenH)) {
+                        hasFloatingVideo = true
                     } else {
-                        Floating.None
-                    }
-                    when (floating) {
-                        Floating.BubbleLeft -> bubbleLeft = maxOf(bubbleLeft, r.right)
-                        Floating.BubbleRight -> bubbleRight = maxOf(bubbleRight, screenW - r.left)
-                        Floating.Open -> open = true
-                        Floating.None -> systemWindows.add(window.layer to wr)
+                        // A bubble or the shade is made room for below; anything else large hides the calm screen.
+                        val floating = if (sysPkg == SYSTEM_UI) {
+                            Floating.of(r.left, r.top, r.right, r.bottom, screenW, screenH)
+                        } else {
+                            Floating.None
+                        }
+                        when (floating) {
+                            Floating.BubbleLeft -> bubbleLeft = maxOf(bubbleLeft, r.right)
+                            Floating.BubbleRight -> bubbleRight = maxOf(bubbleRight, screenW - r.left)
+                            Floating.Open -> open = true
+                            Floating.None -> systemWindows.add(window.layer to wr)
+                        }
                     }
                 }
             }
         }
-        val root = target?.root ?: return null
+        val root = target?.root
+        if (root == null) {
+            if (hasFloatingVideo && !overlayHidden) {
+                overlayHidden = true
+                main.post { if (!ended) overlay.hide() }
+            }
+            return null
+        }
         val pkg = root.packageName?.toString() ?: return null
         if (pkg == app.packageName) seenTarget = true
         val targetLayer = target.layer
@@ -187,6 +204,7 @@ class Session(
             isSplitScreen = isSplit,
             hasBlockingSystemWindow = hasBlockingSystem,
             isSafetyBlocked = Safety.blocked(pkg),
+            hasFloatingVideo = hasFloatingVideo,
         )
         when (decision) {
             ForegroundAction.WaitForLaunch -> return null
