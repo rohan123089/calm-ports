@@ -161,3 +161,29 @@ class InboxKeepingTest {
         assertEquals(1, InboxLogic.merge(emptyList(), again, clearedCalls = mapOf("call|Mum" to 10L)).size)
     }
 }
+
+class InboxHandOffTest {
+    private fun thread(vararg items: InboxItem) = InboxLogic.organize(items.toList(), Sorting(), Group.All, 1_000).single()
+
+    private fun mail(vararg lines: String) =
+        InboxItem("k", "gm", "Dr Lee", SourceKind.Email, 1, 1, lines = lines.toList())
+
+    @Test fun headlineIsTheSenderAndTheNewestSubject() {
+        assertEquals("Dr Lee: Journal club Friday", InboxLogic.headline(thread(mail("old", "Journal club Friday\nRoom 4 at 12"))))
+        assertEquals("Dr Lee", InboxLogic.headline(thread(mail())))
+        assertEquals("Dr Lee: ".length + 80, InboxLogic.headline(thread(mail("x".repeat(200)))).length)
+    }
+
+    @Test fun headlineLeavesTheLinkOut() {
+        assertEquals("Dr Lee: the menu", InboxLogic.headline(thread(mail("the menu: https://x.test/m"))))
+        assertEquals("Dr Lee", InboxLogic.headline(thread(mail("https://x.test/m"))))
+    }
+
+    @Test fun aMissedCallAsksYouToCallBack() {
+        assertEquals("Call back Mum", InboxLogic.headline(thread(InboxItem("call|Mum", "d", "Mum", SourceKind.Call, 1, 1))))
+    }
+
+    @Test fun eventNotesKeepTheWholeText() {
+        assertEquals("Journal club\nRoom 4 at 12", InboxLogic.eventNotes(thread(mail("Journal club\nRoom 4 at 12"))))
+    }
+}

@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import com.rohan.calmports.calendar.CalendarApp
 import com.rohan.calmports.notify.MessageInbox
 import com.rohan.calmports.notify.MessageListener
 import com.rohan.calmports.notify.SourceKind
@@ -85,6 +86,8 @@ interface InboxActions {
     fun reply(item: InboxItem, text: String): Pair<String, Boolean> = "" to false
     fun saveLink(url: String) {}
     fun saveToKula(thread: InboxThread) {}
+    fun addToRead(thread: InboxThread) {}
+    fun addToCalendar(thread: InboxThread) {}
     fun toRead() {}
     fun allowAccess() {}
 }
@@ -163,9 +166,16 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, onOpen: (InboxItem) -> Unit) {
             val r = ReplyStore.reply(item.key, text)
             return ReplyStore.message(r) to (r == ReplyResult.Sent)
         }
-        override fun saveLink(url: String) {
+        override fun saveLink(url: String) = saveRead(url)
+        override fun addToRead(thread: InboxThread) =
+            saveRead(thread.links.firstOrNull().orEmpty(), InboxLogic.headline(thread))
+        override fun addToCalendar(thread: InboxThread) {
+            val opened = CalendarApp.newEvent(context, InboxLogic.headline(thread), InboxLogic.eventNotes(thread))
+            notice = if (opened) "" else "No calendar app could open a new event."
+        }
+        private fun saveRead(text: String, subject: String = "") {
             scope.launch {
-                val ok = withContext(Dispatchers.IO) { runCatching { vault.addToRead(url) }.getOrDefault(false) }
+                val ok = withContext(Dispatchers.IO) { runCatching { vault.addToRead(text, subject) }.getOrDefault(false) }
                 notice = if (ok) "Added to To read." else "Could not save. Choose your Kula folder in Setup."
             }
         }
@@ -333,6 +343,8 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
             }
             Action(if (flagged) "Unflag" else "Flag", { actions.flag(thread) })
             Action("Clear", { actions.clear(listOf(thread)) })
+            Action("Add to To read", { actions.addToRead(thread) })
+            Action("Add to calendar", { actions.addToCalendar(thread) })
             Action("Save to Kula", { actions.saveToKula(thread) })
             if (thread.section == Section.Later) {
                 Action("Bring back", { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil - key)) })
