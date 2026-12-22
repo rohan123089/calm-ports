@@ -137,7 +137,10 @@ class Session(
                     val r = android.graphics.Rect().also(window::getBoundsInScreen)
                     imeHeight = r.height()
                 }
-                AccessibilityWindowInfo.TYPE_APPLICATION -> if (target == null) target = window
+                // The mini window (a call, Maps, video) floats above everything. It is not the app in front:
+                // taking it for one would keep the calm screen over Home, hiding the mini window itself.
+                AccessibilityWindowInfo.TYPE_APPLICATION ->
+                    if (target == null && !window.isInPictureInPictureMode) target = window
             }
         }
         val root = target?.root ?: return null
