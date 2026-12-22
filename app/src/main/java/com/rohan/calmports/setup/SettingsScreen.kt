@@ -44,7 +44,7 @@ fun SettingsContent(
             ListRow("Disconnect Kula folder", detail = "Choose another in Setup", onClick = onDisconnectKula)
         }
         CheckRow(
-            "Swipe up on the Pixel home screen opens this",
+            "Swipe up on the Pixel home screen opens search",
             swipeOn,
             onSwipe,
             enabled = accessibilityOn,

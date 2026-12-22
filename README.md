@@ -26,6 +26,7 @@ Next:
 
 ## The screens
 
+- **Search**: swipe up (on Home, or on the Pixel home screen with that Settings switch on). One pill with Voice and Lens, like the Pixel bar. It finds apps, takes `todo`, `note` and `read` commands, and searches the web in your browser using Google's plain "Web" results. No suggestions or feed.
 - **Home**: time, day dots, the next three things, up to six apps. Swipe right for the Inbox, left for the Calendar, up for all Apps; **To read** sits above the bottom row.
 - **Inbox**: one row per person (a chat and a missed call from the same name are one row), under Needs you, People, Group chats, Email, Updates, Quiet and Later. It mirrors the notification shade for the apps you tick and hides no sender: silent notifications and people you make quiet fold under Quiet, dismissed ones leave. "Needs you" says why: flagged, marked important, sounds urgent, called, or asked something. A row can be replied to, flagged so it stays, put off until later, grouped as Work or Personal, or cleared.
 - **Calendar**: two weeks of events (read only) and Kula to-dos, which can be ticked.

@@ -88,6 +88,10 @@ class ScreenshotTest {
         AppsContent(AppsUi(apps, calm = setOf("whatsapp", "youtube"), favorites = listOf("phone")), object : AppsActions {}, autoFocus = false)
     }
 
+    @Test fun appsSearch() = shoot("apps-search") {
+        AppsContent(AppsUi(apps, query = "cam"), object : AppsActions {}, autoFocus = false)
+    }
+
     @Test fun inbox() = shoot("inbox") {
         val now = today.atTime(14, 32).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val items = listOf(
