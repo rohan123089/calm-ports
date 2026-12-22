@@ -31,6 +31,9 @@ fun SettingsContent(
     onModes: () -> Unit,
     onCalmApps: () -> Unit,
     onSwipe: () -> Unit,
+    pixelHomeOn: Boolean = false,
+    defaultIsCalm: Boolean = false,
+    onPixelHome: () -> Unit = {},
     kulaConnected: Boolean = false,
     onDisconnectKula: () -> Unit = {},
 ) {
@@ -45,6 +48,17 @@ fun SettingsContent(
         if (kulaConnected) {
             ListRow("Disconnect Kula folder", detail = "Choose another in Setup", onClick = onDisconnectKula)
         }
+        CheckRow(
+            "Keep Pixel gestures (window-in-window)",
+            pixelHomeOn,
+            onPixelHome,
+            enabled = accessibilityOn,
+            detail = when {
+                !accessibilityOn -> "Needs Accessibility switched on"
+                defaultIsCalm -> "Turn on to switch Home back to Pixel Launcher"
+                else -> "Pixel handles swipes & PiP; Calm ports opens on its home screen"
+            },
+        )
         CheckRow(
             "Swipe up on the Pixel home screen opens search",
             swipeOn,

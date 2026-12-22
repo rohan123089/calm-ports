@@ -238,6 +238,8 @@ class MainActivity : ComponentActivity() {
             Page.Settings -> {
                 val connected by CalmService.connected.collectAsState()
                 val swipe = remember(refresh) { CalmService.swipeEnabled(this) }
+                val pixelHome = remember(refresh) { CalmService.pixelHomeEnabled(this) }
+                val defaultIsCalm = remember(refresh) { HomeMode.isDefault(this) }
                 SettingsContent(
                     swipeOn = swipe,
                     accessibilityOn = connected,
@@ -248,6 +250,14 @@ class MainActivity : ComponentActivity() {
                     onModes = { push(Page.Modes) },
                     onCalmApps = { push(Page.CalmApps) },
                     onSwipe = { CalmService.setSwipe(this, !swipe); refresh++ },
+                    pixelHomeOn = pixelHome,
+                    defaultIsCalm = defaultIsCalm,
+                    onPixelHome = {
+                        val next = !pixelHome
+                        if (next && HomeMode.isOn(this)) HomeMode.set(this, false)
+                        CalmService.setPixelHome(this, next)
+                        refresh++
+                    },
                     kulaConnected = remember(refresh) { vault.hasVault() },
                     onDisconnectKula = { vault.disconnect(); refresh++ },
                 )
@@ -301,8 +311,8 @@ class MainActivity : ComponentActivity() {
     ) {
         val scope = rememberCoroutineScope()
         fun swipeTo(page: Int) { scope.launch { pager.animateScrollToPage(page) } }
-        // Back goes to Home. On Home, a home app has nowhere further back to go.
-        val isHomeApp = remember(refresh) { HomeMode.isDefault(this) }
+        // Back goes to Home. On Home, a home app (or Calm ports over Pixel home) has nowhere further back to go.
+        val isHomeApp = remember(refresh) { HomeMode.isDefault(this) || CalmService.pixelHomeActive(this) }
         BackHandler(enabled = pager.currentPage != HOME || isHomeApp) { if (pager.currentPage != HOME) swipeTo(HOME) }
 
         HorizontalPager(state = pager) { page ->

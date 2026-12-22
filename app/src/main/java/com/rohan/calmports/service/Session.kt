@@ -107,8 +107,8 @@ class Session(
     fun onEvent(event: AccessibilityEvent) {
         if (ended) return
         val pkg = event.packageName?.toString()
-        // Our own overlay and the keyboard also send events; only the app and the windows list matter.
-        if (pkg == service.packageName) return
+        // Our own overlay and the keyboard also send content events; window switches to us still end the session.
+        if (pkg == service.packageName && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         requestRead(READ_DELAY_MS)
     }
 

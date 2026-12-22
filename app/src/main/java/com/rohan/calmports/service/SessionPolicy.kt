@@ -121,8 +121,9 @@ object SessionPolicy {
         return if (isProjecting) ForegroundAction.ShowCalm else ForegroundAction.ShowPill
     }
 
-    /** Pixel Launcher view ids for the all-apps drawer vs. Overview / Recents. */
+    /** Pixel Launcher view ids for the all-apps drawer, Home screen, and Overview / Recents. */
     const val PIXEL_LAUNCHER_PACKAGE = "com.google.android.apps.nexuslauncher"
+    val HOME_IDS = listOf("workspace", "hotseat")
     val DRAWER_IDS = listOf("apps_view", "apps_list_view", "search_container_all_apps")
     val OVERVIEW_IDS = listOf(
         "overview_panel",
@@ -136,6 +137,12 @@ object SessionPolicy {
         "recents_view",
     )
 
+    enum class PixelLauncherAction {
+        None,
+        OpenSearch,
+        OpenHome,
+    }
+
     /**
      * Only treat the Pixel launcher hierarchy as the app drawer if no Overview / Recents element
      * is visible, so swiping up to switch apps or tap Screenshot is never hijacked.
@@ -143,5 +150,33 @@ object SessionPolicy {
     fun shouldInterceptPixelDrawer(visibleIds: Set<String>): Boolean {
         if (visibleIds.any { it in OVERVIEW_IDS }) return false
         return visibleIds.any { it in DRAWER_IDS }
+    }
+
+    /**
+     * Decide whether to leave Pixel Launcher alone, open Calm ports Search (app drawer swipe),
+     * or open Calm ports Home over Pixel Launcher's Home screen (keeping native Pixel gestures
+     * and Picture-in-Picture working).
+     */
+    fun pixelLauncherAction(
+        visibleIds: Set<String>,
+        isWindowStateChanged: Boolean,
+        eventClassName: String?,
+        swipeOpensSearch: Boolean,
+        redirectHome: Boolean,
+    ): PixelLauncherAction {
+        if (visibleIds.any { it in OVERVIEW_IDS }) return PixelLauncherAction.None
+        if (visibleIds.any { it in DRAWER_IDS }) {
+            return if (swipeOpensSearch) PixelLauncherAction.OpenSearch else PixelLauncherAction.None
+        }
+        if (!redirectHome) return PixelLauncherAction.None
+        if (isWindowStateChanged && eventClassName != null) {
+            if (eventClassName.startsWith("$PIXEL_LAUNCHER_PACKAGE.") &&
+                !eventClassName.endsWith(".NexusLauncherActivity") &&
+                !eventClassName.endsWith(".Launcher")
+            ) {
+                return PixelLauncherAction.None
+            }
+        }
+        return if (visibleIds.any { it in HOME_IDS }) PixelLauncherAction.OpenHome else PixelLauncherAction.None
     }
 }

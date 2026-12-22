@@ -36,6 +36,7 @@ class CalmService : AccessibilityService() {
     }
 
     private fun disconnect() {
+        cancelPendingHome()
         session?.end()
         session = null
         if (instance === this) instance = null
@@ -43,12 +44,16 @@ class CalmService : AccessibilityService() {
     }
 
     fun startSession(app: PortedApp, openAt: (() -> Boolean)? = null) {
+        cancelPendingHome()
         session?.end()
         val s = Session(this, app, openAt = openAt, onEnded = { ended ->
             if (session === ended) {
                 session = null
                 _session.value = null
                 listen(false)
+                // If leaving a calm app landed on Pixel Launcher home, the event that brought it up
+                // was consumed by the session; schedule a re-check so Calm ports comes back over it.
+                if (pixelHomeActive(this)) scheduleHomeRedirect()
             }
         })
         session = s
@@ -63,26 +68,92 @@ class CalmService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val s = session
-        if (s != null) s.onEvent(event) else if (swipeEnabled(this)) detectDrawer(event)
+        if (s != null) {
+            s.onEvent(event)
+        } else if (swipeEnabled(this) || pixelHomeActive(this)) {
+            detectPixelLauncher(event)
+        }
     }
 
-    /** Re-applies what to listen for, after the swipe switch or a session changes. */
-    fun refresh() = listen(session != null)
+    /** Re-applies what to listen for, after a Pixel Launcher switch or a session changes. */
+    fun refresh() {
+        if (!pixelHomeActive(this)) cancelPendingHome()
+        listen(session != null)
+    }
 
-    // ---- Swipe up on the Pixel home screen opens Calm ports search instead of the Pixel drawer ----
+    // ---- Pixel Launcher hooks: swipe-up search, and optional home redirect (keeps native PiP) ----
 
-    private var quietUntil = 0L
+    private var searchQuietUntil = 0L
+    private var homeQuietUntil = 0L
+    private var pendingHomeRedirect = false
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
-
-    private fun detectDrawer(event: AccessibilityEvent) {
-        if (HomeMode.isOn(this)) return
-        if (event.packageName?.toString() != LAUNCHER) return
+    private val homeRedirectTask = Runnable {
+        pendingHomeRedirect = false
+        if (session != null || !pixelHomeActive(this)) return@Runnable
         val now = System.currentTimeMillis()
-        if (now < quietUntil) return
-        val root = rootInActiveWindow ?: return
-        val visibleIds = mutableSetOf<String>()
-        try {
-            for (id in SessionPolicy.OVERVIEW_IDS + SessionPolicy.DRAWER_IDS) {
+        if (now < homeQuietUntil) return@Runnable
+        val visibleIds = visiblePixelIds() ?: return@Runnable
+        when (
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = visibleIds,
+                isWindowStateChanged = false,
+                eventClassName = null,
+                swipeOpensSearch = swipeEnabled(this),
+                redirectHome = true,
+            )
+        ) {
+            SessionPolicy.PixelLauncherAction.OpenHome -> {
+                homeQuietUntil = now + HOME_QUIET_MS
+                openCalmHome()
+            }
+            SessionPolicy.PixelLauncherAction.OpenSearch -> openSearchFromDrawer(now)
+            SessionPolicy.PixelLauncherAction.None -> Unit
+        }
+    }
+
+    private fun detectPixelLauncher(event: AccessibilityEvent) {
+        if (HomeMode.isDefault(this)) {
+            cancelPendingHome()
+            return
+        }
+        if (event.packageName?.toString() != LAUNCHER) return
+        val swipe = swipeEnabled(this)
+        val redirectHome = pixelHomeActive(this)
+        if (!swipe && !redirectHome) {
+            cancelPendingHome()
+            return
+        }
+        val visibleIds = visiblePixelIds() ?: run {
+            cancelPendingHome()
+            return
+        }
+        val action = SessionPolicy.pixelLauncherAction(
+            visibleIds = visibleIds,
+            isWindowStateChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            eventClassName = event.className?.toString(),
+            swipeOpensSearch = swipe,
+            redirectHome = redirectHome,
+        )
+        val now = System.currentTimeMillis()
+        when (action) {
+            SessionPolicy.PixelLauncherAction.OpenSearch -> {
+                cancelPendingHome()
+                openSearchFromDrawer(now)
+            }
+            SessionPolicy.PixelLauncherAction.OpenHome -> {
+                if (now >= homeQuietUntil) scheduleHomeRedirect()
+            }
+            SessionPolicy.PixelLauncherAction.None -> cancelPendingHome()
+        }
+    }
+
+    private fun visiblePixelIds(): Set<String>? {
+        val root = rootInActiveWindow ?: return null
+        return try {
+            if (root.packageName?.toString() != LAUNCHER) return null
+            val visibleIds = mutableSetOf<String>()
+            val ids = SessionPolicy.OVERVIEW_IDS + SessionPolicy.DRAWER_IDS + SessionPolicy.HOME_IDS
+            for (id in ids) {
                 val hits = root.findAccessibilityNodeInfosByViewId("$LAUNCHER:id/$id") ?: continue
                 try {
                     if (hits.any { it.isVisibleToUser }) visibleIds.add(id)
@@ -90,11 +161,27 @@ class CalmService : AccessibilityService() {
                     hits.forEach { it.recycle() }
                 }
             }
+            visibleIds
         } finally {
             root.recycle()
         }
-        if (!SessionPolicy.shouldInterceptPixelDrawer(visibleIds)) return
-        quietUntil = now + 2500   // never loop
+    }
+
+    private fun scheduleHomeRedirect() {
+        if (pendingHomeRedirect) return
+        pendingHomeRedirect = true
+        main.postDelayed(homeRedirectTask, HOME_SETTLE_DELAY_MS)
+    }
+
+    private fun cancelPendingHome() {
+        if (!pendingHomeRedirect) return
+        pendingHomeRedirect = false
+        main.removeCallbacks(homeRedirectTask)
+    }
+
+    private fun openSearchFromDrawer(now: Long) {
+        if (now < searchQuietUntil) return
+        searchQuietUntil = now + SEARCH_QUIET_MS   // never loop
         performGlobalAction(GLOBAL_ACTION_HOME)   // closes the Pixel drawer, so Back from here lands on home
         main.postDelayed({
             runCatching {
@@ -107,19 +194,33 @@ class CalmService : AccessibilityService() {
         }, 120)
     }
 
+    private fun openCalmHome() {
+        runCatching {
+            startActivity(
+                android.content.Intent(this, com.rohan.calmports.MainActivity::class.java)
+                    .addFlags(
+                        android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                            android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION,
+                    ),
+            )
+        }
+    }
+
     override fun onInterrupt() = Unit
 
     private fun listen(on: Boolean) {
         val info = serviceInfo ?: return
-        val swipe = swipeEnabled(this)
+        val watchPixel = swipeEnabled(this) || pixelHomeActive(this)
         info.eventTypes = when {
             on -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
                 AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
-            // Idle with the swipe switch on: watch only the Pixel launcher, only for its drawer opening.
-            swipe -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            // Idle with a Pixel Launcher switch on: watch only the Pixel launcher.
+            watchPixel -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             else -> 0
         }
-        info.packageNames = if (!on && swipe) arrayOf(LAUNCHER) else null
+        info.packageNames = if (!on && watchPixel) arrayOf(LAUNCHER) else null
         info.notificationTimeout = 80L
         info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         serviceInfo = info
@@ -127,14 +228,28 @@ class CalmService : AccessibilityService() {
 
     companion object {
         private const val LAUNCHER = SessionPolicy.PIXEL_LAUNCHER_PACKAGE
-
         private const val PREFS = "calm_service"
+        private const val HOME_SETTLE_DELAY_MS = 220L
+        private const val HOME_QUIET_MS = 700L
+        private const val SEARCH_QUIET_MS = 2500L
 
         fun swipeEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("swipe", false)
 
         fun setSwipe(context: Context, on: Boolean) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("swipe", on).apply()
+            instance?.refresh()
+        }
+
+        fun pixelHomeEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("pixel_home", false)
+
+        /** True when the user asked Calm ports to open over Pixel Launcher's Home screen and Pixel owns Home. */
+        fun pixelHomeActive(context: Context): Boolean =
+            pixelHomeEnabled(context) && !HomeMode.isDefault(context)
+
+        fun setPixelHome(context: Context, on: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("pixel_home", on).apply()
             instance?.refresh()
         }
 

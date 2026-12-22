@@ -257,4 +257,107 @@ class SessionPolicyTest {
         assertFalse(SessionPolicy.shouldInterceptPixelDrawer(setOf("overview_actions_view", "task_view")))
         assertFalse(SessionPolicy.shouldInterceptPixelDrawer(emptySet()))
     }
+
+    @Test fun redirectsPixelHomeWithoutHijackingRecentsDrawerOrSettings() {
+        val launcherCls = "com.google.android.apps.nexuslauncher.NexusLauncherActivity"
+        val settingsCls = "com.google.android.apps.nexuslauncher.SettingsActivity"
+
+        // Home screen with redirect enabled -> OpenHome.
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.OpenHome,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = setOf("workspace", "hotseat"),
+                isWindowStateChanged = true,
+                eventClassName = launcherCls,
+                swipeOpensSearch = false,
+                redirectHome = true,
+            ),
+        )
+        // Content-changed event with generic FrameLayout class -> still OpenHome.
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.OpenHome,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = setOf("workspace"),
+                isWindowStateChanged = false,
+                eventClassName = "android.widget.FrameLayout",
+                swipeOpensSearch = true,
+                redirectHome = true,
+            ),
+        )
+        // Redirect disabled -> None on Home.
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.None,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = setOf("workspace", "hotseat"),
+                isWindowStateChanged = true,
+                eventClassName = launcherCls,
+                swipeOpensSearch = true,
+                redirectHome = false,
+            ),
+        )
+        // Overview / Recents visible alongside workspace -> NEVER redirect.
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.None,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = setOf("workspace", "overview_panel"),
+                isWindowStateChanged = true,
+                eventClassName = launcherCls,
+                swipeOpensSearch = true,
+                redirectHome = true,
+            ),
+        )
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.None,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = setOf("hotseat", "task_view"),
+                isWindowStateChanged = false,
+                eventClassName = null,
+                swipeOpensSearch = true,
+                redirectHome = true,
+            ),
+        )
+        // App drawer open -> OpenSearch if swipe enabled, else leave drawer alone.
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.OpenSearch,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = setOf("workspace", "apps_view"),
+                isWindowStateChanged = false,
+                eventClassName = null,
+                swipeOpensSearch = true,
+                redirectHome = true,
+            ),
+        )
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.None,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = setOf("workspace", "apps_view"),
+                isWindowStateChanged = false,
+                eventClassName = null,
+                swipeOpensSearch = false,
+                redirectHome = true,
+            ),
+        )
+        // Pixel Launcher secondary activity (e.g. Settings) -> NEVER redirect.
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.None,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = setOf("workspace"),
+                isWindowStateChanged = true,
+                eventClassName = settingsCls,
+                swipeOpensSearch = true,
+                redirectHome = true,
+            ),
+        )
+        // No workspace/hotseat visible -> None.
+        assertEquals(
+            SessionPolicy.PixelLauncherAction.None,
+            SessionPolicy.pixelLauncherAction(
+                visibleIds = emptySet(),
+                isWindowStateChanged = true,
+                eventClassName = launcherCls,
+                swipeOpensSearch = true,
+                redirectHome = true,
+            ),
+        )
+    }
 }

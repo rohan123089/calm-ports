@@ -83,6 +83,7 @@ fun SetupScreen(tick: Int, changed: () -> Unit, onDone: () -> Unit) {
             Step.Home -> {
                 val on = !HomeMode.isOn(context) || !HomeMode.isDefault(context)
                 HomeMode.set(context, on)
+                CalmService.instance?.refresh()
                 if (on) go(Intent(Settings.ACTION_HOME_SETTINGS))
                 changed()
             }
