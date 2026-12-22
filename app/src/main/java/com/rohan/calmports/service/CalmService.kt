@@ -69,7 +69,7 @@ class CalmService : AccessibilityService() {
     /** Re-applies what to listen for, after the swipe switch or a session changes. */
     fun refresh() = listen(session != null)
 
-    // ---- Swipe up on the Pixel home screen opens Calm ports instead of the Pixel drawer ----
+    // ---- Swipe up on the Pixel home screen opens Calm ports search instead of the Pixel drawer ----
 
     private var quietUntil = 0L
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -100,6 +100,7 @@ class CalmService : AccessibilityService() {
             runCatching {
                 startActivity(
                     android.content.Intent(this, com.rohan.calmports.MainActivity::class.java)
+                        .putExtra(com.rohan.calmports.MainActivity.EXTRA_SEARCH, true)
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 )
             }
