@@ -131,6 +131,10 @@ class Session(
         }
         var imeHeight = 0
         var target: AccessibilityWindowInfo? = null
+        var bubbleLeft = 0
+        var bubbleRight = 0
+        var open = false
+        val (w, h) = overlay.screenSize
         for (window in windows.sortedByDescending { it.layer }) {
             when (window.type) {
                 AccessibilityWindowInfo.TYPE_INPUT_METHOD -> {
@@ -141,6 +145,16 @@ class Session(
                 // taking it for one would keep the calm screen over Home, hiding the mini window itself.
                 AccessibilityWindowInfo.TYPE_APPLICATION ->
                     if (target == null && !window.isInPictureInPictureMode) target = window
+                AccessibilityWindowInfo.TYPE_SYSTEM -> {
+                    if (window.root?.packageName?.toString() != SYSTEM_UI) continue
+                    val r = android.graphics.Rect().also(window::getBoundsInScreen)
+                    when (Floating.of(r.left, r.top, r.right, r.bottom, w, h)) {
+                        Floating.BubbleLeft -> bubbleLeft = maxOf(bubbleLeft, r.right)
+                        Floating.BubbleRight -> bubbleRight = maxOf(bubbleRight, w - r.left)
+                        Floating.Open -> open = true
+                        Floating.None -> {}
+                    }
+                }
             }
         }
         val root = target?.root ?: return null
@@ -151,13 +165,15 @@ class Session(
             return null
         }
         if (!projecting) return null
+        // An open bubble or the shade: hide until it closes, and keep the last reading.
+        main.post { if (!ended) overlay.makeRoom(open, bubbleLeft, bubbleRight) }
+        if (open) return null
         // The app opened something sensitive (settings, a payment screen): show it as it is.
         if (Safety.blocked(pkg)) {
             main.post { if (projecting && !ended) showOriginal() }
             return null
         }
         val tree = reader.read(root) ?: return null
-        val (w, h) = overlay.screenSize
         val snapshot = WindowSnapshot(pkg, target.title?.toString(), tree, w, h)
         val model = try {
             Interpreter.interpret(snapshot, recipes.forScreen(snapshot))
@@ -290,6 +306,7 @@ class Session(
 
     private companion object {
         const val TAG = "CalmSession"
+        const val SYSTEM_UI = "com.android.systemui"
         const val INITIAL_READ_DELAY_MS = 400L
         const val READ_DELAY_MS = 120L
         const val ACTION_READ_DELAY_MS = 160L
