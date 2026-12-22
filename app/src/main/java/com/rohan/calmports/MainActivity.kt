@@ -1,11 +1,13 @@
 package com.rohan.calmports
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.provider.Settings
 import android.os.Bundle
 import android.provider.AlarmClock
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -20,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +49,7 @@ import com.rohan.calmports.home.HomeContent
 import com.rohan.calmports.home.HomeData
 import com.rohan.calmports.home.HomeUi
 import com.rohan.calmports.home.QuickAction
+import com.rohan.calmports.home.WebSearch
 import com.rohan.calmports.inbox.InboxItem
 import com.rohan.calmports.inbox.InboxLogic
 import com.rohan.calmports.inbox.InboxPrefs
@@ -94,6 +98,11 @@ private const val HOME = 1
 private const val CALENDAR = 2
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Open straight into search. */
+        const val EXTRA_SEARCH = "search"
+    }
+
     /** Bumped whenever something on the phone may have changed. */
     private var refresh by mutableIntStateOf(0)
     /** Bumped when Home is pressed while we are already showing. */
@@ -101,6 +110,8 @@ class MainActivity : ComponentActivity() {
     private val pages = mutableStateListOf<Page>()
     /** An app waiting behind the pause screen. */
     private var gate by mutableStateOf<Gate?>(null)
+    /** Search was opened by swiping up on the Pixel home screen, so Back from it returns there. */
+    private var fromSwipe = false
 
     private class Gate(val app: PortedApp, val seconds: Int, val note: String, val canOpen: Boolean, val openAt: (() -> Boolean)?)
 
@@ -114,6 +125,7 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
+        else if (savedInstanceState == null) openSearch(intent)
         setContent { CalmTheme { App() } }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -128,7 +140,15 @@ class MainActivity : ComponentActivity() {
         pages.clear()
         gate = null
         calmOff = null
+        fromSwipe = false
+        openSearch(intent)
         goHome++
+    }
+
+    private fun openSearch(intent: Intent) {
+        if (!intent.getBooleanExtra(EXTRA_SEARCH, false)) return
+        fromSwipe = true
+        pages.add(Page.Apps)
     }
 
     private fun homePrefs() = getSharedPreferences("calm_home", MODE_PRIVATE)
@@ -154,6 +174,10 @@ class MainActivity : ComponentActivity() {
         fun pop() {
             if (pages.removeLastOrNull() == Page.Setup) homePrefs().edit().putBoolean("setup_done", true).apply()
             refresh++
+            if (fromSwipe && pages.isEmpty()) {
+                fromSwipe = false
+                moveTaskToBack(true)
+            }
         }
 
         val g = gate
@@ -207,7 +231,8 @@ class MainActivity : ComponentActivity() {
         BackHandler(enabled = pages.isNotEmpty()) { pop() }
         when (pages.lastOrNull()) {
             null -> Main(pager, vault, now, data, apps, calm, favorites, byPackage, ::push)
-            Page.Apps -> Apps(vault, apps, calm, favorites, ::push, ::pop)
+            // Keyed, so each swipe up starts with an empty search box.
+            Page.Apps -> key(goHome) { Apps(vault, apps, calm, favorites, ::push, ::pop) }
             Page.Setup -> SetupScreen(refresh, changed = { refresh++ }, onDone = ::pop)
             Page.Settings -> {
                 val connected by CalmService.connected.collectAsState()
@@ -386,6 +411,10 @@ class MainActivity : ComponentActivity() {
             is QuickAction.Assistant -> action.describe()
             null -> null
         }
+        val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!heard.isNullOrBlank()) { query = heard; notice = "" }
+        }
         AppsContent(
             AppsUi(visible, apps, calm, favorites, query, command, notice),
             object : AppsActions {
@@ -393,6 +422,19 @@ class MainActivity : ComponentActivity() {
                 override fun query(text: String) { query = text; notice = "" }
                 override fun open(app: PortedApp) = this@MainActivity.open(app)
                 override fun settings() = push(Page.Settings)
+                override fun voice() {
+                    try { speech.launch(WebSearch.voice()) } catch (_: ActivityNotFoundException) { notice = "No voice typing found." }
+                }
+                override fun lens() {
+                    if (!WebSearch.lens(this@MainActivity)) notice = "Google Lens was not found."
+                }
+                override fun web() {
+                    val browser = apps.firstOrNull { it.packageName == WebSearch.browser(this@MainActivity) }
+                    val view = Intent(Intent.ACTION_VIEW, Uri.parse(WebSearch.url(query))).setPackage(browser?.packageName)
+                    val search = { runCatching { startActivity(view) }.isSuccess }
+                    // Searching opens the browser, so the current mode has its say first.
+                    if (browser != null) open(browser, openAt = search) else if (!search()) notice = "No browser found."
+                }
                 override fun kulaInbox() = push(Page.KulaInbox)
                 override fun toggleHome(app: PortedApp) {
                     Favorites.save(this@MainActivity, Favorites.toggle(favorites, app.packageName))

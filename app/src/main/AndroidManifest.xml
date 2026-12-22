@@ -17,6 +17,12 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- To find the default browser for web search. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
         <package android:name="com.google.android.gm" />
         <package android:name="com.microsoft.office.outlook" />
         <package android:name="com.google.android.dialer" />
@@ -34,6 +40,9 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:alwaysRetainTaskState="true"
+            android:resumeWhilePausing="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -47,6 +56,7 @@
         <activity
             android:name=".CaptureActivity"
             android:exported="true"
+            android:taskAffinity="com.rohan.calmports.capture"
             android:label="@string/capture_label"
             android:windowSoftInputMode="stateVisible|adjustResize"
             android:theme="@style/Theme.CalmPorts">

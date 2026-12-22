@@ -130,6 +130,12 @@ class OverlayHost(private val context: Context, private val session: Session) :
         pill = null
     }
 
+    /** Temporarily remove every overlay view so system dialogs, Recents, and screenshots are unobstructed. */
+    fun hide() {
+        removeFull()
+        removePill()
+    }
+
     /** Focusable only while there are fields to type in; shortened above a visible soft keyboard. */
     fun update(focusable: Boolean, imeHeight: Int) {
         val p = params ?: return
