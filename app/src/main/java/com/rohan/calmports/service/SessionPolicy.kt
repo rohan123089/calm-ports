@@ -19,6 +19,7 @@ enum class ForegroundAction {
     ShowCalm,
     ShowPill,
     HideTemporarily,
+    Handoff,
     EndSession,
 }
 
@@ -100,10 +101,18 @@ object SessionPolicy {
         hasBlockingSystemWindow: Boolean,
         isSafetyBlocked: Boolean,
         hasFloatingVideo: Boolean = false,
+        allowHomeAsTarget: Boolean = false,
+        drawerVisible: Boolean = false,
+        calmAppPackages: Set<String> = emptySet(),
     ): ForegroundAction {
-        if (topPackage == ownPackage || topPackage in homePackages) {
+        val isHomeTarget = allowHomeAsTarget && topPackage == targetPackage && topPackage in homePackages
+        if (topPackage == ownPackage || (topPackage in homePackages && !isHomeTarget)) {
             if (seenTarget) return ForegroundAction.EndSession
             return if (hasFloatingVideo) ForegroundAction.HideTemporarily else ForegroundAction.WaitForLaunch
+        }
+        // When projecting Pixel Launcher's swipe-up drawer directly, close as soon as the drawer closes.
+        if (isHomeTarget && seenTarget && !drawerVisible) {
+            return ForegroundAction.EndSession
         }
         // TYPE_ACCESSIBILITY_OVERLAY sits above PiP and floating call windows, so step completely
         // out of the way whenever a PiP or floating video-call window is visible.
@@ -112,13 +121,56 @@ object SessionPolicy {
         if (isSplitScreen) return ForegroundAction.ShowPill
         if (topPackage != targetPackage) {
             if (!seenTarget) return ForegroundAction.WaitForLaunch
-            if (isTransientSystemPackage(topPackage)) return ForegroundAction.HideTemporarily
+            if (isTransientSystemPackage(topPackage)) {
+                // Inside a Pixel drawer session, tapping a Google search bar / result transfers to Google Search.
+                if (allowHomeAsTarget && topPackage == GOOGLE_SEARCH_PACKAGE && topPackage in calmAppPackages) {
+                    return ForegroundAction.Handoff
+                }
+                return ForegroundAction.HideTemporarily
+            }
             // Sensitive screen launched inside the current flow: show it untouched with a way back.
             if (isSafetyBlocked) return ForegroundAction.ShowPill
+            // Tapping a calm app (e.g. from Search) transfers straight into its calm session.
+            if (topPackage in calmAppPackages) return ForegroundAction.Handoff
             // User switched to another app (Recents, quick-switch pill, or an external link): step out cleanly.
             return ForegroundAction.EndSession
         }
         return if (isProjecting) ForegroundAction.ShowCalm else ForegroundAction.ShowPill
+    }
+
+    /** Google app package backing the Search widget engine. */
+    const val GOOGLE_SEARCH_PACKAGE = "com.google.android.googlequicksearchbox"
+
+    private val MEDIA_OR_BROWSER_CLASSES = listOf(
+        "customtab",
+        "webview",
+        "browser",
+        "lens",
+        "voice",
+        "speech",
+        "assist",
+        "camera",
+    )
+
+    private val MEDIA_OR_BROWSER_IDS = listOf(
+        "url_bar",
+        "custom_tabs",
+        "lens_",
+        "voice_search_view",
+        "web_view",
+    )
+
+    /**
+     * True when Google Search has transitioned into an in-app browser / Custom Tab, Lens camera
+     * viewfinder, or voice listening UI, so the calm overlay should step aside to the pill.
+     */
+    fun isInAppBrowserOrMedia(className: String?, viewIds: Set<String> = emptySet()): Boolean {
+        val cls = className?.lowercase().orEmpty()
+        if (cls.isNotEmpty() && MEDIA_OR_BROWSER_CLASSES.any { it in cls }) return true
+        return viewIds.any { id ->
+            val lower = id.lowercase()
+            MEDIA_OR_BROWSER_IDS.any { lower.contains(it) }
+        }
     }
 
     /** Pixel Launcher view ids for the all-apps drawer, Home screen, and Overview / Recents. */

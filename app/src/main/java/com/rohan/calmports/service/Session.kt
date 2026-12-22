@@ -12,6 +12,11 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.rohan.calmports.home.ActionParser
+import com.rohan.calmports.home.AssistantHandoff
+import com.rohan.calmports.home.QuickAction
+import com.rohan.calmports.home.WebSearch
+import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ports.PortedApps
 import com.rohan.calmports.ports.Safety
@@ -47,6 +52,18 @@ class Session(
     private val onEnded: (Session) -> Unit,
     /** Opens one particular chat or mail instead of the app's front page. False if it could not. */
     private val openAt: (() -> Boolean)? = null,
+    /** True when the target app/drawer is already visible (direct overlay or handoff). */
+    private val alreadyLaunched: Boolean = false,
+    /** True when projecting Google Search widget or Pixel Launcher swipe-up search. */
+    val searchMode: Boolean = false,
+    /** True when projecting Pixel Launcher's swipe-up drawer directly. */
+    private val allowHomeAsTarget: Boolean = false,
+    /** Optional initial query buffered until the underlying search EditText appears. */
+    initialQuery: String = "",
+    /** Called when switching directly into another calm app (or Google Search from the drawer). */
+    private val onHandoff: ((String) -> Unit)? = null,
+    /** Handles local Kula commands typed in search mode (todo / note / read). Returns a short notice. */
+    private val onRunLocalCommand: ((QuickAction) -> String?)? = null,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("calmports-read").apply { start() }
@@ -59,11 +76,22 @@ class Session(
     private val _state = MutableStateFlow(Projection())
     val state: StateFlow<Projection> = _state.asStateFlow()
 
+    private val _searchQuery = MutableStateFlow(initialQuery)
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchCommand = MutableStateFlow(parseCommand(initialQuery))
+    val searchCommand: StateFlow<QuickAction?> = _searchCommand.asStateFlow()
+
     @Volatile private var ended = false
     @Volatile private var projecting = true
-    @Volatile private var seenTarget = false
+    @Volatile private var seenTarget = alreadyLaunched
     @Volatile private var overlayHidden = false
     @Volatile private var suspendOverlayUntil = 0L
+    @Volatile private var lastEventClassName: String? = null
+    @Volatile private var bufferedSearchText: String? = initialQuery.takeIf { it.isNotBlank() }
+    @Volatile private var lastSentSearchText: String? = null
+    @Volatile private var lastLocalSearchEditMs = 0L
+    private var pendingSearchRunnable: Runnable? = null
     private var refreshPending = false
     private var lastReadAt = 0L
     private var shown = false
@@ -75,8 +103,12 @@ class Session(
     /** A short line about the last export, shown for a few seconds. */
     val notice: StateFlow<String?> = _notice.asStateFlow()
     private var homePackages: Set<String> = emptySet()
+    private var calmPackages: Set<String> = emptySet()
 
     private val launchTimeout = Runnable { if (!shown) end() }
+
+    private fun parseCommand(text: String): QuickAction? =
+        if (!searchMode || text.isBlank()) null else ActionParser.parse(text, TodoFormat.today())
 
     fun start() {
         if (Safety.blocked(app.packageName)) {
@@ -84,29 +116,44 @@ class Session(
             return
         }
         homePackages = homePackagesOf()
-        overlay.show()
-        val launch = service.packageManager.getLaunchIntentForPackage(app.packageName)
-        if (launch == null) {
-            end()
-            return
+        calmPackages = if (onHandoff != null) {
+            val chosen = PortedApps.chosenPackages(service).filterNot(Safety::blocked).toSet()
+            if (allowHomeAsTarget) chosen + SessionPolicy.GOOGLE_SEARCH_PACKAGE else chosen
+        } else {
+            emptySet()
         }
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        if (openAt?.invoke() != true) service.startActivity(launch)
+        overlay.show()
+        if (searchMode) overlay.update(focusable = true, imeHeight = 0)
+        if (!alreadyLaunched) {
+            val openedByCallback = openAt?.invoke() == true
+            if (!openedByCallback) {
+                val launch = service.packageManager.getLaunchIntentForPackage(app.packageName)
+                if (launch == null) {
+                    end()
+                    return
+                }
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                service.startActivity(launch)
+            }
+        }
         main.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS)
-        requestRead(INITIAL_READ_DELAY_MS)
+        requestRead(if (alreadyLaunched) ACTION_READ_DELAY_MS else INITIAL_READ_DELAY_MS)
     }
 
     private fun homePackagesOf(): Set<String> {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         return service.packageManager.queryIntentActivities(home, 0)
             .map { it.activityInfo.packageName }
-            .filter { it != "android" && it != app.packageName }
+            .filter { it != "android" && (allowHomeAsTarget || it != app.packageName) }
             .toSet()
     }
 
     fun onEvent(event: AccessibilityEvent) {
         if (ended) return
         val pkg = event.packageName?.toString()
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg == app.packageName) {
+            lastEventClassName = event.className?.toString()
+        }
         // Our own overlay and the keyboard also send content events; window switches to us still end the session.
         if (pkg == service.packageName && event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         requestRead(READ_DELAY_MS)
@@ -194,6 +241,11 @@ class Session(
         val hasBlockingSystem = systemWindows.any { (layer, wr) ->
             layer > targetLayer && SessionPolicy.isBlockingSystemWindow(wr, screenW, screenH)
         }
+        val drawerVisible = if (allowHomeAsTarget && pkg == SessionPolicy.PIXEL_LAUNCHER_PACKAGE) {
+            visiblePixelDrawer(root)
+        } else {
+            false
+        }
         val decision = SessionPolicy.decide(
             targetPackage = app.packageName,
             topPackage = pkg,
@@ -205,9 +257,21 @@ class Session(
             hasBlockingSystemWindow = hasBlockingSystem,
             isSafetyBlocked = Safety.blocked(pkg),
             hasFloatingVideo = hasFloatingVideo,
+            allowHomeAsTarget = allowHomeAsTarget,
+            drawerVisible = drawerVisible,
+            calmAppPackages = calmPackages,
         )
         when (decision) {
             ForegroundAction.WaitForLaunch -> return null
+            ForegroundAction.Handoff -> {
+                main.post {
+                    if (!ended) {
+                        val handoff = onHandoff
+                        if (handoff != null) handoff(pkg) else end()
+                    }
+                }
+                return null
+            }
             ForegroundAction.EndSession -> {
                 main.post { if (!ended) end() }
                 return null
@@ -248,6 +312,13 @@ class Session(
             return null
         }
         val tree = reader.read(root) ?: return null
+        if (searchMode && seenTarget) {
+            val viewIds = collectViewIds(tree)
+            if (SessionPolicy.isInAppBrowserOrMedia(lastEventClassName, viewIds)) {
+                main.post { if (projecting && !ended) showOriginal() }
+                return null
+            }
+        }
         val snapshot = WindowSnapshot(pkg, target.title?.toString(), tree, screenW, screenH)
         val model = try {
             Interpreter.interpret(snapshot, recipes.forScreen(snapshot))
@@ -259,8 +330,47 @@ class Session(
         latest = model
         latestTree = tree
         latestScreen = snapshot.screenName
+        if (searchMode) flushBufferedSearchText(model)
         main.post { publish(model, items, imeHeight) }
         return model
+    }
+
+    private fun visiblePixelDrawer(root: AccessibilityNodeInfo): Boolean {
+        val visibleIds = mutableSetOf<String>()
+        val ids = SessionPolicy.OVERVIEW_IDS + SessionPolicy.DRAWER_IDS
+        for (id in ids) {
+            val hits = root.findAccessibilityNodeInfosByViewId("${SessionPolicy.PIXEL_LAUNCHER_PACKAGE}:id/$id") ?: continue
+            try {
+                if (hits.any { it.isVisibleToUser }) visibleIds.add(id)
+            } finally {
+                hits.forEach { it.recycle() }
+            }
+        }
+        return SessionPolicy.shouldInterceptPixelDrawer(visibleIds)
+    }
+
+    private fun collectViewIds(node: UiNode, out: MutableSet<String> = mutableSetOf()): Set<String> {
+        node.idName?.let { out.add(it) }
+        node.children.forEach { collectViewIds(it, out) }
+        return out
+    }
+
+    private fun firstField(model: ScreenModel?): FieldBlock? =
+        model?.let { it.header + it.items + it.footer }?.firstOrNull { it is FieldBlock } as? FieldBlock
+
+    private fun flushBufferedSearchText(model: ScreenModel) {
+        val pending = bufferedSearchText ?: return
+        if (parseCommand(pending) != null) return
+        val field = firstField(model) ?: return
+        if (pending == lastSentSearchText && field.text == pending) {
+            bufferedSearchText = null
+            return
+        }
+        bufferedSearchText = null
+        lastSentSearchText = pending
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pending) }
+        reader.node(field.handle)?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        main.post { requestRead(ACTION_READ_DELAY_MS) }
     }
 
     private fun publish(model: ScreenModel, items: List<Block>, imeHeight: Int) {
@@ -271,7 +381,7 @@ class Session(
         }
         val next = Projection(model, items)
         if (next != _state.value) _state.value = next
-        overlay.update(focusable = model.hasFields, imeHeight = imeHeight)
+        overlay.update(focusable = searchMode || model.hasFields, imeHeight = imeHeight)
     }
 
     // ---- Actions from the calm screen ---------------------------------------------------------
@@ -308,11 +418,142 @@ class Session(
 
     fun pressAction(handle: Int) = onWorker { perform(handle, AccessibilityNodeInfo.ACTION_CLICK) }
 
-    fun setText(fieldKey: String, text: String) = onWorker {
-        val field = liveBlocks().firstOrNull { it.key == fieldKey } as? FieldBlock ?: return@onWorker
-        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        reader.node(field.handle)?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        main.post { requestRead(ACTION_READ_DELAY_MS) }
+    fun setText(fieldKey: String, text: String) {
+        if (searchMode) {
+            onSearchQueryChanged(text, targetFieldKey = fieldKey)
+            return
+        }
+        onWorker {
+            val field = liveBlocks().firstOrNull { it.key == fieldKey } as? FieldBlock ?: return@onWorker
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+            reader.node(field.handle)?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            main.post { requestRead(ACTION_READ_DELAY_MS) }
+        }
+    }
+
+    /** True while the user typed in search recently, so stale tree reads won't overwrite the field. */
+    fun isRecentlyEdited(): Boolean =
+        SystemClock.uptimeMillis() - lastLocalSearchEditMs < LOCAL_EDIT_GRACE_MS
+
+    /** Mirrors typed text into the underlying search engine with buffering & debounce (skips local commands). */
+    fun onSearchQueryChanged(text: String, targetFieldKey: String? = null) {
+        lastLocalSearchEditMs = SystemClock.uptimeMillis()
+        _searchQuery.value = text
+        val cmd = parseCommand(text)
+        _searchCommand.value = cmd
+        pendingSearchRunnable?.let { main.removeCallbacks(it) }
+        pendingSearchRunnable = null
+        if (cmd != null) {
+            bufferedSearchText = null
+            return
+        }
+        bufferedSearchText = text
+        val task = Runnable {
+            pendingSearchRunnable = null
+            onWorker {
+                val field = targetFieldKey?.let { key -> liveBlocks().firstOrNull { it.key == key } as? FieldBlock }
+                    ?: firstField(latest)
+                    ?: return@onWorker
+                bufferedSearchText = null
+                lastSentSearchText = text
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                }
+                reader.node(field.handle)?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                main.post { requestRead(ACTION_READ_DELAY_MS) }
+            }
+        }
+        pendingSearchRunnable = task
+        main.postDelayed(task, SET_TEXT_DEBOUNCE_MS)
+    }
+
+    /** Executes the parsed local Kula / Assistant command without sending it to Google Search. */
+    fun runSearchCommand() {
+        val cmd = _searchCommand.value ?: return
+        if (cmd is QuickAction.Assistant) {
+            showOriginal()
+            val ok = AssistantHandoff.send(service, cmd.command)
+            if (!ok) postNotice("No Google app found to ask.")
+            _searchQuery.value = ""
+            _searchCommand.value = null
+            return
+        }
+        val handler = onRunLocalCommand ?: return
+        worker.post {
+            val result = handler(cmd)
+            main.post {
+                if (!ended) {
+                    _searchQuery.value = ""
+                    _searchCommand.value = null
+                    bufferedSearchText = null
+                    if (!result.isNullOrBlank()) postNotice(result)
+                }
+            }
+        }
+    }
+
+    /** Submit the search box: runs local commands first, else sends ACTION_IME_ENTER with click fallback. */
+    fun submitSearch(fieldKey: String? = null) {
+        if (_searchCommand.value != null) {
+            runSearchCommand()
+            return
+        }
+        val currentQuery = _searchQuery.value.trim()
+        if (currentQuery.isEmpty()) return
+        pendingSearchRunnable?.let { main.removeCallbacks(it) }
+        pendingSearchRunnable = null
+        submit(fieldKey, currentQuery)
+    }
+
+    fun submit(fieldKey: String? = null, fallbackQuery: String? = null) = onWorker {
+        val field = fieldKey?.let { key -> liveBlocks().firstOrNull { it.key == key } as? FieldBlock }
+            ?: firstField(latest)
+        if (field != null) {
+            val node = reader.node(field.handle)
+            if (node != null) {
+                if (!fallbackQuery.isNullOrBlank() && field.text != fallbackQuery) {
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, fallbackQuery)
+                    }
+                    node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    bufferedSearchText = null
+                    lastSentSearchText = fallbackQuery
+                }
+                val entered = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                if (entered) {
+                    main.post { requestRead(ACTION_READ_DELAY_MS) }
+                    return@onWorker
+                }
+            }
+        }
+        // Fallback when an unfocused overlay prevents IME_ENTER: tap a Search/Go action or first suggestion row.
+        val searchAction = latest?.actions?.firstOrNull {
+            it.label.contains("search", ignoreCase = true) || it.label.contains("go", ignoreCase = true)
+        }
+        if (searchAction != null) {
+            perform(searchAction.handle, AccessibilityNodeInfo.ACTION_CLICK)
+            return@onWorker
+        }
+        val firstRow = latest?.items?.firstOrNull { it is ItemBlock && it.click != null } as? ItemBlock
+        firstRow?.click?.let { perform(it, AccessibilityNodeInfo.ACTION_CLICK) }
+    }
+
+    /** Steps aside to the Calm pill and starts Google voice input so the user can see the mic UI. */
+    fun launchVoice() {
+        showOriginal()
+        runCatching { service.startActivity(WebSearch.voice().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { postNotice("No voice typing found.") }
+    }
+
+    /** Steps aside to the Calm pill and launches Google Lens so the camera viewfinder is unobstructed. */
+    fun launchLens() {
+        showOriginal()
+        if (!WebSearch.lens(service)) postNotice("Google Lens was not found.")
+    }
+
+    private fun postNotice(message: String) {
+        _notice.value = message
+        main.postDelayed({ if (_notice.value == message) _notice.value = null }, NOTICE_MS)
     }
 
     /** Scrolls the real list so more rows appear; the stitcher joins them to what is already shown. */
@@ -401,6 +642,11 @@ class Session(
         worker.post { if (!ended) block() }
     }
 
+    fun openSettings() {
+        end()
+        service.openSettings()
+    }
+
     /** Close the calm screen and leave the real app behind it on the home screen. */
     fun close() {
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
@@ -432,5 +678,7 @@ class Session(
         const val SCREENSHOT_RESTORE_DELAY_MS = 500L
         const val SEEK_STEPS = 10
         const val SEEK_SETTLE_MS = 220L
+        const val SET_TEXT_DEBOUNCE_MS = 100L
+        const val LOCAL_EDIT_GRACE_MS = 500L
     }
 }

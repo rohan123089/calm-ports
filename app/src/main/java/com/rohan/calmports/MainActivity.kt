@@ -1,5 +1,6 @@
 package com.rohan.calmports
 
+import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
@@ -8,6 +9,9 @@ import android.provider.Settings
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.speech.RecognizerIntent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -29,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -49,6 +54,7 @@ import com.rohan.calmports.home.HomeContent
 import com.rohan.calmports.home.HomeData
 import com.rohan.calmports.home.HomeUi
 import com.rohan.calmports.home.QuickAction
+import com.rohan.calmports.home.SearchWidgetHost
 import com.rohan.calmports.home.WebSearch
 import com.rohan.calmports.inbox.InboxItem
 import com.rohan.calmports.inbox.InboxLogic
@@ -101,6 +107,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Open straight into search. */
         const val EXTRA_SEARCH = "search"
+        /** Open straight into Calm ports Settings (e.g. from the search overlay More sheet). */
+        const val EXTRA_SETTINGS = "settings"
     }
 
     /** Bumped whenever something on the phone may have changed. */
@@ -112,6 +120,8 @@ class MainActivity : ComponentActivity() {
     private var gate by mutableStateOf<Gate?>(null)
     /** Search was opened by swiping up on the Pixel home screen, so Back from it returns there. */
     private var fromSwipe = false
+    private var widgetContainer: FrameLayout? = null
+    private var pendingWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
 
     private class Gate(val app: PortedApp, val seconds: Int, val note: String, val canOpen: Boolean, val openAt: (() -> Boolean)?)
 
@@ -125,14 +135,59 @@ class MainActivity : ComponentActivity() {
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
-        else if (savedInstanceState == null) openSearch(intent)
-        setContent { CalmTheme { App() } }
+        else if (savedInstanceState == null) openTarget(intent)
+
+        // Keep the user-bound Google Search widget inflated & attached behind Calm ports so its
+        // PendingIntents stay live for overlay search without ever flashing Google's UI.
+        val root = FrameLayout(this)
+        val hiddenSlot = FrameLayout(this).apply {
+            alpha = 0f
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        val compose = ComposeView(this).apply {
+            setContent { CalmTheme { App() } }
+        }
+        root.addView(hiddenSlot, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(compose, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        widgetContainer = hiddenSlot
+        setContentView(root)
+        attachSearchWidget()
+
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 ModeEngine.applyGrayscale(this@MainActivity)
                 withContext(Dispatchers.IO) { MessageListener.syncOrRebind(this@MainActivity) }
+                attachSearchWidget()
                 refresh++
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching { SearchWidgetHost.host(this).startListening() }
+    }
+
+    override fun onStop() {
+        runCatching { SearchWidgetHost.host(this).stopListening() }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        SearchWidgetHost.attachView(null)
+        widgetContainer = null
+        super.onDestroy()
+    }
+
+    private fun attachSearchWidget() {
+        val slot = widgetContainer ?: return
+        slot.removeAllViews()
+        val view = SearchWidgetHost.createBoundView(this)
+        SearchWidgetHost.attachView(view)
+        if (view != null) {
+            slot.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
     }
 
@@ -142,11 +197,15 @@ class MainActivity : ComponentActivity() {
         gate = null
         calmOff = null
         fromSwipe = false
-        openSearch(intent)
+        openTarget(intent)
         goHome++
     }
 
-    private fun openSearch(intent: Intent) {
+    private fun openTarget(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_SETTINGS, false)) {
+            pages.add(Page.Settings)
+            return
+        }
         if (!intent.getBooleanExtra(EXTRA_SEARCH, false)) return
         fromSwipe = true
         pages.add(Page.Apps)
@@ -239,7 +298,21 @@ class MainActivity : ComponentActivity() {
                 val connected by CalmService.connected.collectAsState()
                 val swipe = remember(refresh) { CalmService.swipeEnabled(this) }
                 val pixelHome = remember(refresh) { CalmService.pixelHomeEnabled(this) }
+                val overlaySearch = remember(refresh) { CalmService.overlaySearchEnabled(this) }
+                val widgetBound = remember(refresh) { SearchWidgetHost.isBound(this) }
                 val defaultIsCalm = remember(refresh) { HomeMode.isDefault(this) }
+                val bindWidget = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                    val id = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)
+                        ?: pendingWidgetId
+                    if (result.resultCode == RESULT_OK && id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                        SearchWidgetHost.saveWidgetId(this, id)
+                        attachSearchWidget()
+                    } else if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                        runCatching { SearchWidgetHost.host(this).deleteAppWidgetId(id) }
+                    }
+                    pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+                    refresh++
+                }
                 SettingsContent(
                     swipeOn = swipe,
                     accessibilityOn = connected,
@@ -257,6 +330,29 @@ class MainActivity : ComponentActivity() {
                         if (next && HomeMode.isOn(this)) HomeMode.set(this, false)
                         CalmService.setPixelHome(this, next)
                         refresh++
+                    },
+                    overlaySearchOn = overlaySearch,
+                    widgetBound = widgetBound,
+                    onOverlaySearch = { CalmService.setOverlaySearch(this, !overlaySearch); refresh++ },
+                    onBindWidget = {
+                        if (widgetBound) {
+                            SearchWidgetHost.clearWidget(this)
+                            attachSearchWidget()
+                        }
+                        val provider = SearchWidgetHost.findGoogleSearchProvider(this)
+                        if (provider != null && SearchWidgetHost.trySilentBind(this, provider.provider) != null) {
+                            attachSearchWidget()
+                            refresh++
+                        } else {
+                            val pair = SearchWidgetHost.bindOrPickIntent(this)
+                            if (pair != null) {
+                                val (id, bindIntent) = pair
+                                pendingWidgetId = id
+                                runCatching { bindWidget.launch(bindIntent) }
+                            } else {
+                                refresh++
+                            }
+                        }
                     },
                     kulaConnected = remember(refresh) { vault.hasVault() },
                     onDisconnectKula = { vault.disconnect(); refresh++ },
@@ -348,7 +444,14 @@ class MainActivity : ComponentActivity() {
                             override fun calendar() = swipeTo(CALENDAR)
                             override fun inbox() = swipeTo(INBOX)
                             override fun toRead() = push(Page.ToRead)
-                            override fun apps() = push(Page.Apps)
+                            override fun apps() {
+                                val service = CalmService.instance
+                                if (CalmService.overlaySearchEnabled(this@MainActivity) && service != null) {
+                                    service.startSearchSession()
+                                } else {
+                                    push(Page.Apps)
+                                }
+                            }
                             override fun modes() = push(Page.Modes)
                             override fun setup() = push(Page.Setup)
                             override fun capture(voice: Boolean) {
@@ -440,6 +543,11 @@ class MainActivity : ComponentActivity() {
                     if (!WebSearch.lens(this@MainActivity)) notice = "Google Lens was not found."
                 }
                 override fun web() {
+                    val service = CalmService.instance
+                    if (CalmService.overlaySearchEnabled(this@MainActivity) && service != null) {
+                        service.startSearchSession(query.trim())
+                        return
+                    }
                     val browser = apps.firstOrNull { it.packageName == WebSearch.browser(this@MainActivity) }
                     val view = Intent(Intent.ACTION_VIEW, Uri.parse(WebSearch.url(query))).setPackage(browser?.packageName)
                     val search = { runCatching { startActivity(view) }.isSuccess }

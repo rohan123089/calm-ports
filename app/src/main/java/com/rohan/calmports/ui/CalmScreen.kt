@@ -3,6 +3,7 @@ package com.rohan.calmports.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,6 +51,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rohan.calmports.home.QuickAction
+import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.ports.FeedLimit
 import com.rohan.calmports.reader.interpret.ActionSpec
 import com.rohan.calmports.reader.interpret.Block
@@ -65,6 +72,9 @@ data class CalmUi(
     val notice: String? = null,
     val limit: Int? = null,
     val optionsOpen: Boolean = false,
+    val searchMode: Boolean = false,
+    val searchQuery: String = "",
+    val searchCommand: String? = null,
 )
 
 interface CalmActions {
@@ -75,6 +85,12 @@ interface CalmActions {
     fun press(block: Block, long: Boolean = false) {}
     fun pressAction(handle: Int) {}
     fun setText(fieldKey: String, text: String) {}
+    fun searchQuery(text: String) {}
+    fun submitSearch() {}
+    fun runSearchCommand() {}
+    fun voice() {}
+    fun lens() {}
+    fun isRecentlyEdited(): Boolean = false
     fun loadMore() {}
     fun showMore() {}
     fun showOriginal() {}
@@ -82,6 +98,7 @@ interface CalmActions {
     fun screenshot() {}
     fun splitScreen() {}
     fun exportScreen(hideText: Boolean) {}
+    fun openSettings() {}
 }
 
 /**
@@ -95,10 +112,19 @@ interface CalmActions {
 fun CalmScreen(session: Session) {
     val projection by session.state.collectAsState()
     val notice by session.notice.collectAsState()
+    val searchQuery by session.searchQuery.collectAsState()
+    val searchCommand by session.searchCommand.collectAsState()
     val model = projection.model
     var optionsOpen by remember { mutableStateOf(false) }
     var limit by remember(session.app.packageName, model?.signature) {
         mutableStateOf(FeedLimit.initial(session.app.packageName))
+    }
+    val commandText = when (val cmd = searchCommand) {
+        is QuickAction.Todo -> cmd.describe(TodoFormat.today())
+        is QuickAction.Note -> cmd.describe()
+        is QuickAction.Read -> cmd.describe()
+        is QuickAction.Assistant -> cmd.describe()
+        null -> null
     }
     BackHandler(enabled = optionsOpen) { optionsOpen = false }
 
@@ -110,6 +136,9 @@ fun CalmScreen(session: Session) {
             notice = notice,
             limit = limit,
             optionsOpen = optionsOpen,
+            searchMode = session.searchMode,
+            searchQuery = searchQuery,
+            searchCommand = commandText,
         ),
         actions = object : CalmActions {
             override fun back() = if (optionsOpen) optionsOpen = false else session.back()
@@ -119,6 +148,12 @@ fun CalmScreen(session: Session) {
             override fun press(block: Block, long: Boolean) = session.press(block, long)
             override fun pressAction(handle: Int) = session.pressAction(handle)
             override fun setText(fieldKey: String, text: String) = session.setText(fieldKey, text)
+            override fun searchQuery(text: String) = session.onSearchQueryChanged(text)
+            override fun submitSearch() = session.submitSearch()
+            override fun runSearchCommand() = session.runSearchCommand()
+            override fun voice() = session.launchVoice()
+            override fun lens() = session.launchLens()
+            override fun isRecentlyEdited(): Boolean = session.isRecentlyEdited()
             override fun loadMore() = session.loadMore(true)
             override fun showMore() { limit = (limit ?: 0) + FeedLimit.STEP }
             override fun showOriginal() = session.showOriginal()
@@ -126,6 +161,7 @@ fun CalmScreen(session: Session) {
             override fun screenshot() = session.screenshot()
             override fun splitScreen() = session.splitScreen()
             override fun exportScreen(hideText: Boolean) = session.exportScreen(hideText)
+            override fun openSettings() = session.openSettings()
         },
         modifier = Modifier.statusBarsPadding().navigationBarsPadding(),
     )
@@ -134,14 +170,16 @@ fun CalmScreen(session: Session) {
 @Composable
 fun CalmContent(ui: CalmUi, actions: CalmActions, modifier: Modifier = Modifier) {
     val model = ui.model
-    val title = model?.title?.takeIf { it.isNotBlank() } ?: ui.appLabel
+    val title = if (ui.searchMode) "Search" else model?.title?.takeIf { it.isNotBlank() } ?: ui.appLabel
     val allOptions = model?.options.orEmpty()
     val tabOptions = allOptions.filter { it.key.startsWith("tab.") }
     val appOptions = allOptions.filterNot { it.key.startsWith("tab.") }
-    val footerFields = model?.footer.orEmpty().filterIsInstance<FieldBlock>()
+    val footerFields = if (ui.searchMode) emptyList() else model?.footer.orEmpty().filterIsInstance<FieldBlock>()
     val hasComposer = footerFields.isNotEmpty()
     val footerRest = model?.footer.orEmpty().filterNot { it is FieldBlock }
-    val showBottomTabs = !hasComposer && tabOptions.size in 2..5
+    val headerRows = if (ui.searchMode) model?.header.orEmpty().filterNot { it is FieldBlock } else model?.header.orEmpty()
+    val bodyItems = if (ui.searchMode) ui.items.filterNot { it is FieldBlock } else ui.items
+    val showBottomTabs = !ui.searchMode && !hasComposer && tabOptions.size in 2..5
     val barActions = model?.actions.orEmpty()
 
     Column(
@@ -156,6 +194,13 @@ fun CalmContent(ui: CalmUi, actions: CalmActions, modifier: Modifier = Modifier)
             Action("Exit", actions::exit, color = Calm.Quiet, align = Alignment.Center)
         }
         Rule()
+        if (ui.searchMode && !ui.optionsOpen) {
+            SearchPill(ui.searchQuery, actions)
+            ui.searchCommand?.let { cmd ->
+                ListRow(cmd, onClick = actions::runSearchCommand)
+                Rule()
+            }
+        }
         ui.notice?.let { Note(it) }
         if (ui.optionsOpen) {
             OptionsSheet(
@@ -168,13 +213,13 @@ fun CalmContent(ui: CalmUi, actions: CalmActions, modifier: Modifier = Modifier)
         }
         if (model == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Note("Opening ${ui.appLabel}\u2026")
+                Note(if (ui.searchMode) "Connecting to ${ui.appLabel}\u2026" else "Opening ${ui.appLabel}\u2026")
             }
             return@Column
         }
         Body(
-            header = model.header,
-            items = ui.items,
+            header = headerRows,
+            items = bodyItems,
             footer = footerRest,
             canLoadMore = model.list?.canScrollForward == true,
             limit = ui.limit,
@@ -189,13 +234,50 @@ fun CalmContent(ui: CalmUi, actions: CalmActions, modifier: Modifier = Modifier)
                 barActions = barActions,
                 actions = actions,
             )
-        } else if (barActions.isNotEmpty()) {
+        } else if (barActions.isNotEmpty() && !ui.searchMode) {
             Rule()
             ActionBar(barActions, actions)
         }
         if (showBottomTabs) {
             Rule()
             TabBar(tabOptions, actions)
+        }
+    }
+}
+
+@Composable
+private fun SearchPill(query: String, actions: CalmActions) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focused = LocalWindowInfo.current.isWindowFocused
+    var raised by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (focused && !raised) {
+            focus.requestFocus()
+            keyboard?.show()
+            raised = true
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            .border(1.dp, Calm.Line, RoundedCornerShape(50))
+            .padding(start = 20.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Input(
+            query,
+            actions::searchQuery,
+            "Search",
+            Modifier.weight(1f).focusRequester(focus),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { actions.submitSearch() }),
+        )
+        if (query.isNotEmpty()) {
+            Action("Clear", { actions.searchQuery("") }, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
+        } else {
+            Action("Voice", actions::voice, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
+            Action("Lens", actions::lens, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
         }
     }
 }
@@ -263,6 +345,11 @@ private fun OptionsSheet(
             detail = "Clears from clipboard in 2 min",
             color = Calm.Quiet,
             onClick = { actions.closeOptions(); actions.exportScreen(false) },
+        )
+        ListRow(
+            "Calm ports Settings",
+            color = Calm.Quiet,
+            onClick = { actions.closeOptions(); actions.openSettings() },
         )
     }
 }
@@ -417,7 +504,7 @@ private fun CalmTextField(
 ) {
     var value by remember(block.key) { mutableStateOf(block.text) }
     LaunchedEffect(block.text) {
-        if (block.text != value && !block.password) value = block.text
+        if (block.text != value && !block.password && !actions.isRecentlyEdited()) value = block.text
     }
     BasicTextField(
         value = value,

@@ -360,4 +360,106 @@ class SessionPolicyTest {
             ),
         )
     }
+
+    @Test fun keepsPixelDrawerSessionAliveWhileDrawerVisibleAndEndsOnHome() {
+        val launcher = SessionPolicy.PIXEL_LAUNCHER_PACKAGE
+        // Drawer visible -> keep projecting calm overlay.
+        assertEquals(
+            ForegroundAction.ShowCalm,
+            SessionPolicy.decide(
+                targetPackage = launcher,
+                topPackage = launcher,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                allowHomeAsTarget = true,
+                drawerVisible = true,
+            ),
+        )
+        // Drawer dismissed (only home workspace left) -> EndSession.
+        assertEquals(
+            ForegroundAction.EndSession,
+            SessionPolicy.decide(
+                targetPackage = launcher,
+                topPackage = launcher,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                allowHomeAsTarget = true,
+                drawerVisible = false,
+            ),
+        )
+    }
+
+    @Test fun handsOffFromSearchToCalmAppOrGoogleSearchAndEndsForNonCalmApps() {
+        val google = SessionPolicy.GOOGLE_SEARCH_PACKAGE
+        val calmApps = setOf(whatsapp, google)
+
+        // From Google Search -> tapping a calm app hands off directly.
+        assertEquals(
+            ForegroundAction.Handoff,
+            SessionPolicy.decide(
+                targetPackage = google,
+                topPackage = whatsapp,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                calmAppPackages = calmApps,
+            ),
+        )
+        // From Google Search -> tapping a non-calm browser ends session cleanly.
+        assertEquals(
+            ForegroundAction.EndSession,
+            SessionPolicy.decide(
+                targetPackage = google,
+                topPackage = "com.android.chrome",
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                calmAppPackages = calmApps,
+            ),
+        )
+        // From Pixel drawer -> tapping Google Search bar hands off instead of hiding temporarily.
+        assertEquals(
+            ForegroundAction.Handoff,
+            SessionPolicy.decide(
+                targetPackage = SessionPolicy.PIXEL_LAUNCHER_PACKAGE,
+                topPackage = google,
+                ownPackage = own,
+                homePackages = homes,
+                seenTarget = true,
+                isProjecting = true,
+                isSplitScreen = false,
+                hasBlockingSystemWindow = false,
+                isSafetyBlocked = false,
+                allowHomeAsTarget = true,
+                drawerVisible = true,
+                calmAppPackages = calmApps,
+            ),
+        )
+    }
+
+    @Test fun detectsInAppBrowserLensAndVoiceSoOverlayStepsAside() {
+        assertTrue(SessionPolicy.isInAppBrowserOrMedia("org.chromium.chrome.browser.customtabs.CustomTabActivity"))
+        assertTrue(SessionPolicy.isInAppBrowserOrMedia("com.google.android.apps.search.lens.LensActivity"))
+        assertTrue(SessionPolicy.isInAppBrowserOrMedia("com.google.android.apps.search.voice.VoiceSearchActivity"))
+        assertTrue(SessionPolicy.isInAppBrowserOrMedia("android.widget.FrameLayout", setOf("url_bar")))
+        assertFalse(SessionPolicy.isInAppBrowserOrMedia("com.google.android.googlequicksearchbox.SearchActivity", setOf("search_box", "results_list")))
+    }
 }

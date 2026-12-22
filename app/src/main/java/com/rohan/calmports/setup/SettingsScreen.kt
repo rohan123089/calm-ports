@@ -34,6 +34,10 @@ fun SettingsContent(
     pixelHomeOn: Boolean = false,
     defaultIsCalm: Boolean = false,
     onPixelHome: () -> Unit = {},
+    overlaySearchOn: Boolean = false,
+    widgetBound: Boolean = false,
+    onOverlaySearch: () -> Unit = {},
+    onBindWidget: () -> Unit = {},
     kulaConnected: Boolean = false,
     onDisconnectKula: () -> Unit = {},
 ) {
@@ -65,6 +69,22 @@ fun SettingsContent(
             onSwipe,
             enabled = accessibilityOn,
             detail = if (accessibilityOn) "Pixel launcher only" else "Needs Accessibility switched on",
+        )
+        CheckRow(
+            "Overlay Google / Pixel search",
+            overlaySearchOn,
+            onOverlaySearch,
+            enabled = accessibilityOn,
+            detail = when {
+                !accessibilityOn -> "Needs Accessibility switched on"
+                widgetBound -> "Calm look over bound Google Search widget & Pixel drawer"
+                else -> "Calm look over Global Search fallback & Pixel drawer"
+            },
+        )
+        ListRow(
+            "Google Search widget",
+            detail = if (widgetBound) "Bound \u00B7 tap to re-bind or clear" else "Not bound \u00B7 tap to bind for exact widget engine",
+            onClick = onBindWidget,
         )
     }
 }
