@@ -152,6 +152,22 @@ object InboxLogic {
         }
     }
 
+    private val LINK = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+
+    /**
+     * One line naming a row, for To read or a calendar event: the sender, then the first line of their
+     * newest message (for mail that is the subject).
+     */
+    fun headline(thread: InboxThread): String {
+        if (thread.items.all { it.kind == SourceKind.Call }) return "Call back ${thread.who}"
+        val newest = thread.items.firstOrNull { it.lines.isNotEmpty() }?.lines?.last()
+        val first = newest?.lineSequence()?.map { LINK.replace(it, "").trim().trimEnd(':').trim() }?.firstOrNull { it.isNotEmpty() } ?: return thread.who
+        return "${thread.who}: " + if (first.length > 80) first.take(79).trimEnd() + "\u2026" else first
+    }
+
+    /** What goes in a new event's notes, so the date and place are there while you fill it in. */
+    fun eventNotes(thread: InboxThread): String = thread.items.flatMap { it.lines }.joinToString("\n")
+
     /** The number on Home: people still waiting, not counting what is quiet, put off or already gone. */
     fun waiting(items: List<InboxItem>, sorting: Sorting, now: Long): Int =
         organize(items.filter { !it.gone }, sorting, Group.All, now).count { !it.section.folds }

@@ -185,8 +185,13 @@ object CalendarApp {
             .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, item.endMs),
     )
 
-    fun newEvent(ctx: Context): Boolean =
-        start(ctx, Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI))
+    /** Opens the calendar app's new-event screen, filled in as far as given. You pick the time and save it there. */
+    fun newEvent(ctx: Context, title: String = "", notes: String = ""): Boolean {
+        val intent = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+        if (title.isNotEmpty()) intent.putExtra(CalendarContract.Events.TITLE, title)
+        if (notes.isNotEmpty()) intent.putExtra(CalendarContract.Events.DESCRIPTION, notes)
+        return start(ctx, intent)
+    }
 
     fun open(ctx: Context, atMs: Long = System.currentTimeMillis()): Boolean = start(
         ctx,
