@@ -49,7 +49,14 @@ fun Header(title: String, onBack: (() -> Unit)? = null, actions: @Composable Row
         horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (onBack != null) Action("Back", onBack, color = Calm.Quiet)
-        Text(title, style = Type.Title, color = Calm.Text, maxLines = 1, modifier = Modifier.weight(1f))
+        Text(
+            title,
+            style = Type.Title,
+            color = Calm.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         actions()
     }
 }
@@ -65,13 +72,14 @@ fun Action(
     style: TextStyle = Type.Row,
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
+    align: Alignment = Alignment.CenterStart,
 ) {
     Box(
         modifier.heightIn(min = Space.Touch).widthIn(min = Space.Touch)
             .combinedClickable(enabled = enabled, role = Role.Button, onLongClick = onLongClick, onClick = onClick),
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = align,
     ) {
-        Text(label, style = style, color = if (enabled) color else Calm.Quiet, maxLines = 1)
+        Text(label, style = style, color = if (enabled) color else Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -145,7 +153,7 @@ fun CheckRow(label: String, on: Boolean, onToggle: () -> Unit, enabled: Boolean 
         leading = { CheckBox(on, enabled) },
     )
 
-/** A text field with a hint and no box. */
+/** A text field with a hint and an optional quiet underline. */
 @Composable
 fun Input(
     value: String,
@@ -154,24 +162,28 @@ fun Input(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     singleLine: Boolean = true,
+    underline: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        enabled = enabled,
-        singleLine = singleLine,
-        textStyle = Type.Row.copy(color = if (enabled) Calm.Text else Calm.Quiet),
-        cursorBrush = SolidColor(Calm.Text),
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        modifier = modifier.fillMaxWidth().heightIn(min = Space.Touch),
-        decorationBox = { inner ->
-            Box(Modifier.padding(vertical = 12.dp)) {
-                if (value.isEmpty()) Text(hint, style = Type.Row, color = Calm.Quiet, maxLines = 1)
-                inner()
-            }
-        },
-    )
+    Column(modifier.fillMaxWidth()) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = enabled,
+            singleLine = singleLine,
+            textStyle = Type.Row.copy(color = if (enabled) Calm.Text else Calm.Quiet),
+            cursorBrush = SolidColor(Calm.Text),
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            modifier = Modifier.fillMaxWidth().heightIn(min = Space.Touch),
+            decorationBox = { inner ->
+                Box(Modifier.padding(vertical = 12.dp)) {
+                    if (value.isEmpty()) Text(hint, style = Type.Row, color = Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    inner()
+                }
+            },
+        )
+        if (underline) Rule()
+    }
 }

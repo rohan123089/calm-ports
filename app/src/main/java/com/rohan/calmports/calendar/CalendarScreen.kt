@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.CalendarContract
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,7 @@ import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -106,7 +108,16 @@ fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(day.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()), style = Type.Label, color = Calm.Quiet)
-                            Text(day.dayOfMonth.toString(), style = Type.Row, color = if (offset == 0 || at != null) Calm.Text else Calm.Quiet)
+                            Box(
+                                Modifier
+                                    .padding(vertical = 2.dp)
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .then(if (offset == 0) Modifier.border(1.dp, Calm.Text, CircleShape) else Modifier),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(day.dayOfMonth.toString(), style = Type.Row, color = if (offset == 0 || at != null) Calm.Text else Calm.Quiet)
+                            }
                             Box(Modifier.size(4.dp).clip(CircleShape).background(if (at != null) Calm.Text else Color.Transparent))
                         }
                     }
@@ -140,7 +151,11 @@ fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
 @Composable
 private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActions, move: () -> Unit) {
     val isEvent = item.kind == Kind.Event
+    val overdueDay = if (overdue && item.day.isNotEmpty()) {
+        runCatching { LocalDate.parse(item.day).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())) }.getOrNull()
+    } else null
     val detail = listOfNotNull(
+        overdueDay?.let { "due $it" },
         if (isEvent) item.endTime.ifEmpty { null }?.let { "until $it" } else item.time.ifEmpty { null },
         item.location.ifEmpty { null },
     ).joinToString("  ·  ")

@@ -231,9 +231,12 @@ fun InboxContent(ui: InboxUi, actions: InboxActions) {
     val sections = ui.threads.groupBy { it.section }
     Screen {
         Header("Inbox") { Action("To read", actions::toRead, color = Calm.Quiet) }
-        Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.Side),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             Group.values().forEach { g ->
-                Action(g.name, { actions.group(g) }, color = if (g == ui.group) Calm.Text else Calm.Quiet)
+                Action(g.name, { actions.group(g) }, color = if (g == ui.group) Calm.Text else Calm.Quiet, align = Alignment.Center)
             }
         }
         Rule()
@@ -249,6 +252,7 @@ fun InboxContent(ui: InboxUi, actions: InboxActions) {
                 val shown = !section.folds || section in ui.unfolded
                 item(key = "section|${section.name}") {
                     if (section.folds) {
+                        Rule()
                         ListRow(
                             "${section.title} (${list.size})",
                             color = Calm.Quiet,
@@ -301,36 +305,44 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
             onClick = { actions.expand(if (open) null else thread.id) },
         )
         if (!open) return@Column
-        thread.items.flatMap { it.lines }.forEach { line ->
-            Text(line, style = Type.Row, color = Calm.Text, modifier = Modifier.padding(horizontal = Space.Side, vertical = 4.dp))
-        }
-        if (thread.items.all { it.gone }) Note("The notification is gone. Open the app to read it.")
-        val written = thread.items.filter { it.kind != SourceKind.Call && !it.gone }
-        val replyTo = written.firstOrNull { actions.canReply(it) }
-        if (replyTo != null) {
-            var text by remember(thread.id) { mutableStateOf("") }
-            var status by remember(thread.id) { mutableStateOf("") }
-            Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Input(text, { text = it }, "Reply on ${label(replyTo)}", Modifier.weight(1f), singleLine = false)
-                Action("Send", {
-                    val (message, sent) = actions.reply(replyTo, text)
-                    status = message
-                    if (sent) text = ""
-                })
+        Column(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)) {
+            thread.items.flatMap { it.lines }.forEach { line ->
+                Text(line, style = Type.Row, color = Calm.Text, modifier = Modifier.padding(horizontal = Space.Side, vertical = 4.dp))
             }
-            if (status.isNotEmpty()) Note(status)
-        } else if (written.isNotEmpty()) {
-            Note("No quick reply for this one.")
-        }
-        thread.links.forEach { url ->
-            Action(
-                "Read later: ${ReadList.shortUrl(url)}", { actions.saveLink(url) },
-                Modifier.padding(horizontal = Space.Side), style = Type.Detail,
-            )
+            if (thread.items.all { it.gone }) Note("The notification is gone. Open the app to read it.")
+            val written = thread.items.filter { it.kind != SourceKind.Call && !it.gone }
+            val replyTo = written.firstOrNull { actions.canReply(it) }
+            if (replyTo != null) {
+                var text by remember(thread.id) { mutableStateOf("") }
+                var status by remember(thread.id) { mutableStateOf("") }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Input(text, { text = it }, "Reply on ${label(replyTo)}", Modifier.weight(1f), singleLine = false, underline = true)
+                    Action("Send", {
+                        val (message, sent) = actions.reply(replyTo, text)
+                        status = message
+                        if (sent) text = ""
+                    }, align = Alignment.Center)
+                }
+                if (status.isNotEmpty()) Note(status)
+            } else if (written.isNotEmpty()) {
+                Note("No quick reply for this one.")
+            }
+            thread.links.forEach { url ->
+                Action(
+                    "Read later: ${ReadList.shortUrl(url)}", { actions.saveLink(url) },
+                    Modifier.padding(horizontal = Space.Side), style = Type.Detail,
+                )
+            }
         }
         val rows = Modifier.fillMaxWidth().padding(horizontal = Space.Side)
-        val gap = Arrangement.spacedBy(24.dp)
+        val gap = Arrangement.spacedBy(20.dp)
         var choosingLater by remember(thread.id) { mutableStateOf(false) }
+        Rule()
+        // Primary actions: short words so they fit cleanly on one row without orphan wraps.
         FlowRow(rows, horizontalArrangement = gap) {
             val ways = thread.items.distinctBy { if (it.kind == SourceKind.Call) "call" else it.packageName }
             ways.forEach { item ->
@@ -342,21 +354,25 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
                 Action(word, { actions.open(item) })
             }
             Action(if (flagged) "Unflag" else "Flag", { actions.flag(thread) })
-            Action("Clear", { actions.clear(listOf(thread)) })
-            Action("Add to To read", { actions.addToRead(thread) })
-            Action("Add to calendar", { actions.addToCalendar(thread) })
-            Action("Save to Kula", { actions.saveToKula(thread) })
             if (thread.section == Section.Later) {
                 Action("Bring back", { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil - key)) })
             } else {
                 Action("Later", { choosingLater = !choosingLater })
             }
+            Action("Clear", { actions.clear(listOf(thread)) })
         }
         if (choosingLater && thread.section != Section.Later) FlowRow(rows, horizontalArrangement = gap) {
             InboxLogic.snoozes(ui.now).forEach { snooze ->
-                Action(snooze.label, { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil + (key to snooze.until))) })
+                Action(snooze.label, { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil + (key to snooze.until))) }, style = Type.Detail)
             }
         }
+        // Secondary actions: saving elsewhere.
+        FlowRow(rows, horizontalArrangement = gap) {
+            Action("To read", { actions.addToRead(thread) }, color = Calm.Quiet, style = Type.Detail)
+            Action("Calendar", { actions.addToCalendar(thread) }, color = Calm.Quiet, style = Type.Detail)
+            Action("Save to Kula", { actions.saveToKula(thread) }, color = Calm.Quiet, style = Type.Detail)
+        }
+        // Sorting & group tags: compact labels so all four sit on one balanced line.
         FlowRow(rows, horizontalArrangement = gap) {
             val important = key in sorting.important
             val quiet = key in sorting.quiet
@@ -368,12 +384,12 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
                 sorting.copy(important = if (important) sorting.important - key else sorting.important + key, quiet = sorting.quiet - key),
             )
             choice(
-                if (quiet) "Quiet \u2713" else "Make quiet", quiet,
+                if (quiet) "Quiet \u2713" else "Quiet", quiet,
                 sorting.copy(quiet = if (quiet) sorting.quiet - key else sorting.quiet + key, important = sorting.important - key),
             )
             listOf(Group.Work, Group.Personal).forEach { g ->
                 choice(
-                    if (g == group) "In ${g.name}" else "Add to ${g.name}", g == group,
+                    if (g == group) "${g.name} \u2713" else g.name, g == group,
                     sorting.copy(groups = if (g == group) sorting.groups - key else sorting.groups + (key to g)),
                 )
             }

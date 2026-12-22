@@ -136,7 +136,10 @@ class OverlayHost(private val context: Context, private val session: Session) :
         removePill()
     }
 
-    /** Focusable only while there are fields to type in; shortened above a visible soft keyboard. */
+    /**
+     * Focusable only while there are fields to type in; shortened above a visible soft keyboard.
+     * [com.rohan.calmports.ui.CalmScreen] relies on this and does not apply `imePadding()`.
+     */
     fun update(focusable: Boolean, imeHeight: Int) {
         val p = params ?: return
         val ime = if (focusable) imeHeight else 0

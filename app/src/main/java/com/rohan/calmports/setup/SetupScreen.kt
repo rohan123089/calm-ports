@@ -7,14 +7,21 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import com.rohan.calmports.HomeMode
 import com.rohan.calmports.calendar.CalendarReader
@@ -29,6 +36,8 @@ import com.rohan.calmports.ui.ListRow
 import com.rohan.calmports.ui.Note
 import com.rohan.calmports.ui.Rule
 import com.rohan.calmports.ui.Screen
+import com.rohan.calmports.ui.Space
+import com.rohan.calmports.ui.Type
 import com.rohan.calmports.vault.Vault
 
 enum class Step(val title: String, val what: String) {
@@ -94,19 +103,34 @@ fun SetupContent(done: Set<Step>, onDone: () -> Unit, onAppInfo: () -> Unit = {}
         Header("Setup") { Action("Done", onDone) }
         Rule()
         LazyColumn(Modifier.fillMaxSize()) {
-            item { Note("Turn on what you want. Everything here can be changed later in Settings.") }
+            item {
+                Note(
+                    "Turn on what you want. Everything here can be changed later in Settings.",
+                    Modifier.padding(top = 12.dp, bottom = 4.dp),
+                )
+            }
             items(Step.values().toList()) { step ->
                 val on = step in done
                 ListRow(step.title, detail = step.what, trailing = if (on) "On" else "Off", onClick = { onStep(step) })
                 if (step == Step.Accessibility && !on) {
-                    ListRow(
-                        "Greyed out?",
-                        detail = "Open App info, tap the three-dot menu, choose Allow restricted settings.",
+                    Text(
+                        "Greyed out? Open App info, tap the three-dot menu, choose Allow restricted settings.",
+                        style = Type.Detail,
                         color = Calm.Quiet,
-                        onClick = onAppInfo,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onAppInfo)
+                            .padding(start = Space.Side + 12.dp, end = Space.Side, bottom = 10.dp),
                     )
                 }
-                if (step == Step.Grayscale && !on) Note(GrayscaleController.ADB_COMMAND)
+                if (step == Step.Grayscale && !on) {
+                    Text(
+                        GrayscaleController.ADB_COMMAND,
+                        style = Type.Label.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
+                        color = Calm.Quiet,
+                        modifier = Modifier.padding(start = Space.Side + 12.dp, end = Space.Side, bottom = 16.dp),
+                    )
+                }
             }
         }
     }

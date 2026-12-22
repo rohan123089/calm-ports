@@ -73,6 +73,7 @@ fun ModesScreen(onClose: () -> Unit) {
             SectionLabel("Now: ${current?.name ?: "no mode"}")
             CheckRow("Follow the schedule", override == null, { saveOverride(null) }, enabled = editable)
             modes.forEach { m -> CheckRow("Use ${m.name} now", override == m.id, { saveOverride(m.id) }, enabled = editable) }
+            Rule()
 
             SectionLabel("Modes")
             modes.forEach { m ->
@@ -84,6 +85,7 @@ fun ModesScreen(onClose: () -> Unit) {
                 )
                 ListRow(m.name, detail = parts.joinToString("  ·  "), onClick = { openMode = m.id })
             }
+            Rule()
 
             SectionLabel("Daily windows")
             for (i in 0 until Schedule.MAX_WINDOWS) {
@@ -93,6 +95,7 @@ fun ModesScreen(onClose: () -> Unit) {
                 val label = w?.let { "${Modes.format(it.startMinute)} to ${Modes.format(it.endMinute)}" } ?: "Add a window"
                 ListRow(label, detail = w?.let { x -> modes.firstOrNull { it.id == x.modeId }?.name }, onClick = { openWindow = i })
             }
+            Rule()
 
             SectionLabel("Seal")
             Note(
@@ -102,7 +105,7 @@ fun ModesScreen(onClose: () -> Unit) {
             )
             if (!seal.sealed) ListRow("Seal the rules", onClick = { saveSeal(policy.seal(seal)) })
             else if (editable) ListRow("Unseal", onClick = { saveSeal(policy.unseal(seal)) })
-            if (!policy.passActive(seal) && policy.passesLeft(seal) > 0) {
+            if (seal.sealed && !policy.passActive(seal) && policy.passesLeft(seal) > 0) {
                 ListRow(
                     "Use an emergency pass",
                     detail = "${policy.passesLeft(seal)} of ${SealPolicy.PASSES_PER_MONTH} left this month, ${SealPolicy.PASS_MINUTES} minutes each",
@@ -110,6 +113,7 @@ fun ModesScreen(onClose: () -> Unit) {
                 )
             }
             Note("Sealing only works inside this app. Calls, messages, Settings and safety apps are never blocked, and you can still uninstall.")
+            Rule()
 
             SectionLabel("Grayscale")
             if (GrayscaleController.canWrite(ctx)) Note("Permission granted. Grayscale follows the current mode.")
@@ -142,9 +146,9 @@ private fun WindowPage(
         Header("Window ${index + 1}", onBack = onBack)
         Rule()
         SectionLabel("Start (HH:MM)")
-        Input(start, { start = it; commit() }, "09:00", Modifier.padding(horizontal = Space.Side), enabled = editable)
+        Input(start, { start = it; commit() }, "09:00", Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
         SectionLabel("End (HH:MM)")
-        Input(end, { end = it; commit() }, "17:00", Modifier.padding(horizontal = Space.Side), enabled = editable)
+        Input(end, { end = it; commit() }, "17:00", Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
         SectionLabel("Mode")
         modes.forEach { m -> CheckRow(m.name, modeId == m.id, { modeId = m.id; commit() }, enabled = editable) }
         Note("Saved once both times and a mode are filled in.")
@@ -178,11 +182,11 @@ private fun ModePage(m: Mode, editable: Boolean, onBack: () -> Unit, onChange: (
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             if (!editable) Note("Sealed: editing is locked.")
             SectionLabel("Name")
-            Input(name, { name = it; if (it.isNotBlank()) onChange(m.copy(name = it)) }, m.name, Modifier.padding(horizontal = Space.Side), enabled = editable)
+            Input(name, { name = it; if (it.isNotBlank()) onChange(m.copy(name = it)) }, m.name, Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
             SectionLabel("Daily screen-time cap, minutes")
-            Input(cap, { cap = it; onChange(m.copy(capMinutes = it.toIntOrNull()?.coerceIn(0, 1440) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), enabled = editable)
+            Input(cap, { cap = it; onChange(m.copy(capMinutes = it.toIntOrNull()?.coerceIn(0, 1440) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
             SectionLabel("Pause before opening, seconds")
-            Input(delaySec, { delaySec = it; onChange(m.copy(delaySeconds = it.toIntOrNull()?.coerceIn(0, 120) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), enabled = editable)
+            Input(delaySec, { delaySec = it; onChange(m.copy(delaySeconds = it.toIntOrNull()?.coerceIn(0, 120) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
             SectionLabel("Apps")
             ListRow("Apps shown", trailing = if (m.packages.isEmpty()) "All" else "${m.packages.size}", enabled = editable, onClick = { picking = 1 })
             ListRow("Apps that get the pause", trailing = "${m.delayPackages.size}", enabled = editable, onClick = { picking = 2 })

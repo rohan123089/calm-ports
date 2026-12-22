@@ -105,8 +105,12 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                     else if (ui.query.isNotBlank()) shown.firstOrNull()?.let(actions::open) ?: actions.web()
                 }),
             )
-            Action("Voice", actions::voice, color = Calm.Quiet, style = Type.Detail)
-            Action("Lens", actions::lens, color = Calm.Quiet, style = Type.Detail)
+            if (ui.query.isNotEmpty()) {
+                Action("Clear", { actions.query("") }, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
+            } else {
+                Action("Voice", actions::voice, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
+                Action("Lens", actions::lens, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
+            }
         }
         if (ui.notice.isNotEmpty()) Note(ui.notice)
         LazyColumn(Modifier.fillMaxSize()) {
@@ -114,9 +118,12 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             items(shown, key = { it.packageName }) { app ->
                 val calm = app.packageName in ui.calm
                 val onHome = app.packageName in ui.favorites
+                val tags = listOfNotNull(if (onHome) "home" else null, if (calm) "calm" else null)
+                    .joinToString(" \u00B7 ")
+                    .ifEmpty { null }
                 ListRow(
                     app.label,
-                    trailing = if (calm) "calm" else null,
+                    trailing = tags,
                     onClick = { actions.open(app) },
                     onLongClick = { expanded = if (expanded == app.packageName) null else app.packageName },
                 )

@@ -27,7 +27,15 @@ import com.rohan.calmports.inbox.Sorting
 import com.rohan.calmports.modes.ModesScreen
 import com.rohan.calmports.notify.Signal
 import com.rohan.calmports.notify.SourceKind
+import com.rohan.calmports.ports.FeedLimit
 import com.rohan.calmports.ports.PortedApp
+import com.rohan.calmports.reader.interpret.ActionSpec
+import com.rohan.calmports.reader.interpret.FieldBlock
+import com.rohan.calmports.reader.interpret.ItemBlock
+import com.rohan.calmports.reader.interpret.ListRegion
+import com.rohan.calmports.reader.interpret.ScreenModel
+import com.rohan.calmports.reader.interpret.TextBlock
+import com.rohan.calmports.reader.interpret.Tone
 import com.rohan.calmports.setup.CalmAppsContent
 import com.rohan.calmports.setup.CalmOffContent
 import com.rohan.calmports.setup.SetupContent
@@ -122,4 +130,101 @@ class ScreenshotTest {
     @Test fun calmApps() = shoot("calm-apps") { CalmAppsContent(apps, setOf("whatsapp"), onBack = {}) {} }
 
     @Test fun modes() = shoot("modes") { ModesScreen(onClose = {}) }
+
+    private val whatsappListItems = listOf(
+        ItemBlock("wa1", "Priya Patel", "Are we still on for 6? · 14:10", click = 1, selected = true, inList = true),
+        ItemBlock("wa2", "Family group", "Mum: bringing soup tonight · 12:45 · 3", click = 2, inList = true),
+        ItemBlock("wa3", "Dr. Shah", "See you Thursday morning · Yesterday", click = 3, inList = true),
+        ItemBlock("wa4", "Alex Rivera", "Sent a photo · Tue", click = 4, inList = true),
+    )
+
+    private val whatsappTabs = listOf(
+        ActionSpec("tab.Chats", "Chats", 10, Tone.Primary, selected = true),
+        ActionSpec("tab.Updates", "Updates", 11, Tone.Muted),
+        ActionSpec("tab.Communities", "Communities", 12, Tone.Muted),
+        ActionSpec("tab.Calls", "Calls", 13, Tone.Muted),
+    )
+
+    private val whatsappToolbar = listOf(
+        ActionSpec("tb.search", "Search", 20, Tone.Muted),
+        ActionSpec("tb.camera", "Camera", 21, Tone.Muted),
+        ActionSpec("tb.menu", "Menu", 22, Tone.Muted),
+    )
+
+    @Test fun calmWhatsappList() = shoot("calm-whatsapp-list") {
+        val model = ScreenModel(
+            packageName = "com.whatsapp",
+            title = "WhatsApp",
+            header = emptyList(),
+            items = whatsappListItems,
+            footer = emptyList(),
+            list = ListRegion(100, canScrollForward = true, canScrollBackward = false),
+            actions = listOf(ActionSpec("fab.new", "New chat", 30, Tone.Primary)),
+            options = whatsappToolbar + whatsappTabs,
+            signature = "com.whatsapp|Home|WhatsApp",
+        )
+        CalmContent(CalmUi("WhatsApp", model, whatsappListItems), object : CalmActions {})
+    }
+
+    @Test fun calmWhatsappChat() = shoot("calm-whatsapp-chat") {
+        val messages = listOf(
+            TextBlock("m1", "Hey! Still good for dinner tonight?", detail = "14:04", inList = true),
+            TextBlock("m2", "Yes, 6pm works great. Should I bring anything?", detail = "14:06", inList = true),
+            TextBlock("m3", "Just yourself — here is the menu link.", detail = "14:10", inList = true),
+        )
+        val composer = listOf(FieldBlock("f.msg", 40, "", "Message"))
+        val model = ScreenModel(
+            packageName = "com.whatsapp",
+            title = "Priya Patel with a very long display name",
+            header = emptyList(),
+            items = messages,
+            footer = composer,
+            list = ListRegion(101, canScrollForward = false, canScrollBackward = true),
+            actions = listOf(ActionSpec("btn.send", "Send", 41, Tone.Secondary)),
+            options = listOf(
+                ActionSpec("tb.call", "Voice call", 42, Tone.Muted),
+                ActionSpec("tb.video", "Video call", 43, Tone.Muted),
+                ActionSpec("tb.attach", "Attach", 44, Tone.Muted),
+            ),
+            signature = "com.whatsapp|Chat|Priya",
+        )
+        CalmContent(CalmUi("WhatsApp", model, messages), object : CalmActions {})
+    }
+
+    @Test fun calmMoreMenu() = shoot("calm-more-menu") {
+        val model = ScreenModel(
+            packageName = "com.whatsapp",
+            title = "WhatsApp",
+            header = emptyList(),
+            items = whatsappListItems,
+            footer = emptyList(),
+            list = null,
+            actions = emptyList(),
+            options = whatsappToolbar + whatsappTabs,
+            signature = "com.whatsapp|Home|WhatsApp",
+        )
+        CalmContent(CalmUi("WhatsApp", model, whatsappListItems, optionsOpen = true), object : CalmActions {})
+    }
+
+    @Test fun calmYoutubeLimit() = shoot("calm-youtube-limit") {
+        val vids = (1..4).map {
+            ItemBlock("v$it", "Calm video $it about craft and cooking", "Channel $it · 12 min", click = it, inList = true)
+        }
+        val model = ScreenModel(
+            packageName = "com.google.android.youtube",
+            title = "YouTube",
+            header = emptyList(),
+            items = vids,
+            footer = emptyList(),
+            list = ListRegion(102, canScrollForward = true, canScrollBackward = false),
+            actions = emptyList(),
+            options = listOf(
+                ActionSpec("tab.Home", "Home", 50, Tone.Primary, selected = true),
+                ActionSpec("tab.Subs", "Subscriptions", 51, Tone.Muted),
+                ActionSpec("tab.You", "You", 52, Tone.Muted),
+            ),
+            signature = "com.google.android.youtube|Home|YouTube",
+        )
+        CalmContent(CalmUi("YouTube", model, vids, limit = 3), object : CalmActions {})
+    }
 }

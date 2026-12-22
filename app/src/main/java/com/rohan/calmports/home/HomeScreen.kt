@@ -28,6 +28,7 @@ import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.ListRow
+import com.rohan.calmports.ui.Rule
 import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
@@ -77,8 +78,9 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
         },
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-            // A short screen keeps all your apps and shows only the very next thing.
+            // A short screen keeps all your apps and shows only the very next thing, plus how many more wait.
             val next = if (maxHeight < ROOMY) ui.next.take(1) else ui.next
+            val hiddenNext = ui.next.size - next.size
             Column(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(start = Space.Side, end = Space.Side, top = 16.dp)) {
                     Action(ui.now.format(DateTimeFormatter.ofPattern("HH:mm")), actions::clock, style = Type.Clock)
@@ -91,11 +93,15 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                     }
                     ui.dots?.let { DotBar(it, ui.now.hour) }
                 }
-                if (ui.needsSetup) ListRow("Finish setup", color = Calm.Quiet, onClick = actions::setup)
+                if (ui.needsSetup) {
+                    ListRow("Finish setup", trailing = "Set up", color = Calm.Text, onClick = actions::setup)
+                    Rule()
+                }
                 Column(Modifier.padding(bottom = if (next.isEmpty()) 0.dp else 12.dp)) {
-                    next.forEach { (label, item) ->
+                    next.forEachIndexed { idx, (label, item) ->
                         val whenText = if (label == "Today") item.time.ifEmpty { "Today" } else label
-                        ListRow(item.title, titleLines = 1, onClick = actions::calendar) {
+                        val more = if (idx == next.lastIndex && hiddenNext > 0) "+$hiddenNext more" else null
+                        ListRow(item.title, trailing = more, titleLines = 1, onClick = actions::calendar) {
                             Text(whenText, style = Type.Detail, color = Calm.Quiet, maxLines = 1, modifier = Modifier.width(68.dp))
                         }
                     }
@@ -103,21 +109,26 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                 ui.favorites.forEach { app -> ListRow(app.label, titleLines = 1, onClick = { actions.open(app) }) }
             }
         }
+        Rule()
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Space.Side),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Action("Capture", { actions.capture(false) }, color = Calm.Quiet, onLongClick = { actions.capture(true) })
-            Action(if (ui.unread > 0) "To read ${ui.unread}" else "To read", actions::toRead, color = Calm.Quiet)
+            Action(
+                if (ui.unread > 0) "To read ${ui.unread}" else "To read",
+                actions::toRead,
+                color = if (ui.unread > 0) Calm.Text else Calm.Quiet,
+            )
         }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Action(if (ui.waiting > 0) "Inbox ${ui.waiting}" else "Inbox", actions::inbox)
-            Action("Calendar", actions::calendar)
-            Action("Apps", actions::apps)
+            Action("Calendar", actions::calendar, align = Alignment.Center)
+            Action("Apps", actions::apps, align = Alignment.CenterEnd)
         }
     }
 }
