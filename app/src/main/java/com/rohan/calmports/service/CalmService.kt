@@ -4,10 +4,16 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import com.rohan.calmports.HomeMode
+import com.rohan.calmports.MainActivity
+import com.rohan.calmports.home.QuickAction
+import com.rohan.calmports.home.SearchWidgetHost
 import com.rohan.calmports.ports.PortedApp
+import com.rohan.calmports.vault.SaveResult
+import com.rohan.calmports.vault.Vault
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class CalmService : AccessibilityService() {
     private var session: Session? = null
+    private var handingOff = false
 
     override fun onServiceConnected() {
         instance = this
@@ -43,23 +50,128 @@ class CalmService : AccessibilityService() {
         _connected.value = false
     }
 
-    fun startSession(app: PortedApp, openAt: (() -> Boolean)? = null) {
+    fun startSession(
+        app: PortedApp,
+        openAt: (() -> Boolean)? = null,
+        alreadyLaunched: Boolean = false,
+        searchMode: Boolean = false,
+        allowHomeAsTarget: Boolean = false,
+        initialQuery: String = "",
+    ) {
         cancelPendingHome()
-        session?.end()
-        val s = Session(this, app, openAt = openAt, onEnded = { ended ->
-            if (session === ended) {
-                session = null
-                _session.value = null
-                listen(false)
-                // If leaving a calm app landed on Pixel Launcher home, the event that brought it up
-                // was consumed by the session; schedule a re-check so Calm ports comes back over it.
-                if (pixelHomeActive(this)) scheduleHomeRedirect()
-            }
-        })
+        val previous = session
+        handingOff = previous != null
+        previous?.end()
+        handingOff = false
+        val s = Session(
+            service = this,
+            app = app,
+            openAt = openAt,
+            alreadyLaunched = alreadyLaunched,
+            searchMode = searchMode,
+            allowHomeAsTarget = allowHomeAsTarget,
+            initialQuery = initialQuery,
+            onHandoff = ::handoffTo,
+            onRunLocalCommand = ::runLocalCommand,
+            onEnded = { ended ->
+                if (session === ended) {
+                    session = null
+                    _session.value = null
+                    if (ended.searchMode && !handingOff) {
+                        val now = System.currentTimeMillis()
+                        searchQuietUntil = now + SEARCH_QUIET_MS
+                        homeQuietUntil = maxOf(homeQuietUntil, now + HOME_QUIET_MS)
+                    }
+                    listen(false)
+                    // If leaving a calm app landed on Pixel Launcher home, the event that brought it up
+                    // was consumed by the session; schedule a re-check so Calm ports comes back over it.
+                    if (!handingOff && pixelHomeActive(this)) scheduleHomeRedirect()
+                }
+            },
+        )
         session = s
         _session.value = app.packageName
         listen(true)
         s.start()
+    }
+
+    /** Launch Calm ports' black-and-white overlay backed by the real Google Search widget engine. */
+    fun startSearchSession(query: String = "") {
+        val searchApp = PortedApp(
+            id = SessionPolicy.GOOGLE_SEARCH_PACKAGE,
+            label = "Google Search",
+            packageName = SessionPolicy.GOOGLE_SEARCH_PACKAGE,
+        )
+        startSession(
+            app = searchApp,
+            openAt = { SearchWidgetHost.triggerSearch(this, query) },
+            searchMode = true,
+            initialQuery = query,
+        )
+    }
+
+    /** Overlay Calm ports' search UI directly on the already-open Pixel Launcher swipe-up drawer. */
+    fun startPixelDrawerSession() {
+        val drawerApp = PortedApp(
+            id = LAUNCHER,
+            label = "Pixel Search",
+            packageName = LAUNCHER,
+        )
+        startSession(
+            app = drawerApp,
+            alreadyLaunched = true,
+            searchMode = true,
+            allowHomeAsTarget = true,
+        )
+    }
+
+    private fun handoffTo(targetPackage: String) {
+        if (targetPackage == SessionPolicy.GOOGLE_SEARCH_PACKAGE) {
+            val searchApp = PortedApp(targetPackage, "Google Search", targetPackage)
+            startSession(
+                app = searchApp,
+                alreadyLaunched = true,
+                searchMode = true,
+            )
+            return
+        }
+        val label = runCatching {
+            val info = packageManager.getApplicationInfo(targetPackage, 0)
+            packageManager.getApplicationLabel(info).toString()
+        }.getOrDefault(targetPackage)
+        startSession(
+            app = PortedApp(targetPackage, label, targetPackage),
+            alreadyLaunched = true,
+        )
+    }
+
+    private fun runLocalCommand(action: QuickAction): String {
+        val vault = Vault(applicationContext)
+        val result = runCatching {
+            when (action) {
+                is QuickAction.Todo -> vault.addTodoLineResult(action.line())
+                is QuickAction.Note -> vault.addCaptureResult(action.text)
+                is QuickAction.Read -> if (vault.addToRead(action.text)) SaveResult.Saved else SaveResult.IoError()
+                is QuickAction.Assistant -> SaveResult.IoError()
+            }
+        }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+        return when (result) {
+            SaveResult.Saved -> "Saved to Kula"
+            SaveResult.NoVault -> "Choose your Kula folder in Setup."
+            SaveResult.PermissionLost -> "Kula folder permission was lost."
+            SaveResult.Conflict -> "That note changed in Kula. Try again."
+            is SaveResult.IoError -> "Could not save to Kula."
+        }
+    }
+
+    fun openSettings() {
+        runCatching {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_SETTINGS, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+        }
     }
 
     fun endSession() {
@@ -182,6 +294,10 @@ class CalmService : AccessibilityService() {
     private fun openSearchFromDrawer(now: Long) {
         if (now < searchQuietUntil) return
         searchQuietUntil = now + SEARCH_QUIET_MS   // never loop
+        if (overlaySearchEnabled(this)) {
+            startPixelDrawerSession()
+            return
+        }
         performGlobalAction(GLOBAL_ACTION_HOME)   // closes the Pixel drawer, so Back from here lands on home
         main.postDelayed({
             runCatching {
@@ -238,6 +354,14 @@ class CalmService : AccessibilityService() {
 
         fun setSwipe(context: Context, on: Boolean) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("swipe", on).apply()
+            instance?.refresh()
+        }
+
+        fun overlaySearchEnabled(context: Context): Boolean =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("overlay_search", false)
+
+        fun setOverlaySearch(context: Context, on: Boolean) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("overlay_search", on).apply()
             instance?.refresh()
         }
 
