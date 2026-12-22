@@ -54,6 +54,8 @@ class OverlayHost(private val context: Context, private val session: Session) :
     private var params: WindowManager.LayoutParams? = null
     private var focusable = false
     private var imeHeight = 0
+    private var insetLeft = 0
+    private var insetRight = 0
 
     /** Physical screen size, which the interpreter measures regions against. */
     val screenSize: Pair<Int, Int>
@@ -140,6 +142,22 @@ class OverlayHost(private val context: Context, private val session: Session) :
         view?.let { runCatching { windowManager.updateViewLayout(it, p) } }
     }
 
+    /**
+     * This window is above bubbles and the notification shade, so it has to move for them: hidden
+     * while [hidden], otherwise narrowed to leave a collapsed bubble's strip uncovered.
+     */
+    fun makeRoom(hidden: Boolean, left: Int, right: Int) {
+        val v = view ?: return
+        val p = params ?: return
+        v.visibility = if (hidden) View.GONE else View.VISIBLE
+        if (left == insetLeft && right == insetRight) return
+        insetLeft = left
+        insetRight = right
+        p.x = left
+        p.width = if (left + right > 0) screenSize.first - left - right else WindowManager.LayoutParams.MATCH_PARENT
+        runCatching { windowManager.updateViewLayout(v, p) }
+    }
+
     /** Back for the calm screen's own layers (the options list). True if one took it. */
     fun consumeBack(): Boolean {
         if (!dispatcher.hasEnabledCallbacks()) return false
@@ -156,6 +174,8 @@ class OverlayHost(private val context: Context, private val session: Session) :
         params = null
         focusable = false
         imeHeight = 0
+        insetLeft = 0
+        insetRight = 0
     }
 
     fun destroy() {
