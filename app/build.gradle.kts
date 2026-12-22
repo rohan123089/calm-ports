@@ -38,7 +38,11 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             // ScreenshotTest writes a picture of each screen to build/screenshots.
-            all { it.systemProperty("roborazzi.test.record", "true") }
+            // Robolectric downloads Android itself at test time; Maven Central refuses some CI runners, so use Google's mirror.
+            all {
+                it.systemProperty("roborazzi.test.record", "true")
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+            }
         }
     }
     compileOptions {
