@@ -42,11 +42,13 @@ class TodoFormatTest {
         assertEquals("2026-12-23", TodoFormat.parseWhen("wed", todayStr))
         assertEquals("2026-12-27", TodoFormat.parseWhen("sunday", todayStr))
 
-        // Month + day rolls year when earlier than todayStr.
+        // Month + day rolls year when earlier than todayStr, and rejects invalid calendar dates.
         assertEquals("2026-12-25", TodoFormat.parseWhen("dec 25", todayStr))
         assertEquals("2026-12-21", TodoFormat.parseWhen("Dec. 21", todayStr))
         assertEquals("2027-01-05", TodoFormat.parseWhen("jan 5", todayStr))
         assertEquals("2027-12-20", TodoFormat.parseWhen("dec 20", todayStr))
+        assertEquals("", TodoFormat.parseWhen("feb 30", todayStr))
+        assertEquals("", TodoFormat.parseWhen("feb 29", todayStr))
     }
 
     @Test

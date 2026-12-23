@@ -128,7 +128,7 @@ class MessageListener : NotificationListenerService() {
 
     private fun parse(sbn: StatusBarNotification, ranking: RankingMap?, sources: Set<String>): Parsed {
         val n = sbn.notification
-        val extras = n.extras
+        val extras = n.extras ?: return Parsed()
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val isVoicemail = sbn.packageName in MessageInbox.dialerSources && MessageInbox.isVoicemail(title, text)

@@ -25,4 +25,11 @@ class FloatingTest {
         assertEquals(Floating.None, of(0, 200, 60, 2200))
         assertEquals(Floating.None, of(400, 900, 560, 1060)) // mid-screen
     }
+
+    @Test
+    fun zeroAndInvertedBoundsAreNone() {
+        assertEquals(Floating.None, Floating.of(0, 0, 0, 0, 0, 0))
+        assertEquals(Floating.None, Floating.of(0, 500, 0, 670, 1080, 2400))
+        assertEquals(Floating.None, Floating.of(200, 500, 100, 670, 1080, 2400))
+    }
 }

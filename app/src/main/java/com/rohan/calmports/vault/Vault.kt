@@ -283,11 +283,21 @@ class Vault(private val app: Context) {
 
     fun readList(): List<ReadEntry> = ReadList.parse(readText(ReadList.PATH))
 
-    /** Drops a link or a line of text into To read. */
-    fun addToRead(text: String, subject: String = ""): Boolean {
-        val line = ReadList.lineFor(text, subject, TodoFormat.today()) ?: return false
-        return changeReadList("add to read") { ReadList.add(it, line) }
+    /** Drops a link or a line of text into To read, returning a structured [SaveResult]. */
+    fun addToReadResult(text: String, subject: String = ""): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        val line = ReadList.lineFor(text, subject, TodoFormat.today())
+            ?: return SaveResult.IoError("Nothing to save")
+        return if (changeReadList("add to read") { ReadList.add(it, line) }) {
+            SaveResult.Saved
+        } else {
+            SaveResult.IoError("Could not update To read")
+        }
     }
+
+    /** Drops a link or a line of text into To read. */
+    fun addToRead(text: String, subject: String = ""): Boolean =
+        addToReadResult(text, subject) == SaveResult.Saved
 
     /** Copies a shared or picked file into the vault and lists it. */
     fun addFileToRead(source: Uri): Boolean = synchronized(writeLock) {

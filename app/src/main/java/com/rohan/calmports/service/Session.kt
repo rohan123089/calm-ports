@@ -95,6 +95,7 @@ class Session(
     @Volatile private var drawerHiddenSinceMs = 0L
     @Volatile private var clickedSearchPlaceholder = false
     private var pendingSearchRunnable: Runnable? = null
+    private var pendingReadRunnable: Runnable? = null
     private var refreshPending = false
     private var lastReadAt = 0L
     private var shown = false
@@ -170,15 +171,24 @@ class Session(
         requestRead(READ_DELAY_MS)
     }
 
-    private fun requestRead(delayMs: Long) {
-        if (ended || refreshPending) return
+    private fun requestRead(delayMs: Long, force: Boolean = false) {
+        if (ended) return
+        if (refreshPending) {
+            if (!force) return
+            pendingReadRunnable?.let { main.removeCallbacks(it) }
+            pendingReadRunnable = null
+            refreshPending = false
+        }
         refreshPending = true
         val gap = SystemClock.uptimeMillis() - lastReadAt
-        main.postDelayed({
+        val runnable = Runnable {
+            pendingReadRunnable = null
             refreshPending = false
             lastReadAt = SystemClock.uptimeMillis()
             worker.post { read() }
-        }, maxOf(delayMs, MIN_READ_GAP_MS - gap))
+        }
+        pendingReadRunnable = runnable
+        main.postDelayed(runnable, maxOf(delayMs, MIN_READ_GAP_MS - gap))
     }
 
     // ---- Reading (worker thread) --------------------------------------------------------------
@@ -687,7 +697,7 @@ class Session(
         projecting = true
         overlayHidden = false
         overlay.show()
-        requestRead(ACTION_READ_DELAY_MS)
+        requestRead(ACTION_READ_DELAY_MS, force = true)
     }
 
     /** Hide the overlay and open Android's native Recents / app switcher. */
@@ -696,7 +706,7 @@ class Session(
         suspendOverlayUntil = SystemClock.uptimeMillis() + RECENTS_SUSPEND_MS
         overlay.hide()
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
-        requestRead(RECENTS_SUSPEND_MS)
+        requestRead(RECENTS_SUSPEND_MS, force = true)
     }
 
     /**

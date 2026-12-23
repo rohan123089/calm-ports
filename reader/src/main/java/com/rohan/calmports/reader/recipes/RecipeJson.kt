@@ -66,7 +66,7 @@ object RecipeJson {
             is JSONObject -> RecipeAction(
                 selector = Selector.parse(entry.getString("select")),
                 label = entry.optString("label").takeIf { it.isNotEmpty() },
-                tone = entry.optString("tone").takeIf { it.isNotEmpty() }?.let { t -> Tone.entries.first { it.name.equals(t, true) } },
+                tone = entry.optString("tone").takeIf { it.isNotEmpty() }?.let { t -> Tone.entries.firstOrNull { it.name.equals(t, true) } },
             )
             else -> throw IllegalArgumentException("Action $i must be a selector or an object")
         }

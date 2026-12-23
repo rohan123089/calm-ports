@@ -147,7 +147,7 @@ class OverlayHost(private val context: Context, private val session: Session) :
         this.focusable = focusable
         this.imeHeight = ime
         p.flags = BASE_FLAGS or if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        p.height = if (ime > 0) screenSize.second - ime else WindowManager.LayoutParams.MATCH_PARENT
+        p.height = if (ime > 0) (screenSize.second - ime).coerceAtLeast(1) else WindowManager.LayoutParams.MATCH_PARENT
         view?.let { runCatching { windowManager.updateViewLayout(it, p) } }
     }
 
@@ -163,7 +163,7 @@ class OverlayHost(private val context: Context, private val session: Session) :
         insetLeft = left
         insetRight = right
         p.x = left
-        p.width = if (left + right > 0) screenSize.first - left - right else WindowManager.LayoutParams.MATCH_PARENT
+        p.width = if (left + right > 0) (screenSize.first - left - right).coerceAtLeast(1) else WindowManager.LayoutParams.MATCH_PARENT
         runCatching { windowManager.updateViewLayout(v, p) }
     }
 

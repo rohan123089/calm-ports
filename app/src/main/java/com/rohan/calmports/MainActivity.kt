@@ -1426,7 +1426,7 @@ class MainActivity : ComponentActivity() {
                                 when (a) {
                                     is QuickAction.Todo -> vault.addTodoLineResult(a.line())
                                     is QuickAction.Note -> vault.addCaptureResult(a.text)
-                                    is QuickAction.Read -> if (vault.addToRead(a.text)) SaveResult.Saved else SaveResult.IoError()
+                                    is QuickAction.Read -> vault.addToReadResult(a.text)
                                     is QuickAction.Assistant -> SaveResult.IoError()
                                 }
                             }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }

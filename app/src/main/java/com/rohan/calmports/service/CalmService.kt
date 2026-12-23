@@ -153,7 +153,7 @@ class CalmService : AccessibilityService() {
             when (action) {
                 is QuickAction.Todo -> vault.addTodoLineResult(action.line())
                 is QuickAction.Note -> vault.addCaptureResult(action.text)
-                is QuickAction.Read -> if (vault.addToRead(action.text)) SaveResult.Saved else SaveResult.IoError()
+                is QuickAction.Read -> vault.addToReadResult(action.text)
                 is QuickAction.Assistant -> SaveResult.IoError()
             }
         }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }

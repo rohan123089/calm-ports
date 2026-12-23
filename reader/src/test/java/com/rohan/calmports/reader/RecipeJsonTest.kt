@@ -46,4 +46,18 @@ class RecipeJsonTest {
         val names = book.recipes.map { it.name }
         assertTrue(names.containsAll(listOf("Android dialog", "Permission request", "Android settings", "Preference screen")))
     }
+
+    @Test fun `unknown action tone falls back to null`() {
+        val recipe = RecipeJson.parse(
+            """
+            {
+              "name": "Custom",
+              "package": "com.example",
+              "actions": [{ "select": "id:ok", "tone": "bogus" }]
+            }
+            """,
+        ).single()
+        assertEquals(1, recipe.actions.size)
+        assertEquals(null, recipe.actions[0].tone)
+    }
 }

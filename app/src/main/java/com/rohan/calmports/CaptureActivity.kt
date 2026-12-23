@@ -323,14 +323,20 @@ class CaptureActivity : ComponentActivity() {
                     else if (startWithVoice) micPermission.launch(Manifest.permission.RECORD_AUDIO)
                 }
 
+                var saving by remember { mutableStateOf(false) }
+
                 fun save() {
+                    if (saving) return
                     if (recording) finishRecording()
                     val body = text.trim()
-                    val audioFile = tempAudioFile?.takeIf { hasAudio && it.exists() && it.length() > 0L }
+                    val audioFile = if (mode == CaptureMode.Memo) {
+                        tempAudioFile?.takeIf { hasAudio && it.exists() && it.length() > 0L }
+                    } else null
                     if (body.isEmpty() && audioFile == null) {
                         status = "Nothing to save yet."
                         return
                     }
+                    saving = true
                     val source = if (fromShare) "calm-ports-share" else if (audioFile != null || spoken) "calm-ports-voice" else "calm-ports"
                     val parsedLabels = VaultLogic.parseLabels(labels)
                     lifecycleScope.launch {
@@ -338,7 +344,7 @@ class CaptureActivity : ComponentActivity() {
                             runCatching {
                                 when (mode) {
                                     CaptureMode.Todo -> vault.addTodoLineResult(TodoFormat.newTaskLine(body, todoDue, selectedListId))
-                                    CaptureMode.Read -> if (vault.addToRead(body)) SaveResult.Saved else SaveResult.IoError()
+                                    CaptureMode.Read -> vault.addToReadResult(body)
                                     CaptureMode.Note, CaptureMode.Memo -> {
                                         val noteBody = if (audioFile != null) {
                                             if (vault.vaultStatus() != VaultStatus.Connected) {
@@ -361,6 +367,7 @@ class CaptureActivity : ComponentActivity() {
                                 }
                             }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
                         }
+                        saving = false
                         when (r) {
                             SaveResult.Saved -> {
                                 discardTempAudio()
@@ -380,7 +387,7 @@ class CaptureActivity : ComponentActivity() {
                     }
                 }
 
-                val canSave = text.isNotBlank() || hasAudio || recording
+                val canSave = !saving && (text.isNotBlank() || (mode == CaptureMode.Memo && (hasAudio || recording)))
 
                 Column(
                     Modifier

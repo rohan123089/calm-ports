@@ -20,6 +20,7 @@ enum class Floating {
         fun of(left: Int, top: Int, right: Int, bottom: Int, screenWidth: Int, screenHeight: Int): Floating {
             val width = right - left
             val height = bottom - top
+            if (screenWidth <= 0 || screenHeight <= 0 || width <= 0 || height <= 0) return None
             if (width >= screenWidth * 0.9 && height >= screenHeight * 0.6) return Open
             // Roughly square, though one hanging off the edge is reported narrower than it is tall.
             val bubble = width >= screenWidth * 0.08 && width <= screenWidth * 0.25 &&
