@@ -6,10 +6,17 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Missed calls in the inbox (asked at runtime, names and numbers stay on the phone). -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Optional contacts for Search (asked at runtime, stays on the phone). -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- Optional microphone for saving voice memos locally in Kula (asked at runtime). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Usage access (asked in Settings): which hour you used which app, for the 24 dots. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 
-    <!-- No INTERNET permission on purpose: message text can't leave the phone from this app. -->
+    <!-- Optional approximate location for Home weather (rounded to ~1 km before requesting Open-Meteo). -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Used only to fetch Home weather from Open-Meteo (no message text ever leaves the phone). -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Lets the app see which apps can be opened, to list them. -->
     <queries>
@@ -31,11 +38,13 @@
             <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
         <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.google.android.apps.docs" />
         <package android:name="com.google.ar.lens" />
         <package android:name="com.google.android.gm" />
         <package android:name="com.microsoft.office.outlook" />
         <package android:name="com.google.android.dialer" />
         <package android:name="com.android.dialer" />
+        <package android:name="com.google.android.apps.weather" />
     </queries>
 
     <application

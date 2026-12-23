@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import com.rohan.calmports.HomeMode
 import com.rohan.calmports.calendar.CalendarReader
+import com.rohan.calmports.home.ContactsReader
 import com.rohan.calmports.home.UsageReader
 import com.rohan.calmports.inbox.CallReader
 import com.rohan.calmports.modes.GrayscaleController
@@ -46,6 +47,8 @@ enum class Step(val title: String, val what: String) {
     Accessibility("Accessibility", "Opening apps as calm text"),
     Calendar("Calendar", "Your events, read only"),
     Calls("Call log", "Missed calls in the inbox"),
+    Contacts("Contacts (optional)", "Find people in Search"),
+    Weather("Weather (optional)", "Approximate location for Home"),
     Usage("Usage access", "The day dots and daily limits"),
     Kula("Kula folder", "To-dos, notes and capture"),
     Grayscale("Grayscale (optional)", "Needs one command from a computer"),
@@ -58,6 +61,8 @@ fun doneSteps(ctx: Context): Set<Step> = buildSet {
     if (CalmService.isEnabled(ctx)) add(Step.Accessibility)
     if (CalendarReader.granted(ctx)) add(Step.Calendar)
     if (CallReader.hasPermission(ctx)) add(Step.Calls)
+    if (ContactsReader.hasPermission(ctx)) add(Step.Contacts)
+    if (com.rohan.calmports.home.WeatherReader.hasPermission(ctx)) add(Step.Weather)
     if (UsageReader.granted(ctx)) add(Step.Usage)
     if (Vault(ctx.applicationContext).hasVault()) add(Step.Kula)
     if (GrayscaleController.canWrite(ctx)) add(Step.Grayscale)
@@ -91,6 +96,8 @@ fun SetupScreen(tick: Int, changed: () -> Unit, onDone: () -> Unit) {
             Step.Accessibility -> go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             Step.Calendar -> if (step in done) go(appInfo) else permission.launch(Manifest.permission.READ_CALENDAR)
             Step.Calls -> if (step in done) go(appInfo) else permission.launch(CallReader.PERMISSION)
+            Step.Contacts -> if (step in done) go(appInfo) else permission.launch(ContactsReader.PERMISSION)
+            Step.Weather -> if (step in done) go(appInfo) else permission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
             Step.Usage -> go(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             Step.Kula -> folder.launch(null)
             Step.Grayscale -> Unit

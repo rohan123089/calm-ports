@@ -27,6 +27,7 @@ import com.rohan.calmports.reader.interpret.Interpreter
 import com.rohan.calmports.reader.interpret.ItemBlock
 import com.rohan.calmports.reader.interpret.ListStitcher
 import com.rohan.calmports.reader.interpret.ScreenModel
+import com.rohan.calmports.reader.interpret.TextBlock
 import com.rohan.calmports.reader.model.UiNode
 import com.rohan.calmports.reader.model.WindowSnapshot
 import com.rohan.calmports.reader.recipes.RecipeJson
@@ -91,6 +92,8 @@ class Session(
     @Volatile private var bufferedSearchText: String? = initialQuery.takeIf { it.isNotBlank() }
     @Volatile private var lastSentSearchText: String? = null
     @Volatile private var lastLocalSearchEditMs = 0L
+    @Volatile private var drawerHiddenSinceMs = 0L
+    @Volatile private var clickedSearchPlaceholder = false
     private var pendingSearchRunnable: Runnable? = null
     private var refreshPending = false
     private var lastReadAt = 0L
@@ -123,7 +126,9 @@ class Session(
             emptySet()
         }
         overlay.show()
-        if (searchMode) overlay.update(focusable = true, imeHeight = 0)
+        // Wait to take focus until the underlying search window has launched/settled so we don't
+        // block the target app from initializing its search box or flashing on launch.
+        if (searchMode && alreadyLaunched) overlay.update(focusable = true, imeHeight = 0)
         if (!alreadyLaunched) {
             val openedByCallback = openAt?.invoke() == true
             if (!openedByCallback) {
@@ -137,7 +142,13 @@ class Session(
             }
         }
         main.postDelayed(launchTimeout, LAUNCH_TIMEOUT_MS)
-        requestRead(if (alreadyLaunched) ACTION_READ_DELAY_MS else INITIAL_READ_DELAY_MS)
+        requestRead(
+            when {
+                alreadyLaunched -> ACTION_READ_DELAY_MS
+                searchMode -> SEARCH_INITIAL_READ_DELAY_MS
+                else -> INITIAL_READ_DELAY_MS
+            },
+        )
     }
 
     private fun homePackagesOf(): Set<String> {
@@ -241,10 +252,25 @@ class Session(
         val hasBlockingSystem = systemWindows.any { (layer, wr) ->
             layer > targetLayer && SessionPolicy.isBlockingSystemWindow(wr, screenW, screenH)
         }
-        val drawerVisible = if (allowHomeAsTarget && pkg == SessionPolicy.PIXEL_LAUNCHER_PACKAGE) {
+        val rawDrawerVisible = if (allowHomeAsTarget && pkg == SessionPolicy.PIXEL_LAUNCHER_PACKAGE) {
             visiblePixelDrawer(root)
         } else {
             false
+        }
+        val drawerVisible = if (allowHomeAsTarget && pkg == SessionPolicy.PIXEL_LAUNCHER_PACKAGE && seenTarget) {
+            if (rawDrawerVisible) {
+                drawerHiddenSinceMs = 0L
+                true
+            } else {
+                val now = SystemClock.uptimeMillis()
+                if (drawerHiddenSinceMs == 0L) drawerHiddenSinceMs = now
+                val withinGrace = now - drawerHiddenSinceMs < DRAWER_CLOSE_GRACE_MS
+                if (withinGrace) main.post { requestRead(DRAWER_CLOSE_GRACE_MS) }
+                withinGrace
+            }
+        } else {
+            drawerHiddenSinceMs = 0L
+            rawDrawerVisible
         }
         val decision = SessionPolicy.decide(
             targetPackage = app.packageName,
@@ -326,13 +352,30 @@ class Session(
             Log.e(TAG, "Interpreting $pkg failed", e)
             return null
         }
-        val items = stitcher.merge(model.signature, model.items)
+        val items = if (searchMode) {
+            stitcher.merge(model.signature, filterSearchNoise(model.items))
+        } else {
+            stitcher.merge(model.signature, model.items)
+        }
         latest = model
         latestTree = tree
         latestScreen = snapshot.screenName
         if (searchMode) flushBufferedSearchText(model)
         main.post { publish(model, items, imeHeight) }
         return model
+    }
+
+    private fun filterSearchNoise(blocks: List<Block>): List<Block> {
+        val empty = _searchQuery.value.isBlank()
+        return blocks.filterNot { block ->
+            val label = when (block) {
+                is ItemBlock -> block.title
+                is ButtonBlock -> block.label
+                is TextBlock -> block.text
+                is FieldBlock -> return@filterNot false
+            }.trim().lowercase()
+            label in DUPLICATE_SEARCH_CONTROLS || (empty && label in EMPTY_SEARCH_NOISE)
+        }
     }
 
     private fun visiblePixelDrawer(root: AccessibilityNodeInfo): Boolean {
@@ -358,10 +401,39 @@ class Session(
     private fun firstField(model: ScreenModel?): FieldBlock? =
         model?.let { it.header + it.items + it.footer }?.firstOrNull { it is FieldBlock } as? FieldBlock
 
+    /** Finds a clickable "Search" placeholder when Google/Pixel hasn't opened its EditText yet. */
+    private fun findSearchPlaceholderHandle(model: ScreenModel): Int? {
+        val blocks = model.header + model.items + model.footer
+        for (b in blocks) {
+            val (title, handle) = when (b) {
+                is ItemBlock -> b.title to b.click
+                is ButtonBlock -> b.label to b.handle
+                else -> continue
+            }
+            if (handle == null) continue
+            val t = title.trim().lowercase()
+            if ("search" in t && !com.rohan.calmports.home.SearchWidgetHost.isNonSearchDescription(t)) {
+                return handle
+            }
+        }
+        return null
+    }
+
     private fun flushBufferedSearchText(model: ScreenModel) {
         val pending = bufferedSearchText ?: return
         if (parseCommand(pending) != null) return
-        val field = firstField(model) ?: return
+        val field = firstField(model)
+        if (field == null) {
+            if (!clickedSearchPlaceholder && pending.isNotBlank()) {
+                findSearchPlaceholderHandle(model)?.let { handle ->
+                    clickedSearchPlaceholder = true
+                    reader.node(handle)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    main.post { requestRead(ACTION_READ_DELAY_MS) }
+                }
+            }
+            return
+        }
+        clickedSearchPlaceholder = false
         if (pending == lastSentSearchText && field.text == pending) {
             bufferedSearchText = null
             return
@@ -438,6 +510,11 @@ class Session(
     /** Mirrors typed text into the underlying search engine with buffering & debounce (skips local commands). */
     fun onSearchQueryChanged(text: String, targetFieldKey: String? = null) {
         lastLocalSearchEditMs = SystemClock.uptimeMillis()
+        if (_searchQuery.value != text) {
+            // Drop stitched rows from previous keystrokes so stale results never stick around.
+            stitcher.reset()
+        }
+        if (text.isBlank()) clickedSearchPlaceholder = false
         _searchQuery.value = text
         val cmd = parseCommand(text)
         _searchCommand.value = cmd
@@ -453,7 +530,17 @@ class Session(
             onWorker {
                 val field = targetFieldKey?.let { key -> liveBlocks().firstOrNull { it.key == key } as? FieldBlock }
                     ?: firstField(latest)
-                    ?: return@onWorker
+                if (field == null) {
+                    if (!clickedSearchPlaceholder && text.isNotBlank()) {
+                        latest?.let(::findSearchPlaceholderHandle)?.let { handle ->
+                            clickedSearchPlaceholder = true
+                            reader.node(handle)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            main.post { requestRead(ACTION_READ_DELAY_MS) }
+                        }
+                    }
+                    return@onWorker
+                }
+                clickedSearchPlaceholder = false
                 bufferedSearchText = null
                 lastSentSearchText = text
                 val args = Bundle().apply {
@@ -476,6 +563,7 @@ class Session(
             if (!ok) postNotice("No Google app found to ask.")
             _searchQuery.value = ""
             _searchCommand.value = null
+            stitcher.reset()
             return
         }
         val handler = onRunLocalCommand ?: return
@@ -486,13 +574,14 @@ class Session(
                     _searchQuery.value = ""
                     _searchCommand.value = null
                     bufferedSearchText = null
+                    stitcher.reset()
                     if (!result.isNullOrBlank()) postNotice(result)
                 }
             }
         }
     }
 
-    /** Submit the search box: runs local commands first, else sends ACTION_IME_ENTER with click fallback. */
+    /** Submit the search box: runs local commands first, else sends ACTION_IME_ENTER with exact submit fallback. */
     fun submitSearch(fieldKey: String? = null) {
         if (_searchCommand.value != null) {
             runSearchCommand()
@@ -511,13 +600,18 @@ class Session(
         if (field != null) {
             val node = reader.node(field.handle)
             if (node != null) {
+                var updated = false
                 if (!fallbackQuery.isNullOrBlank() && field.text != fallbackQuery) {
                     val args = Bundle().apply {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, fallbackQuery)
                     }
-                    node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    updated = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                     bufferedSearchText = null
                     lastSentSearchText = fallbackQuery
+                }
+                if (updated) {
+                    Thread.sleep(SUBMIT_SETTLE_MS)
+                    if (ended) return@onWorker
                 }
                 val entered = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                 if (entered) {
@@ -526,16 +620,22 @@ class Session(
                 }
             }
         }
-        // Fallback when an unfocused overlay prevents IME_ENTER: tap a Search/Go action or first suggestion row.
+        // Only fall back to exact submit actions (never Voice/Lens/Song search or a random first row).
+        val submitLabels = setOf("search", "go", "submit", "enter")
         val searchAction = latest?.actions?.firstOrNull {
-            it.label.contains("search", ignoreCase = true) || it.label.contains("go", ignoreCase = true)
+            val lbl = it.label.trim().lowercase()
+            lbl in submitLabels && !com.rohan.calmports.home.SearchWidgetHost.isNonSearchDescription(lbl)
         }
         if (searchAction != null) {
             perform(searchAction.handle, AccessibilityNodeInfo.ACTION_CLICK)
             return@onWorker
         }
-        val firstRow = latest?.items?.firstOrNull { it is ItemBlock && it.click != null } as? ItemBlock
-        firstRow?.click?.let { perform(it, AccessibilityNodeInfo.ACTION_CLICK) }
+        // Last resort in search mode: open the query directly in the Google app (never Chrome).
+        if (searchMode && !fallbackQuery.isNullOrBlank()) {
+            main.post {
+                if (!ended) WebSearch.openInGoogleApp(service, fallbackQuery)
+            }
+        }
     }
 
     /** Steps aside to the Calm pill and starts Google voice input so the user can see the mic UI. */
@@ -629,6 +729,13 @@ class Session(
 
     fun back() {
         if (overlay.consumeBack()) return
+        if (searchMode) {
+            if (allowHomeAsTarget) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            }
+            end()
+            return
+        }
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         requestRead(ACTION_READ_DELAY_MS)
     }
@@ -667,6 +774,7 @@ class Session(
         const val TAG = "CalmSession"
         const val SYSTEM_UI = "com.android.systemui"
         const val INITIAL_READ_DELAY_MS = 400L
+        const val SEARCH_INITIAL_READ_DELAY_MS = 120L
         const val READ_DELAY_MS = 120L
         const val ACTION_READ_DELAY_MS = 160L
         const val MIN_READ_GAP_MS = 100L
@@ -680,5 +788,30 @@ class Session(
         const val SEEK_SETTLE_MS = 220L
         const val SET_TEXT_DEBOUNCE_MS = 100L
         const val LOCAL_EDIT_GRACE_MS = 500L
+        const val DRAWER_CLOSE_GRACE_MS = 350L
+        const val SUBMIT_SETTLE_MS = 120L
+
+        val DUPLICATE_SEARCH_CONTROLS = setOf(
+            "voice search",
+            "search by voice",
+            "search by mic",
+            "microphone",
+            "google lens",
+            "lens",
+            "search a song",
+            "song search",
+            "sound search",
+            "clear",
+            "clear query",
+            "ai mode",
+        )
+
+        val EMPTY_SEARCH_NOISE = setOf(
+            "discover",
+            "trending searches",
+            "trending",
+            "what's trending",
+            "ask anything",
+        )
     }
 }

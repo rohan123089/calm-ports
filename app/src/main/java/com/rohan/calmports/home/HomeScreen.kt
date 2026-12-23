@@ -1,18 +1,23 @@
 package com.rohan.calmports.home
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,9 +26,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
@@ -46,10 +61,15 @@ data class HomeUi(
     val waiting: Int = 0,
     val unread: Int = 0,
     val needsSetup: Boolean = false,
+    /** Calm text weather beside the clock, e.g. `57° · Partly cloudy`, or `"Weather"` if permission not yet granted. */
+    val weather: String? = null,
 )
 
 interface HomeActions {
     fun clock() {}
+    fun weather() {}
+    fun weatherRefresh() {}
+    fun notifications() {}
     fun calendar() {}
     fun inbox() {}
     fun toRead() {}
@@ -57,33 +77,68 @@ interface HomeActions {
     fun modes() {}
     fun setup() {}
     fun capture(voice: Boolean) {}
+    fun newTodo() {}
+    fun newEvent() {}
+    fun timer() {}
+    fun call() {}
+    fun camera() {}
     fun open(app: PortedApp) {}
 }
 
-/** Below this much room above the bottom bar, only one upcoming item is listed. */
+/** Below this much room above the bottom bar, show a tighter single row of agenda + tiles. */
 private val ROOMY = 620.dp
+private val TileBg = Color(0xFF0E0E0E)
+private val TileBorder = Color(0xFF2B2B2B)
 
-/** One screen, nothing to scroll: the time, what is next, a few apps, and the ways onward. */
+private enum class TileIcon { Note, Todo, Event, Timer, Call, Message, Camera, Memo }
+
+/** One screen, nothing to scroll: clock, weather, agenda, quick tiles, favorites, and bottom bar. */
 @Composable
 fun HomeContent(ui: HomeUi, actions: HomeActions) {
     val current by rememberUpdatedState(actions)
     Screen(
         Modifier.pointerInput(Unit) {
             var total = 0f
+            var fired = false
             detectVerticalDragGestures(
-                onDragStart = { total = 0f },
-                onDragEnd = { if (total < -80.dp.toPx()) current.apps() },
-                onVerticalDrag = { _, dy -> total += dy },
+                onDragStart = { total = 0f; fired = false },
+                onVerticalDrag = { _, dy ->
+                    total += dy
+                    if (!fired && total < -56.dp.toPx()) {
+                        fired = true
+                        current.apps()
+                    } else if (!fired && total > 56.dp.toPx()) {
+                        fired = true
+                        current.notifications()
+                    }
+                },
             )
         },
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-            // A short screen keeps all your apps and shows only the very next thing, plus how many more wait.
-            val next = if (maxHeight < ROOMY) ui.next.take(1) else ui.next
+            val roomy = maxHeight >= ROOMY
+            val next = if (roomy) ui.next.take(2) else ui.next.take(1)
             val hiddenNext = ui.next.size - next.size
             Column(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(start = Space.Side, end = Space.Side, top = 16.dp)) {
-                    Action(ui.now.format(DateTimeFormatter.ofPattern("HH:mm")), actions::clock, style = Type.Clock)
+                Column(Modifier.padding(start = Space.Side, end = Space.Side, top = if (roomy) 16.dp else 10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Action(ui.now.format(DateTimeFormatter.ofPattern("HH:mm")), actions::clock, style = Type.Clock)
+                        ui.weather?.let { w ->
+                            Action(
+                                w,
+                                actions::weather,
+                                color = Calm.Quiet,
+                                style = Type.Detail,
+                                align = Alignment.BottomEnd,
+                                onLongClick = actions::weatherRefresh,
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Action(
                             ui.now.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())),
@@ -97,15 +152,21 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                     ListRow("Finish setup", trailing = "Set up", color = Calm.Text, onClick = actions::setup)
                     Rule()
                 }
-                Column(Modifier.padding(bottom = if (next.isEmpty()) 0.dp else 12.dp)) {
-                    next.forEachIndexed { idx, (label, item) ->
-                        val whenText = if (label == "Today") item.time.ifEmpty { "Today" } else label
-                        val more = if (idx == next.lastIndex && hiddenNext > 0) "+$hiddenNext more" else null
-                        ListRow(item.title, trailing = more, titleLines = 1, onClick = actions::calendar) {
-                            Text(whenText, style = Type.Detail, color = Calm.Quiet, maxLines = 1, modifier = Modifier.width(68.dp))
+                if (next.isNotEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = if (roomy) 6.dp else 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        next.forEachIndexed { idx, (label, item) ->
+                            val whenText = if (label == "Today") item.time.ifEmpty { "Today" } else label
+                            val more = if (idx == next.lastIndex && hiddenNext > 0) "+$hiddenNext" else null
+                            AgendaCard(item.title, whenText, more, item.kind == Kind.Todo, onClick = actions::calendar)
                         }
                     }
                 }
+                Spacer(Modifier.height(if (roomy) 10.dp else 6.dp))
+                ShortcutGrid(roomy = roomy, actions = actions)
+                Spacer(Modifier.height(if (roomy) 6.dp else 2.dp))
                 ui.favorites.forEach { app -> ListRow(app.label, titleLines = 1, onClick = { actions.open(app) }) }
             }
         }
@@ -133,6 +194,112 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
     }
 }
 
+@Composable
+private fun AgendaCard(title: String, whenText: String, more: String?, isTodo: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(TileBg)
+            .border(1.dp, TileBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Canvas(Modifier.size(16.dp)) {
+            if (isTodo) drawTodoIcon(Calm.Quiet) else drawEventIcon(Calm.Quiet)
+        }
+        Text(
+            title,
+            style = Type.Detail.copy(fontSize = 15.sp),
+            color = Calm.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            more ?: whenText,
+            style = Type.Label.copy(letterSpacing = 0.sp),
+            color = Calm.Quiet,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ShortcutGrid(roomy: Boolean, actions: HomeActions) {
+    val row1 = listOf(
+        Triple("Note", TileIcon.Note) { actions.capture(false) },
+        Triple("To Do", TileIcon.Todo) { actions.newTodo() },
+        Triple("Event", TileIcon.Event) { actions.newEvent() },
+        Triple("Timer", TileIcon.Timer) { actions.timer() },
+    )
+    val row2 = listOf(
+        Triple("Call", TileIcon.Call) { actions.call() },
+        Triple("Message", TileIcon.Message) { actions.inbox() },
+        Triple("Camera", TileIcon.Camera) { actions.camera() },
+        Triple("Memo", TileIcon.Memo) { actions.capture(true) },
+    )
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Space.Side),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TileRow(row1, compact = !roomy)
+        if (roomy) TileRow(row2, compact = false)
+    }
+}
+
+@Composable
+private fun TileRow(items: List<Triple<String, TileIcon, () -> Unit>>, compact: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEach { (label, icon, onClick) ->
+            ShortcutTile(label, icon, compact = compact, onClick = onClick, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ShortcutTile(
+    label: String,
+    icon: TileIcon,
+    compact: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(TileBg)
+            .border(1.dp, TileBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(vertical = if (compact) 8.dp else 11.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Canvas(Modifier.size(18.dp)) {
+            when (icon) {
+                TileIcon.Note -> drawNoteIcon(Calm.Text)
+                TileIcon.Todo -> drawTodoIcon(Calm.Text)
+                TileIcon.Event -> drawEventIcon(Calm.Text)
+                TileIcon.Timer -> drawTimerIcon(Calm.Text)
+                TileIcon.Call -> drawCallIcon(Calm.Text)
+                TileIcon.Message -> drawMessageIcon(Calm.Text)
+                TileIcon.Camera -> drawCameraIcon(Calm.Text)
+                TileIcon.Memo -> drawMemoIcon(Calm.Text)
+            }
+        }
+        Text(
+            label,
+            style = Type.Label.copy(fontSize = 11.sp, letterSpacing = 0.2.sp),
+            color = Calm.Text,
+            maxLines = 1,
+        )
+    }
+}
+
 /** 24 dots, one per hour: white used, red distracting, dim quiet. The current hour is ringed. */
 @Composable
 private fun DotBar(dots: List<Dot>, hour: Int) {
@@ -146,4 +313,92 @@ private fun DotBar(dots: List<Dot>, hour: Int) {
             )
         }
     }
+}
+
+// ---- Minimal monochrome line icons drawn directly on Canvas (zero extra dependencies) ----
+
+private fun DrawScope.stroke() = Stroke(width = size.minDimension * 0.095f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+private fun DrawScope.drawNoteIcon(c: Color) {
+    val w = size.width; val h = size.height; val s = stroke()
+    drawRoundRect(c, Offset(w * 0.18f, h * 0.12f), Size(w * 0.64f, h * 0.76f), CornerRadius(w * 0.12f), style = s)
+    drawLine(c, Offset(w * 0.34f, h * 0.36f), Offset(w * 0.66f, h * 0.36f), s.width, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.34f, h * 0.54f), Offset(w * 0.66f, h * 0.54f), s.width, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.34f, h * 0.72f), Offset(w * 0.52f, h * 0.72f), s.width, StrokeCap.Round)
+}
+
+private fun DrawScope.drawTodoIcon(c: Color) {
+    val w = size.width; val h = size.height; val s = stroke()
+    listOf(0.28f, 0.52f, 0.76f).forEach { y ->
+        drawCircle(c, radius = w * 0.055f, center = Offset(w * 0.2f, h * y))
+        drawLine(c, Offset(w * 0.36f, h * y), Offset(w * 0.84f, h * y), s.width, StrokeCap.Round)
+    }
+}
+
+private fun DrawScope.drawEventIcon(c: Color) {
+    val w = size.width; val h = size.height; val s = stroke()
+    drawRoundRect(c, Offset(w * 0.14f, h * 0.22f), Size(w * 0.72f, h * 0.64f), CornerRadius(w * 0.1f), style = s)
+    drawLine(c, Offset(w * 0.14f, h * 0.42f), Offset(w * 0.86f, h * 0.42f), s.width)
+    drawLine(c, Offset(w * 0.34f, h * 0.12f), Offset(w * 0.34f, h * 0.28f), s.width, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.66f, h * 0.12f), Offset(w * 0.66f, h * 0.28f), s.width, StrokeCap.Round)
+}
+
+private fun DrawScope.drawTimerIcon(c: Color) {
+    val w = size.width; val h = size.height; val s = stroke()
+    drawCircle(c, radius = w * 0.33f, center = Offset(w * 0.5f, h * 0.55f), style = s)
+    drawLine(c, Offset(w * 0.38f, h * 0.12f), Offset(w * 0.62f, h * 0.12f), s.width, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.5f, h * 0.55f), Offset(w * 0.5f, h * 0.36f), s.width, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.5f, h * 0.55f), Offset(w * 0.64f, h * 0.62f), s.width, StrokeCap.Round)
+}
+
+private fun DrawScope.drawCallIcon(c: Color) {
+    val w = size.width; val h = size.height; val s = stroke()
+    val p = Path().apply {
+        moveTo(w * 0.28f, h * 0.16f)
+        lineTo(w * 0.40f, h * 0.32f)
+        lineTo(w * 0.30f, h * 0.44f)
+        quadraticTo(w * 0.42f, h * 0.62f, w * 0.58f, h * 0.70f)
+        lineTo(w * 0.70f, h * 0.60f)
+        lineTo(w * 0.84f, h * 0.72f)
+        quadraticTo(w * 0.76f, h * 0.86f, w * 0.60f, h * 0.84f)
+        quadraticTo(w * 0.22f, h * 0.72f, w * 0.16f, h * 0.36f)
+        quadraticTo(w * 0.14f, h * 0.20f, w * 0.28f, h * 0.16f)
+    }
+    drawPath(p, c, style = s)
+}
+
+private fun DrawScope.drawMessageIcon(c: Color) {
+    val w = size.width; val h = size.height; val s = stroke()
+    val p = Path().apply {
+        moveTo(w * 0.2f, h * 0.22f)
+        lineTo(w * 0.8f, h * 0.22f)
+        quadraticTo(w * 0.88f, h * 0.22f, w * 0.88f, h * 0.30f)
+        lineTo(w * 0.88f, h * 0.64f)
+        quadraticTo(w * 0.88f, h * 0.72f, w * 0.8f, h * 0.72f)
+        lineTo(w * 0.42f, h * 0.72f)
+        lineTo(w * 0.22f, h * 0.86f)
+        lineTo(w * 0.22f, h * 0.72f)
+        lineTo(w * 0.2f, h * 0.72f)
+        quadraticTo(w * 0.12f, h * 0.72f, w * 0.12f, h * 0.64f)
+        lineTo(w * 0.12f, h * 0.30f)
+        quadraticTo(w * 0.12f, h * 0.22f, w * 0.2f, h * 0.22f)
+    }
+    drawPath(p, c, style = s)
+}
+
+private fun DrawScope.drawCameraIcon(c: Color) {
+    val w = size.width; val h = size.height; val s = stroke()
+    drawRoundRect(c, Offset(w * 0.12f, h * 0.28f), Size(w * 0.76f, h * 0.54f), CornerRadius(w * 0.12f), style = s)
+    drawLine(c, Offset(w * 0.34f, h * 0.28f), Offset(w * 0.40f, h * 0.18f), s.width, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.40f, h * 0.18f), Offset(w * 0.60f, h * 0.18f), s.width, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.60f, h * 0.18f), Offset(w * 0.66f, h * 0.28f), s.width, StrokeCap.Round)
+    drawCircle(c, radius = w * 0.16f, center = Offset(w * 0.5f, h * 0.55f), style = s)
+}
+
+private fun DrawScope.drawMemoIcon(c: Color) {
+    val w = size.width; val h = size.height; val s = stroke()
+    drawRoundRect(c, Offset(w * 0.35f, h * 0.12f), Size(w * 0.30f, h * 0.46f), CornerRadius(w * 0.15f), style = s)
+    drawArc(c, startAngle = 0f, sweepAngle = 180f, useCenter = false, topLeft = Offset(w * 0.22f, h * 0.32f), size = Size(w * 0.56f, h * 0.38f), style = s)
+    drawLine(c, Offset(w * 0.5f, h * 0.70f), Offset(w * 0.5f, h * 0.86f), s.width, StrokeCap.Round)
+    drawLine(c, Offset(w * 0.34f, h * 0.86f), Offset(w * 0.66f, h * 0.86f), s.width, StrokeCap.Round)
 }

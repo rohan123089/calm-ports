@@ -127,11 +127,13 @@ class CalmService : AccessibilityService() {
 
     private fun handoffTo(targetPackage: String) {
         if (targetPackage == SessionPolicy.GOOGLE_SEARCH_PACKAGE) {
+            val carriedQuery = session?.searchQuery?.value.orEmpty()
             val searchApp = PortedApp(targetPackage, "Google Search", targetPackage)
             startSession(
                 app = searchApp,
                 alreadyLaunched = true,
                 searchMode = true,
+                initialQuery = carriedQuery,
             )
             return
         }
@@ -177,6 +179,10 @@ class CalmService : AccessibilityService() {
     fun endSession() {
         session?.end()
     }
+
+    /** Pulls down Android's system notification shade (e.g. swipe down on Home). */
+    fun openNotifications(): Boolean =
+        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val s = session
@@ -347,7 +353,7 @@ class CalmService : AccessibilityService() {
         private const val PREFS = "calm_service"
         private const val HOME_SETTLE_DELAY_MS = 220L
         private const val HOME_QUIET_MS = 700L
-        private const val SEARCH_QUIET_MS = 2500L
+        private const val SEARCH_QUIET_MS = 600L
 
         fun swipeEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("swipe", false)

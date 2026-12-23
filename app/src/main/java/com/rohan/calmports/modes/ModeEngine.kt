@@ -75,9 +75,6 @@ object ModeEngine {
 
     fun decide(ctx: Context, pkg: String): OpenDecision {
         if (exempt(pkg)) return OpenDecision.Open
-        val store = ModeStore(ctx)
-        val policy = SealPolicy()
-        val seal = store.seal()
-        return OpenPolicy.decide(delayFor(ctx, pkg), capReached(ctx), seal.sealed, policy.passActive(seal))
+        return OpenPolicy.decide(delayFor(ctx, pkg), capReached(ctx))
     }
 }

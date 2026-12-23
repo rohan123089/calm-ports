@@ -26,10 +26,17 @@ object SearchWidgetHost {
     private const val KEY_WIDGET_ID = "widget_id"
 
     private val NON_SEARCH_DESCRIPTIONS = listOf(
-        "voice", "mic", "microphone", "lens", "camera", "song", "music", "ai mode",
+        "voice", "mic", "microphone", "lens", "camera", "song", "music", "sound",
+        "ai mode", "gemini", "discover", "doodle", "profile", "account", "weather",
+    )
+
+    private val NON_SEARCH_PROVIDER_WORDS = listOf(
+        "discover", "weather", "finance", "at a glance", "sound", "song",
+        "voice", "ai mode", "lens", "news", "sports", "stock", "gemini", "circle",
     )
 
     @Volatile private var attachedView: WeakReference<AppWidgetHostView>? = null
+    @Volatile private var attachedWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
     private var host: AppWidgetHost? = null
 
     fun host(context: Context): AppWidgetHost {
@@ -53,7 +60,18 @@ object SearchWidgetHost {
             runCatching { host(context).deleteAppWidgetId(oldId) }
         }
         attachedView = null
+        attachedWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
         saveWidgetId(context, AppWidgetManager.INVALID_APPWIDGET_ID)
+    }
+
+    /** Replace the previously bound widget ID without losing the old binding if a new bind is canceled. */
+    fun replaceWidgetId(context: Context, newId: Int) {
+        val oldId = boundWidgetId(context)
+        if (oldId != AppWidgetManager.INVALID_APPWIDGET_ID && oldId != newId) {
+            runCatching { host(context).deleteAppWidgetId(oldId) }
+        }
+        saveWidgetId(context, newId)
+        attachedWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
     }
 
     fun isBound(context: Context): Boolean {
@@ -63,8 +81,9 @@ object SearchWidgetHost {
     }
 
     /** Attach the currently inflated Google Search widget view (kept behind Calm ports UI). */
-    fun attachView(view: AppWidgetHostView?) {
+    fun attachView(view: AppWidgetHostView?, widgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID) {
         attachedView = view?.let(::WeakReference)
+        attachedWidgetId = if (view != null) widgetId else AppWidgetManager.INVALID_APPWIDGET_ID
     }
 
     /** Create an [AppWidgetHostView] for the bound widget id, if valid. */
@@ -75,7 +94,9 @@ object SearchWidgetHost {
         return runCatching { host(context).createView(context, id, info) }.getOrNull()
     }
 
-    /** Locate the Google app's Search bar widget provider, preferring compact bar widgets. */
+    fun attachedId(): Int = attachedWidgetId
+
+    /** Locate the Google app's compact Search bar widget provider, excluding Discover/Voice/AI cards. */
     fun findGoogleSearchProvider(context: Context): AppWidgetProviderInfo? {
         val manager = AppWidgetManager.getInstance(context)
         val candidates = manager.installedProviders.filter { it.provider.packageName == GOOGLE_PACKAGE }
@@ -83,16 +104,25 @@ object SearchWidgetHost {
         return candidates
             .sortedWith(
                 compareByDescending<AppWidgetProviderInfo> { isSearchProvider(it, context) }
+                    .thenByDescending { info ->
+                        val cls = info.provider.className.lowercase()
+                        "searchwidget" in cls || "qsb" in cls
+                    }
                     .thenBy { it.minHeight },
             )
             .firstOrNull()
     }
 
+    internal fun isSearchProviderMatch(label: String, className: String): Boolean {
+        val l = label.lowercase()
+        val c = className.lowercase()
+        if (NON_SEARCH_PROVIDER_WORDS.any { it in l || it in c }) return false
+        return "search" in l || "search" in c || "qsb" in c
+    }
+
     private fun isSearchProvider(info: AppWidgetProviderInfo, context: Context): Boolean {
-        val label = runCatching { info.loadLabel(context.packageManager) }.getOrNull().orEmpty().lowercase()
-        val cls = info.provider.className.lowercase()
-        return ("search" in label || "search" in cls) &&
-            "discover" !in label && "weather" !in label && "finance" !in label && "at a glance" !in label
+        val label = runCatching { info.loadLabel(context.packageManager) }.getOrNull().orEmpty()
+        return isSearchProviderMatch(label, info.provider.className)
     }
 
     /** Build an intent asking Android to bind the Google Search widget (or pick one manually). */
@@ -117,7 +147,7 @@ object SearchWidgetHost {
         val id = runCatching { host(context).allocateAppWidgetId() }.getOrNull() ?: return null
         val ok = runCatching { manager.bindAppWidgetIdIfAllowed(id, provider) }.getOrDefault(false)
         if (ok) {
-            saveWidgetId(context, id)
+            replaceWidgetId(context, id)
             return id
         }
         runCatching { host(context).deleteAppWidgetId(id) }
@@ -126,7 +156,7 @@ object SearchWidgetHost {
 
     /**
      * Trigger Google Search through the bound widget's own click handler first (exact widget
-     * behavior), then fall back to public search intents.
+     * behavior), then fall back to public GLOBAL_SEARCH / WEB_SEARCH intents.
      */
     fun triggerSearch(context: Context, query: String = ""): Boolean {
         if (query.isBlank() && clickWidgetBar()) return true
@@ -146,18 +176,29 @@ object SearchWidgetHost {
         return NON_SEARCH_DESCRIPTIONS.any { it in d }
     }
 
-    /** Walk a bound widget view tree to pick the widest clickable bar that isn't Voice/Lens. */
+    /** Walk a bound widget view tree to pick the main search bar target (ignoring Logo/Voice/Lens/AI). */
     private fun findSearchBarTarget(root: View): View? {
         var best: View? = null
-        var bestWidth = -1
+        var bestScore = Int.MIN_VALUE
+        fun score(v: View): Int {
+            val desc = v.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
+            val w = if (v.width > 0) v.width else v.measuredWidth
+            val descBonus = when {
+                "google search" in desc || desc == "search" -> 10_000
+                "search" in desc -> 5_000
+                desc == "google" -> -2_000
+                else -> 0
+            }
+            return descBonus + w
+        }
         fun visit(v: View) {
             if (v.visibility != View.VISIBLE) return
             val desc = v.contentDescription?.toString()
             if (v.isClickable && !isNonSearchDescription(desc)) {
-                val w = if (v.width > 0) v.width else v.measuredWidth
-                if (best == null || w > bestWidth) {
+                val s = score(v)
+                if (best == null || s > bestScore) {
                     best = v
-                    bestWidth = w
+                    bestScore = s
                 }
             }
             if (v is ViewGroup) {
@@ -170,25 +211,19 @@ object SearchWidgetHost {
 
     private fun launchFallbackIntent(context: Context, query: String): Boolean {
         val intents = buildList {
-            if (query.isNotBlank()) {
-                add(
-                    Intent(Intent.ACTION_WEB_SEARCH)
-                        .setPackage(GOOGLE_PACKAGE)
-                        .putExtra(SearchManager.QUERY, query),
-                )
-            }
+            // Prefer GLOBAL_SEARCH first so universal/on-device suggestions stay included.
             add(
                 Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH)
                     .setPackage(GOOGLE_PACKAGE)
+                    .apply { if (query.isNotBlank()) putExtra(SearchManager.QUERY, query) },
+            )
+            add(
+                Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH)
                     .apply { if (query.isNotBlank()) putExtra(SearchManager.QUERY, query) },
             )
             add(
                 Intent(Intent.ACTION_WEB_SEARCH)
                     .setPackage(GOOGLE_PACKAGE)
-                    .apply { if (query.isNotBlank()) putExtra(SearchManager.QUERY, query) },
-            )
-            add(
-                Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH)
                     .apply { if (query.isNotBlank()) putExtra(SearchManager.QUERY, query) },
             )
         }

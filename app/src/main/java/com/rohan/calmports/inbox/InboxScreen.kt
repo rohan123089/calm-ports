@@ -5,15 +5,31 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -236,19 +252,32 @@ fun timeLabel(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): Strin
     return then.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
 }
 
+private val CardBg = Color(0xFF0E0E0E)
+private val ButtonBg = Color(0xFF171717)
+private val BorderSubtle = Color(0xFF2B2B2B)
+private val MessageBody = Type.Detail.copy(fontSize = 16.sp, lineHeight = 22.sp, color = Calm.Text)
+
 @Composable
 fun InboxContent(ui: InboxUi, actions: InboxActions) {
     val sections = ui.threads.groupBy { it.section }
     Screen {
         Header("Inbox") { Action("To read", actions::toRead, color = Calm.Quiet) }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.Side),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Group.values().forEach { g ->
-                Action(g.name, { actions.group(g) }, color = if (g == ui.group) Calm.Text else Calm.Quiet, align = Alignment.Center)
+                val selected = g == ui.group
+                PillButton(
+                    label = g.name,
+                    style = if (selected) BtnStyle.Secondary else BtnStyle.Ghost,
+                    selected = selected,
+                    compact = true,
+                    onClick = { actions.group(g) },
+                )
             }
         }
+        Spacer(Modifier.height(6.dp))
         Rule()
         if (ui.notice.isNotEmpty()) Note(ui.notice)
         LazyColumn(Modifier.fillMaxSize()) {
@@ -287,6 +316,67 @@ fun InboxContent(ui: InboxUi, actions: InboxActions) {
     }
 }
 
+private enum class BtnStyle { Primary, Secondary, Ghost, Chip }
+
+@Composable
+private fun PillButton(
+    label: String,
+    style: BtnStyle,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    compact: Boolean = false,
+) {
+    val shape = if (compact) RoundedCornerShape(50) else RoundedCornerShape(10.dp)
+    val bg = when {
+        style == BtnStyle.Primary && enabled -> Calm.Text
+        style == BtnStyle.Secondary -> ButtonBg
+        style == BtnStyle.Chip && selected -> ButtonBg
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        style == BtnStyle.Primary -> Color.Transparent
+        style == BtnStyle.Secondary && selected -> Calm.Text
+        style == BtnStyle.Secondary -> BorderSubtle
+        style == BtnStyle.Chip && selected -> Calm.Text
+        style == BtnStyle.Chip -> BorderSubtle
+        else -> Color.Transparent
+    }
+    val fg = when {
+        style == BtnStyle.Primary && enabled -> Calm.Black
+        style == BtnStyle.Primary -> Calm.Quiet
+        style == BtnStyle.Secondary -> Calm.Text
+        style == BtnStyle.Chip && selected -> Calm.Text
+        style == BtnStyle.Chip -> Calm.Quiet
+        selected -> Calm.Text
+        else -> Calm.Quiet
+    }
+    val hPad = if (compact) 14.dp else 16.dp
+    val vPad = if (compact) 7.dp else 10.dp
+    val minH = if (compact) 34.dp else 40.dp
+    Box(
+        modifier
+            .heightIn(min = minH)
+            .clip(shape)
+            .background(bg)
+            .then(if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, shape) else Modifier)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = hPad, vertical = vPad),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = Type.Detail.copy(
+                fontWeight = if (style == BtnStyle.Primary || selected) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
@@ -296,114 +386,241 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
     val flagged = thread.items.any { it.key in sorting.flagged }
     val group = sorting.groups[key] ?: Group.All
     fun label(item: InboxItem) = ui.appLabels[item.packageName] ?: item.packageName
-    val detail = (
-        thread.items.map { item ->
-            InboxLogic.sourceLabel(item.kind, label(item)) + if (item.count > 1) " ${item.count}" else ""
-        } + listOfNotNull(
-            if (thread.links.isNotEmpty()) "link" else null,
-            if (group != Group.All) group.name else null,
-            sorting.snoozedUntil[key]?.takeIf { thread.section == Section.Later }?.let { "back ${timeLabel(it, ui.now)}" },
-        )
-        ).joinToString("  ·  ")
+    // Avoid repeating "Called 3 times" + "Missed call 3" on two lines.
+    val hasCallReason = thread.reason.startsWith("Called", ignoreCase = true)
+    val sourceParts = thread.items.map { item ->
+        val base = InboxLogic.sourceLabel(item.kind, label(item))
+        if (item.kind == SourceKind.Call && hasCallReason) base
+        else base + if (item.count > 1) " ${item.count}" else ""
+    }
+    val meta = (
+        listOfNotNull(thread.reason.takeIf { it.isNotEmpty() }) +
+            sourceParts +
+            listOfNotNull(
+                if (flagged) "Flagged" else null,
+                if (thread.links.isNotEmpty()) "link" else null,
+                if (group != Group.All) group.name else null,
+                sorting.snoozedUntil[key]?.takeIf { thread.section == Section.Later }?.let { "back ${timeLabel(it, ui.now)}" },
+            )
+        ).joinToString(" \u00B7 ")
     val dim = thread.section == Section.Quiet || thread.items.all { it.gone }
     Column(Modifier.fillMaxWidth()) {
         ListRow(
             thread.who,
-            detail = listOf(thread.reason, detail).filter { it.isNotEmpty() }.joinToString("\n"),
+            detail = meta,
             trailing = timeLabel(thread.at, ui.now),
             color = if (dim) Calm.Quiet else Calm.Text,
             onClick = { actions.expand(if (open) null else thread.id) },
         )
-        if (!open) return@Column
-        Column(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)) {
-            thread.items.flatMap { it.lines }.forEach { line ->
-                Text(line, style = Type.Row, color = Calm.Text, modifier = Modifier.padding(horizontal = Space.Side, vertical = 4.dp))
+        if (!open) {
+            Rule()
+            return@Column
+        }
+
+        // Framed card clearly separates this expanded conversation from neighboring rows.
+        val shape = RoundedCornerShape(14.dp)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .clip(shape)
+                .background(CardBg)
+                .border(1.dp, BorderSubtle, shape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Message body (smaller than the sender header so hierarchy reads immediately).
+            val bareUrls = thread.links.toSet()
+            val lines = thread.items.flatMap { it.lines }
+            if (lines.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    lines.forEach { line ->
+                        val isBareUrl = line.trim() in bareUrls
+                        if (!isBareUrl) {
+                            Text(line, style = MessageBody, color = Calm.Text)
+                        }
+                    }
+                }
             }
-            if (thread.items.all { it.gone }) Note("The notification is gone. Open the app to read it.")
+            if (thread.items.all { it.gone }) {
+                Text("The notification is gone. Open the app to read it.", style = Type.Detail, color = Calm.Quiet)
+            }
+
+            // Link pills (replaces duplicate raw URL + look-alike text link).
+            if (thread.links.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    thread.links.forEach { url ->
+                        PillButton(
+                            label = "Save ${ReadList.shortUrl(url)}",
+                            style = BtnStyle.Chip,
+                            compact = true,
+                            onClick = { actions.saveLink(url) },
+                        )
+                    }
+                }
+            }
+
+            // Reply box + clearly differentiated Send button.
             val written = thread.items.filter { it.kind != SourceKind.Call && !it.gone }
             val replyTo = written.firstOrNull { actions.canReply(it) }
             if (replyTo != null) {
                 var text by remember(thread.id) { mutableStateOf("") }
                 var status by remember(thread.id) { mutableStateOf("") }
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Input(text, { text = it }, "Reply on ${label(replyTo)}", Modifier.weight(1f), singleLine = false, underline = true)
-                    Action("Send", {
-                        val (message, sent) = actions.reply(replyTo, text)
-                        status = message
-                        if (sent) text = ""
-                    }, align = Alignment.Center)
+                    val inputShape = RoundedCornerShape(10.dp)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 42.dp)
+                            .clip(inputShape)
+                            .background(Calm.Black)
+                            .border(1.dp, BorderSubtle, inputShape)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (text.isEmpty()) {
+                            Text(
+                                "Reply on ${label(replyTo)}",
+                                style = Type.Detail,
+                                color = Calm.Quiet,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicTextField(
+                            value = text,
+                            onValueChange = { text = it; status = "" },
+                            textStyle = Type.Detail.copy(color = Calm.Text),
+                            cursorBrush = SolidColor(Calm.Text),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    PillButton(
+                        label = "Send",
+                        style = BtnStyle.Primary,
+                        enabled = text.isNotBlank(),
+                        onClick = {
+                            val (message, sent) = actions.reply(replyTo, text)
+                            status = message
+                            if (sent) text = ""
+                        },
+                    )
                 }
-                if (status.isNotEmpty()) Note(status)
+                if (status.isNotEmpty()) Text(status, style = Type.Detail, color = Calm.Quiet)
             } else if (written.isNotEmpty()) {
-                Note("No quick reply for this one.")
+                Text("No quick reply for this one.", style = Type.Detail, color = Calm.Quiet)
             }
-            thread.links.forEach { url ->
-                Action(
-                    "Read later: ${ReadList.shortUrl(url)}", { actions.saveLink(url) },
-                    Modifier.padding(horizontal = Space.Side), style = Type.Detail,
-                )
-            }
-        }
-        val rows = Modifier.fillMaxWidth().padding(horizontal = Space.Side)
-        val gap = Arrangement.spacedBy(20.dp)
-        var choosingLater by remember(thread.id) { mutableStateOf(false) }
-        Rule()
-        // Primary actions: short words so they fit cleanly on one row without orphan wraps.
-        FlowRow(rows, horizontalArrangement = gap) {
-            val ways = thread.items.distinctBy { if (it.kind == SourceKind.Call) "call" else it.packageName }
-            ways.forEach { item ->
-                val word = when {
-                    item.kind == SourceKind.Call -> "Call back"
-                    ways.size > 1 -> "Open ${label(item)}"
-                    else -> "Open"
+
+            // Primary action bar: one clear primary button, two quiet choices, and More toggle.
+            var choosingLater by remember(thread.id) { mutableStateOf(false) }
+            var showMore by remember(thread.id) { mutableStateOf(false) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val ways = thread.items.distinctBy { if (it.kind == SourceKind.Call) "call" else it.packageName }
+                ways.forEach { item ->
+                    val word = when {
+                        item.kind == SourceKind.Call -> "Call back"
+                        ways.size > 1 -> "Open ${label(item)}"
+                        else -> "Open"
+                    }
+                    PillButton(word, BtnStyle.Primary, onClick = { actions.open(item) })
                 }
-                Action(word, { actions.open(item) })
+                if (thread.section == Section.Later) {
+                    PillButton("Restore", BtnStyle.Secondary, onClick = {
+                        actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil - key))
+                    })
+                } else {
+                    PillButton("Later", BtnStyle.Secondary, selected = choosingLater, onClick = {
+                        choosingLater = !choosingLater
+                        if (choosingLater) showMore = false
+                    })
+                }
+                PillButton("Clear", BtnStyle.Ghost, onClick = { actions.clear(listOf(thread)) })
+                Spacer(Modifier.width(2.dp))
+                PillButton(if (showMore) "Less" else "More", BtnStyle.Ghost, selected = showMore, onClick = {
+                    showMore = !showMore
+                    if (showMore) choosingLater = false
+                })
             }
-            Action(if (flagged) "Unflag" else "Flag", { actions.flag(thread) })
-            if (thread.section == Section.Later) {
-                Action("Bring back", { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil - key)) })
-            } else {
-                Action("Later", { choosingLater = !choosingLater })
+
+            if (choosingLater && thread.section != Section.Later) {
+                Rule()
+                Text("REMIND LATER", style = Type.Label, color = Calm.Quiet)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InboxLogic.snoozes(ui.now).forEach { snooze ->
+                        PillButton(snooze.label, BtnStyle.Chip, compact = true, onClick = {
+                            actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil + (key to snooze.until)))
+                        })
+                    }
+                }
             }
-            Action("Clear", { actions.clear(listOf(thread)) })
-        }
-        if (choosingLater && thread.section != Section.Later) FlowRow(rows, horizontalArrangement = gap) {
-            InboxLogic.snoozes(ui.now).forEach { snooze ->
-                Action(snooze.label, { actions.sort(sorting.copy(snoozedUntil = sorting.snoozedUntil + (key to snooze.until))) }, style = Type.Detail)
+
+            if (showMore) {
+                Rule()
+                Text("SAVE TO", style = Type.Label, color = Calm.Quiet)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton("To read", BtnStyle.Chip, compact = true, onClick = { actions.addToRead(thread) })
+                    PillButton("Calendar", BtnStyle.Chip, compact = true, onClick = { actions.addToCalendar(thread) })
+                    PillButton("Kula", BtnStyle.Chip, compact = true, onClick = { actions.saveToKula(thread) })
+                }
+                Text("ORGANIZE", style = Type.Label, color = Calm.Quiet)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val important = key in sorting.important
+                    val quiet = key in sorting.quiet
+                    PillButton(
+                        if (flagged) "Flagged" else "Flag",
+                        BtnStyle.Chip,
+                        selected = flagged,
+                        compact = true,
+                        onClick = { actions.flag(thread) },
+                    )
+                    PillButton(
+                        "Important",
+                        BtnStyle.Chip,
+                        selected = important,
+                        compact = true,
+                        onClick = {
+                            actions.sort(
+                                sorting.copy(
+                                    important = if (important) sorting.important - key else sorting.important + key,
+                                    quiet = sorting.quiet - key,
+                                ),
+                            )
+                        },
+                    )
+                    PillButton(
+                        "Quiet",
+                        BtnStyle.Chip,
+                        selected = quiet,
+                        compact = true,
+                        onClick = {
+                            actions.sort(
+                                sorting.copy(
+                                    quiet = if (quiet) sorting.quiet - key else sorting.quiet + key,
+                                    important = sorting.important - key,
+                                ),
+                            )
+                        },
+                    )
+                    listOf(Group.Work, Group.Personal).forEach { g ->
+                        val active = g == group
+                        PillButton(
+                            g.name,
+                            BtnStyle.Chip,
+                            selected = active,
+                            compact = true,
+                            onClick = {
+                                actions.sort(sorting.copy(groups = if (active) sorting.groups - key else sorting.groups + (key to g)))
+                            },
+                        )
+                    }
+                }
             }
         }
-        // Secondary actions: saving elsewhere.
-        FlowRow(rows, horizontalArrangement = gap) {
-            Action("To read", { actions.addToRead(thread) }, color = Calm.Quiet, style = Type.Detail)
-            Action("Calendar", { actions.addToCalendar(thread) }, color = Calm.Quiet, style = Type.Detail)
-            Action("Save to Kula", { actions.saveToKula(thread) }, color = Calm.Quiet, style = Type.Detail)
-        }
-        // Sorting & group tags: compact labels so all four sit on one balanced line.
-        FlowRow(rows, horizontalArrangement = gap) {
-            val important = key in sorting.important
-            val quiet = key in sorting.quiet
-            @Composable
-            fun choice(word: String, on: Boolean, change: Sorting) =
-                Action(word, { actions.sort(change) }, color = if (on) Calm.Text else Calm.Quiet, style = Type.Detail)
-            choice(
-                if (important) "Important \u2713" else "Important", important,
-                sorting.copy(important = if (important) sorting.important - key else sorting.important + key, quiet = sorting.quiet - key),
-            )
-            choice(
-                if (quiet) "Quiet \u2713" else "Quiet", quiet,
-                sorting.copy(quiet = if (quiet) sorting.quiet - key else sorting.quiet + key, important = sorting.important - key),
-            )
-            listOf(Group.Work, Group.Personal).forEach { g ->
-                choice(
-                    if (g == group) "${g.name} \u2713" else g.name, g == group,
-                    sorting.copy(groups = if (g == group) sorting.groups - key else sorting.groups + (key to g)),
-                )
-            }
-        }
+        Spacer(Modifier.height(8.dp))
         Rule()
     }
 }

@@ -29,33 +29,28 @@ import com.rohan.calmports.ui.SectionLabel
 import com.rohan.calmports.ui.Space
 
 /**
- * Modes, the two daily windows and the seal. The first page is the overview; each mode has its own page.
+ * Modes and the two daily windows. The first page is the overview; each mode has its own page.
  */
 @Composable
 fun ModesScreen(onClose: () -> Unit) {
     val ctx = LocalContext.current
     val store = remember { ModeStore(ctx) }
-    val policy = remember { SealPolicy() }
     var modes by remember { mutableStateOf(store.modes()) }
     var schedule by remember { mutableStateOf(store.schedule()) }
     var override by remember { mutableStateOf(store.override()) }
-    var seal by remember { mutableStateOf(store.seal()) }
-    var note by remember { mutableStateOf<String?>(null) }
     var openMode by remember { mutableStateOf<Int?>(null) }
     var openWindow by remember { mutableStateOf<Int?>(null) }
 
-    val editable = policy.canEdit(seal)
-    fun saveModes(next: List<Mode>) { if (!editable) return; modes = next; store.saveModes(next); ModeEngine.applyGrayscale(ctx) }
-    fun saveSchedule(next: Schedule) { if (!editable) return; schedule = next; store.saveSchedule(next); ModeEngine.applyGrayscale(ctx) }
-    fun saveOverride(id: Int?) { if (!editable) return; override = id; store.setOverride(id); ModeEngine.applyGrayscale(ctx) }
-    fun saveSeal(next: SealState) { seal = next; store.saveSeal(next) }
+    fun saveModes(next: List<Mode>) { modes = next; store.saveModes(next); ModeEngine.applyGrayscale(ctx) }
+    fun saveSchedule(next: Schedule) { schedule = next; store.saveSchedule(next); ModeEngine.applyGrayscale(ctx) }
+    fun saveOverride(id: Int?) { override = id; store.setOverride(id); ModeEngine.applyGrayscale(ctx) }
 
     modes.firstOrNull { it.id == openMode }?.let { mode ->
-        ModePage(mode, editable, onBack = { openMode = null }) { next -> saveModes(modes.map { if (it.id == next.id) next else it }) }
+        ModePage(mode, onBack = { openMode = null }) { next -> saveModes(modes.map { if (it.id == next.id) next else it }) }
         return
     }
     openWindow?.let { i ->
-        WindowPage(i, schedule.windows.getOrNull(i), modes, editable, onBack = { openWindow = null }) { next ->
+        WindowPage(i, schedule.windows.getOrNull(i), modes, onBack = { openWindow = null }) { next ->
             val list = schedule.windows.toMutableList()
             if (next == null) { if (i < list.size) list.removeAt(i) }
             else if (i < list.size) list[i] = next else list.add(next)
@@ -71,8 +66,8 @@ fun ModesScreen(onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             val current = Modes.activeMode(Modes.minuteOfDay(java.time.LocalTime.now()), modes, schedule, override)
             SectionLabel("Now: ${current?.name ?: "no mode"}")
-            CheckRow("Follow the schedule", override == null, { saveOverride(null) }, enabled = editable)
-            modes.forEach { m -> CheckRow("Use ${m.name} now", override == m.id, { saveOverride(m.id) }, enabled = editable) }
+            CheckRow("Follow the schedule", override == null, { saveOverride(null) })
+            modes.forEach { m -> CheckRow("Use ${m.name} now", override == m.id, { saveOverride(m.id) }) }
             Rule()
 
             SectionLabel("Modes")
@@ -97,28 +92,9 @@ fun ModesScreen(onClose: () -> Unit) {
             }
             Rule()
 
-            SectionLabel("Seal")
-            Note(
-                if (!seal.sealed) "Not sealed."
-                else if (policy.passActive(seal)) "Sealed. Emergency pass running, ${(policy.passRemainingMs(seal) + 59_999) / 60_000} min left."
-                else "Sealed. Rules cannot be changed here.",
-            )
-            if (!seal.sealed) ListRow("Seal the rules", onClick = { saveSeal(policy.seal(seal)) })
-            else if (editable) ListRow("Unseal", onClick = { saveSeal(policy.unseal(seal)) })
-            if (seal.sealed && !policy.passActive(seal) && policy.passesLeft(seal) > 0) {
-                ListRow(
-                    "Use an emergency pass",
-                    detail = "${policy.passesLeft(seal)} of ${SealPolicy.PASSES_PER_MONTH} left this month, ${SealPolicy.PASS_MINUTES} minutes each",
-                    onClick = { policy.startPass(seal)?.let { saveSeal(it) } ?: run { note = "No pass available." } },
-                )
-            }
-            Note("Sealing only works inside this app. Calls, messages, Settings and safety apps are never blocked, and you can still uninstall.")
-            Rule()
-
             SectionLabel("Grayscale")
             if (GrayscaleController.canWrite(ctx)) Note("Permission granted. Grayscale follows the current mode.")
             else Note("Needs a one-time permission from a computer:\n${GrayscaleController.ADB_COMMAND}")
-            note?.let { Note(it) }
         }
     }
 }
@@ -128,7 +104,6 @@ private fun WindowPage(
     index: Int,
     w: TimeWindow?,
     modes: List<Mode>,
-    editable: Boolean,
     onBack: () -> Unit,
     onChange: (TimeWindow?) -> Unit,
 ) {
@@ -146,18 +121,18 @@ private fun WindowPage(
         Header("Window ${index + 1}", onBack = onBack)
         Rule()
         SectionLabel("Start (HH:MM)")
-        Input(start, { start = it; commit() }, "09:00", Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
+        Input(start, { start = it; commit() }, "09:00", Modifier.padding(horizontal = Space.Side), underline = true)
         SectionLabel("End (HH:MM)")
-        Input(end, { end = it; commit() }, "17:00", Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
+        Input(end, { end = it; commit() }, "17:00", Modifier.padding(horizontal = Space.Side), underline = true)
         SectionLabel("Mode")
-        modes.forEach { m -> CheckRow(m.name, modeId == m.id, { modeId = m.id; commit() }, enabled = editable) }
+        modes.forEach { m -> CheckRow(m.name, modeId == m.id, { modeId = m.id; commit() }) }
         Note("Saved once both times and a mode are filled in.")
-        if (w != null) ListRow("Remove window", enabled = editable, onClick = { onChange(null); onBack() })
+        if (w != null) ListRow("Remove window", onClick = { onChange(null); onBack() })
     }
 }
 
 @Composable
-private fun ModePage(m: Mode, editable: Boolean, onBack: () -> Unit, onChange: (Mode) -> Unit) {
+private fun ModePage(m: Mode, onBack: () -> Unit, onChange: (Mode) -> Unit) {
     var name by remember(m.id) { mutableStateOf(m.name) }
     var cap by remember(m.id) { mutableStateOf(if (m.capMinutes == 0) "" else m.capMinutes.toString()) }
     var delaySec by remember(m.id) { mutableStateOf(if (m.delaySeconds == 0) "" else m.delaySeconds.toString()) }
@@ -180,17 +155,16 @@ private fun ModePage(m: Mode, editable: Boolean, onBack: () -> Unit, onChange: (
         Header(m.name, onBack = onBack)
         Rule()
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            if (!editable) Note("Sealed: editing is locked.")
             SectionLabel("Name")
-            Input(name, { name = it; if (it.isNotBlank()) onChange(m.copy(name = it)) }, m.name, Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
+            Input(name, { name = it; if (it.isNotBlank()) onChange(m.copy(name = it)) }, m.name, Modifier.padding(horizontal = Space.Side), underline = true)
             SectionLabel("Daily screen-time cap, minutes")
-            Input(cap, { cap = it; onChange(m.copy(capMinutes = it.toIntOrNull()?.coerceIn(0, 1440) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
+            Input(cap, { cap = it; onChange(m.copy(capMinutes = it.toIntOrNull()?.coerceIn(0, 1440) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), underline = true)
             SectionLabel("Pause before opening, seconds")
-            Input(delaySec, { delaySec = it; onChange(m.copy(delaySeconds = it.toIntOrNull()?.coerceIn(0, 120) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), enabled = editable, underline = true)
+            Input(delaySec, { delaySec = it; onChange(m.copy(delaySeconds = it.toIntOrNull()?.coerceIn(0, 120) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), underline = true)
             SectionLabel("Apps")
-            ListRow("Apps shown", trailing = if (m.packages.isEmpty()) "All" else "${m.packages.size}", enabled = editable, onClick = { picking = 1 })
-            ListRow("Apps that get the pause", trailing = "${m.delayPackages.size}", enabled = editable, onClick = { picking = 2 })
-            CheckRow("Grayscale", m.grayscale, { onChange(m.copy(grayscale = !m.grayscale)) }, enabled = editable)
+            ListRow("Apps shown", trailing = if (m.packages.isEmpty()) "All" else "${m.packages.size}", onClick = { picking = 1 })
+            ListRow("Apps that get the pause", trailing = "${m.delayPackages.size}", onClick = { picking = 2 })
+            CheckRow("Grayscale", m.grayscale, { onChange(m.copy(grayscale = !m.grayscale)) })
         }
     }
 }

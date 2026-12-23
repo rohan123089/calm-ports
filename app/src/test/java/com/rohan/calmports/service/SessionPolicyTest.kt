@@ -459,7 +459,9 @@ class SessionPolicyTest {
         assertTrue(SessionPolicy.isInAppBrowserOrMedia("org.chromium.chrome.browser.customtabs.CustomTabActivity"))
         assertTrue(SessionPolicy.isInAppBrowserOrMedia("com.google.android.apps.search.lens.LensActivity"))
         assertTrue(SessionPolicy.isInAppBrowserOrMedia("com.google.android.apps.search.voice.VoiceSearchActivity"))
-        assertTrue(SessionPolicy.isInAppBrowserOrMedia("android.widget.FrameLayout", setOf("url_bar")))
+        assertTrue(SessionPolicy.isInAppBrowserOrMedia("android.widget.FrameLayout", setOf("com.android.chrome:id/url_bar")))
+        assertTrue(SessionPolicy.isInAppBrowserOrMedia("android.widget.FrameLayout", setOf("custom_tabs_toolbar")))
         assertFalse(SessionPolicy.isInAppBrowserOrMedia("com.google.android.googlequicksearchbox.SearchActivity", setOf("search_box", "results_list")))
+        assertFalse(SessionPolicy.isInAppBrowserOrMedia("com.google.android.apps.search.assistant.surfaces.EntryActivity", setOf("lens_icon", "voice_search_view", "web_view_container")))
     }
 }

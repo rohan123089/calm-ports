@@ -4,18 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OpenPolicyTest {
-    @Test fun noCapNoDelayOpens() = assertEquals(OpenDecision.Open, OpenPolicy.decide(0, false, false, false))
+    @Test fun noCapNoDelayOpens() = assertEquals(OpenDecision.Open, OpenPolicy.decide(0, false))
 
-    @Test fun delayWaits() = assertEquals(OpenDecision.Wait(15), OpenPolicy.decide(15, false, false, false))
+    @Test fun delayWaits() = assertEquals(OpenDecision.Wait(15), OpenPolicy.decide(15, false))
 
     @Test fun overCapWaitsAMinute() {
-        val d = OpenPolicy.decide(10, true, false, false) as OpenDecision.Wait
+        val d = OpenPolicy.decide(10, true) as OpenDecision.Wait
         assertEquals(60, d.seconds)
     }
 
-    @Test fun sealedOverCapIsBlockedUntilPass() {
-        assertTrue(OpenPolicy.decide(0, true, true, false) is OpenDecision.Blocked)
-        assertTrue(OpenPolicy.decide(0, true, true, true) is OpenDecision.Wait)
+    @Test fun overCapIsNotBlocked() {
+        assertTrue(OpenPolicy.decide(0, true) is OpenDecision.Wait)
     }
 
     @Test fun capMath() {

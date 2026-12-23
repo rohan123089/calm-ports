@@ -84,6 +84,14 @@ object Agenda {
     fun fromTodoNotes(noteTexts: List<String>, today: LocalDate): List<AgendaItem> =
         fromTodoNotesWithSource(noteTexts.map { "" to it }, today)
 
+    /** Removes `[at:: ...]` and `[cal:: ...]` Kula metadata tags from a task title. */
+    fun stripMeta(title: String): String =
+        title.replace(AT, "").replace(CAL, "").replace(Regex("""\s{2,}"""), " ").trim()
+
+    /** Extracts the padded `HH:MM` from an `[at:: HH:MM]` tag, if present. */
+    fun extractAtTime(rawTaskText: String): String =
+        AT.find(rawTaskText)?.groupValues?.get(1)?.let { pad(it) }.orEmpty()
+
     /** Like [fromTodoNotes], keeping each note's relative path and raw task line text for editing. */
     fun fromTodoNotesWithSource(notes: List<Pair<String, String>>, today: LocalDate): List<AgendaItem> {
         val todayStr = TodoFormat.today(today)
@@ -94,8 +102,8 @@ object Agenda {
                 if (t.done) continue
                 val parsed = TodoFormat.parseTaskText(t.text)
                 if (parsed.due.isEmpty() || parsed.due > last) continue
-                val at = AT.find(t.text)?.groupValues?.get(1)?.let { pad(it) }.orEmpty()
-                val title = parsed.title.replace(AT, "").replace(CAL, "").replace(Regex("""\s{2,}"""), " ").trim()
+                val at = extractAtTime(t.text)
+                val title = stripMeta(parsed.title)
                 if (title.isEmpty()) continue
                 out += AgendaItem(
                     day = parsed.due,

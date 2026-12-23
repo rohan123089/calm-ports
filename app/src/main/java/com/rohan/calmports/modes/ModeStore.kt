@@ -4,9 +4,20 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Thin SharedPreferences persistence for modes, schedule, override, seal state and open log. */
+/** Thin SharedPreferences persistence for modes, schedule, override and open log. */
 class ModeStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    init {
+        if (prefs.getBoolean("sealed", false)) {
+            prefs.edit()
+                .remove("sealed")
+                .remove("seal_month")
+                .remove("seal_used")
+                .remove("seal_until")
+                .apply()
+        }
+    }
 
     fun modes(): List<Mode> {
         val raw = prefs.getString("modes", null) ?: return Modes.defaults()
@@ -52,22 +63,6 @@ class ModeStore(context: Context) {
         val e = prefs.edit()
         if (id == null) e.remove("override") else e.putInt("override", id)
         e.apply()
-    }
-
-    fun seal(): SealState = SealState(
-        sealed = prefs.getBoolean("sealed", false),
-        month = prefs.getString("seal_month", "") ?: "",
-        passesUsed = prefs.getInt("seal_used", 0),
-        passUntilMs = prefs.getLong("seal_until", 0L),
-    )
-
-    fun saveSeal(s: SealState) {
-        prefs.edit()
-            .putBoolean("sealed", s.sealed)
-            .putString("seal_month", s.month)
-            .putInt("seal_used", s.passesUsed)
-            .putLong("seal_until", s.passUntilMs)
-            .apply()
     }
 
     fun openLog(): OpenLog = OpenLog.decode(prefs.getString("open_log", "") ?: "")

@@ -82,6 +82,7 @@ class ScreenshotTest {
         favorites = listOf("Phone", "Messages", "WhatsApp", "Gmail", "Outlook", "Camera").map(::app),
         waiting = 3,
         unread = 2,
+        weather = "57° · Partly cloudy",
     )
 
     @Test fun home() = shoot("home") { HomeContent(home, object : HomeActions {}) }
@@ -100,6 +101,32 @@ class ScreenshotTest {
 
     @Test fun appsSearch() = shoot("apps-search") {
         AppsContent(AppsUi(apps, query = "cam"), object : AppsActions {}, autoFocus = false)
+    }
+
+    @Test fun appsSearchUniversal() = shoot("apps-search-universal") {
+        val hits = listOf(
+            com.rohan.calmports.home.SearchResult(
+                com.rohan.calmports.home.SearchEntry("cal:1", com.rohan.calmports.home.SearchKind.Calendar, "Dentist appointment", "10:00 · Main St · Work", trailing = "Tomorrow"),
+                85,
+            ),
+            com.rohan.calmports.home.SearchResult(
+                com.rohan.calmports.home.SearchEntry("todo:1", com.rohan.calmports.home.SearchKind.Todo, "Confirm dentist insurance", "To-do", trailing = "Today"),
+                70,
+            ),
+            com.rohan.calmports.home.SearchResult(
+                com.rohan.calmports.home.SearchEntry("note:1", com.rohan.calmports.home.SearchKind.Note, "Dental questions", "note · Ask about night guard", trailing = "2026-12-20"),
+                55,
+            ),
+            com.rohan.calmports.home.SearchResult(
+                com.rohan.calmports.home.SearchEntry("inbox:1", com.rohan.calmports.home.SearchKind.Inbox, "Dr. Shah", "Gmail · Confirming your appointment", trailing = "2"),
+                50,
+            ),
+        )
+        AppsContent(
+            AppsUi(apps, query = "dentist", localResults = hits),
+            object : AppsActions {},
+            autoFocus = false,
+        )
     }
 
     @Test fun inbox() = shoot("inbox") {

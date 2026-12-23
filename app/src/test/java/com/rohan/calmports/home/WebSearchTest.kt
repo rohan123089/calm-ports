@@ -10,4 +10,11 @@ class WebSearchTest {
             WebSearch.url("  salt & water 100% "),
         )
     }
+
+    @Test fun queryIsEncodedIntoGoogleDriveSearchUrl() {
+        assertEquals(
+            "https://drive.google.com/drive/search?q=tax+2026+%26+receipts",
+            WebSearch.driveUrl("  tax 2026 & receipts "),
+        )
+    }
 }

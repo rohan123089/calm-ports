@@ -315,6 +315,10 @@ private fun OptionsSheet(
         }
         SectionLabel("Calm ports")
         ListRow(
+            "Calm ports Settings",
+            onClick = { actions.closeOptions(); actions.openSettings() },
+        )
+        ListRow(
             "Show the real app",
             detail = "Leaves a small Calm button to return",
             onClick = { actions.closeOptions(); actions.showOriginal() },
@@ -345,11 +349,6 @@ private fun OptionsSheet(
             detail = "Clears from clipboard in 2 min",
             color = Calm.Quiet,
             onClick = { actions.closeOptions(); actions.exportScreen(false) },
-        )
-        ListRow(
-            "Calm ports Settings",
-            color = Calm.Quiet,
-            onClick = { actions.closeOptions(); actions.openSettings() },
         )
     }
 }

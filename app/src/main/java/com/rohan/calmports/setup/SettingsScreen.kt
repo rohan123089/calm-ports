@@ -48,7 +48,7 @@ fun SettingsContent(
         ListRow("Calm apps", detail = "Which apps open as plain text", onClick = onCalmApps)
         ListRow("Apps on Home", detail = "Order and remove", onClick = onHomeApps)
         ListRow("Inbox apps", detail = "Whose notifications are listed", onClick = onInboxApps)
-        ListRow("Modes and Seal", detail = "Pauses, limits, grayscale", onClick = onModes)
+        ListRow("Modes", detail = "Pauses, limits, grayscale", onClick = onModes)
         if (kulaConnected) {
             ListRow("Disconnect Kula folder", detail = "Choose another in Setup", onClick = onDisconnectKula)
         }
@@ -68,7 +68,7 @@ fun SettingsContent(
             swipeOn,
             onSwipe,
             enabled = accessibilityOn,
-            detail = if (accessibilityOn) "Pixel launcher only" else "Needs Accessibility switched on",
+            detail = if (accessibilityOn) "Opens calm search instead of the Pixel drawer" else "Needs Accessibility switched on",
         )
         CheckRow(
             "Overlay Google / Pixel search",
@@ -77,13 +77,13 @@ fun SettingsContent(
             enabled = accessibilityOn,
             detail = when {
                 !accessibilityOn -> "Needs Accessibility switched on"
-                widgetBound -> "Calm look over bound Google Search widget & Pixel drawer"
-                else -> "Calm look over Global Search fallback & Pixel drawer"
+                widgetBound -> "Calm look when handing off to Google app & Pixel drawer"
+                else -> "Calm look over Google app search & Pixel drawer"
             },
         )
         ListRow(
             "Google Search widget",
-            detail = if (widgetBound) "Bound \u00B7 tap to re-bind or clear" else "Not bound \u00B7 tap to bind for exact widget engine",
+            detail = if (widgetBound) "Bound \u00B7 tap to re-bind" else "Not bound \u00B7 optional, for Google widget entry",
             onClick = onBindWidget,
         )
     }

@@ -178,6 +178,31 @@ class Vault(private val app: Context) {
 
     fun addNote(text: String): Boolean = addCapture(text)
 
+    /** Copies a local recorded `.m4a` voice memo into `Inbox/Audio/` without overwriting existing files. */
+    fun saveAudioToInbox(audioFile: java.io.File, baseStem: String): String? = synchronized(writeLock) {
+        if (!audioFile.exists() || audioFile.length() == 0L) return@synchronized null
+        val tree = treeUri ?: return@synchronized null
+        val cleanStem = baseStem.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-').ifEmpty { "memo" }
+        val baseRel = "Inbox/Audio/$cleanStem.m4a"
+        val rel = VaultLogic.uniqueRelPath(baseRel) { uriFor(it) != null }
+        val fileName = rel.substringAfterLast('/')
+        val parent = ensureDir(tree, "Inbox/Audio") ?: return@synchronized null
+        val created = runCatching {
+            DocumentsContract.createDocument(app.contentResolver, parent, "audio/mp4", fileName)
+        }.getOrNull() ?: return@synchronized null
+        val copied = runCatching {
+            audioFile.inputStream().use { input ->
+                app.contentResolver.openOutputStream(created, "w")?.use { output -> input.copyTo(output) } != null
+            }
+        }.getOrDefault(false)
+        if (!copied) {
+            runCatching { DocumentsContract.deleteDocument(app.contentResolver, created) }
+            return@synchronized null
+        }
+        val savedName = displayName(created) ?: fileName
+        "Inbox/Audio/$savedName"
+    }
+
     // ---- To read ----
 
     fun readList(): List<ReadEntry> = ReadList.parse(readText(ReadList.PATH))

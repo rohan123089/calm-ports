@@ -34,7 +34,7 @@ fun FrictionGate(appLabel: String, seconds: Int, onOpen: () -> Unit, onCancel: (
         Rule()
         if (note.isNotEmpty()) Note(note)
         if (!canOpen) {
-            // Sealed and over the limit: only Cancel.
+            // Opening is disabled: only Cancel.
         } else if (left > 0) {
             ListRow("Wait $left seconds.", color = Calm.Quiet)
         } else {

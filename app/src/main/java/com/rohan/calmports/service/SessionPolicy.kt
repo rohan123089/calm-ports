@@ -142,34 +142,33 @@ object SessionPolicy {
     const val GOOGLE_SEARCH_PACKAGE = "com.google.android.googlequicksearchbox"
 
     private val MEDIA_OR_BROWSER_CLASSES = listOf(
-        "customtab",
-        "webview",
-        "browser",
-        "lens",
-        "voice",
-        "speech",
-        "assist",
-        "camera",
+        "customtabactivity",
+        "customtabs",
+        "lensactivity",
+        "voicesearchactivity",
+        "speechactivity",
+        "cameraactivity",
     )
 
     private val MEDIA_OR_BROWSER_IDS = listOf(
         "url_bar",
-        "custom_tabs",
-        "lens_",
-        "voice_search_view",
-        "web_view",
+        "custom_tabs_toolbar",
+        "custom_tabs_close",
+        "cct_url_bar",
     )
 
     /**
-     * True when Google Search has transitioned into an in-app browser / Custom Tab, Lens camera
-     * viewfinder, or voice listening UI, so the calm overlay should step aside to the pill.
+     * True when Google Search has transitioned into a separate in-app browser / Custom Tab,
+     * Lens camera viewfinder, or voice listening activity, so the calm overlay should step aside
+     * to the pill. Avoids broad substrings (like "lens_", "assist", "web_view") that appear
+     * inside the Google Search bar itself.
      */
     fun isInAppBrowserOrMedia(className: String?, viewIds: Set<String> = emptySet()): Boolean {
         val cls = className?.lowercase().orEmpty()
         if (cls.isNotEmpty() && MEDIA_OR_BROWSER_CLASSES.any { it in cls }) return true
         return viewIds.any { id ->
-            val lower = id.lowercase()
-            MEDIA_OR_BROWSER_IDS.any { lower.contains(it) }
+            val lower = id.substringAfterLast('/').lowercase()
+            MEDIA_OR_BROWSER_IDS.any { lower == it || lower.startsWith("${it}_") }
         }
     }
 

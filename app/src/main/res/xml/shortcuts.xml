@@ -22,4 +22,16 @@
             <extra android:name="voice" android:value="true" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="settings"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/settings_label"
+        android:shortcutLongLabel="@string/settings_label">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.rohan.calmports"
+            android:targetClass="com.rohan.calmports.MainActivity">
+            <extra android:name="settings" android:value="true" />
+        </intent>
+    </shortcut>
 </shortcuts>

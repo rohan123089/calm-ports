@@ -44,18 +44,29 @@ import com.rohan.calmports.apps.Favorites
 import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarApp
 import com.rohan.calmports.calendar.CalendarContent
+import com.rohan.calmports.calendar.CalendarReader
 import com.rohan.calmports.calendar.CalendarUi
 import com.rohan.calmports.home.ActionParser
 import com.rohan.calmports.home.Agenda
 import com.rohan.calmports.home.AgendaItem
 import com.rohan.calmports.home.AssistantHandoff
+import com.rohan.calmports.home.ContactFormat
+import com.rohan.calmports.home.ContactsReader
 import com.rohan.calmports.home.HomeActions
 import com.rohan.calmports.home.HomeContent
 import com.rohan.calmports.home.HomeData
 import com.rohan.calmports.home.HomeUi
 import com.rohan.calmports.home.QuickAction
+import com.rohan.calmports.home.QuickCalc
+import com.rohan.calmports.home.SearchEntry
+import com.rohan.calmports.home.SearchKind
+import com.rohan.calmports.home.SearchResult
 import com.rohan.calmports.home.SearchWidgetHost
+import com.rohan.calmports.home.SmartQuery
+import com.rohan.calmports.home.SystemSettingsSearch
+import com.rohan.calmports.home.UniversalSearch
 import com.rohan.calmports.home.WebSearch
+import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.inbox.InboxItem
 import com.rohan.calmports.inbox.InboxLogic
 import com.rohan.calmports.inbox.InboxPrefs
@@ -183,9 +194,13 @@ class MainActivity : ComponentActivity() {
 
     private fun attachSearchWidget() {
         val slot = widgetContainer ?: return
+        val boundId = SearchWidgetHost.boundWidgetId(this)
+        if (boundId != AppWidgetManager.INVALID_APPWIDGET_ID && SearchWidgetHost.attachedId() == boundId && slot.childCount > 0) {
+            return
+        }
         slot.removeAllViews()
         val view = SearchWidgetHost.createBoundView(this)
-        SearchWidgetHost.attachView(view)
+        SearchWidgetHost.attachView(view, if (view != null) boundId else AppWidgetManager.INVALID_APPWIDGET_ID)
         if (view != null) {
             slot.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
@@ -292,7 +307,7 @@ class MainActivity : ComponentActivity() {
         when (pages.lastOrNull()) {
             null -> Main(pager, vault, now, data, apps, calm, favorites, byPackage, ::push)
             // Keyed, so each swipe up starts with an empty search box.
-            Page.Apps -> key(goHome) { Apps(vault, apps, calm, favorites, ::push, ::pop) }
+            Page.Apps -> key(goHome) { Apps(pager, vault, data, apps, byPackage, calm, favorites, ::push, ::pop) }
             Page.Setup -> SetupScreen(refresh, changed = { refresh++ }, onDone = ::pop)
             Page.Settings -> {
                 val connected by CalmService.connected.collectAsState()
@@ -305,9 +320,9 @@ class MainActivity : ComponentActivity() {
                     val id = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)
                         ?: pendingWidgetId
                     if (result.resultCode == RESULT_OK && id != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                        SearchWidgetHost.saveWidgetId(this, id)
+                        SearchWidgetHost.replaceWidgetId(this, id)
                         attachSearchWidget()
-                    } else if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    } else if (id != AppWidgetManager.INVALID_APPWIDGET_ID && id != SearchWidgetHost.boundWidgetId(this)) {
                         runCatching { SearchWidgetHost.host(this).deleteAppWidgetId(id) }
                     }
                     pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
@@ -335,10 +350,6 @@ class MainActivity : ComponentActivity() {
                     widgetBound = widgetBound,
                     onOverlaySearch = { CalmService.setOverlaySearch(this, !overlaySearch); refresh++ },
                     onBindWidget = {
-                        if (widgetBound) {
-                            SearchWidgetHost.clearWidget(this)
-                            attachSearchWidget()
-                        }
                         val provider = SearchWidgetHost.findGoogleSearchProvider(this)
                         if (provider != null && SearchWidgetHost.trySilentBind(this, provider.provider) != null) {
                             attachSearchWidget()
@@ -419,6 +430,25 @@ class MainActivity : ComponentActivity() {
                     val conversations by MessageInbox.list.collectAsState()
                     val inboxPrefs = remember { InboxPrefs(this@MainActivity) }
                     var unread by remember { mutableIntStateOf(0) }
+                    var weather by remember { mutableStateOf(com.rohan.calmports.home.WeatherReader.cached(this@MainActivity)) }
+                    var weatherGranted by remember(refresh) { mutableStateOf(com.rohan.calmports.home.WeatherReader.hasPermission(this@MainActivity)) }
+                    var weatherTick by remember { mutableIntStateOf(0) }
+                    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                        weatherGranted = granted
+                        if (granted) weatherTick++
+                        refresh++
+                    }
+                    LaunchedEffect(refresh, weatherGranted, weatherTick) {
+                        if (weatherGranted) {
+                            val fresh = withContext(Dispatchers.IO) {
+                                com.rohan.calmports.home.WeatherReader.fetchIfStale(
+                                    applicationContext,
+                                    force = weatherTick > 0,
+                                )
+                            }
+                            if (fresh != null) weather = fresh
+                        }
+                    }
                     LaunchedEffect(refresh, pages.size) {
                         unread = withContext(Dispatchers.IO) { runCatching { vault.readList().count { !it.done } }.getOrDefault(0) }
                     }
@@ -428,6 +458,11 @@ class MainActivity : ComponentActivity() {
                         InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = cleared), sorting, nowMs,
                     )
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
+                    val weatherText = when {
+                        weather != null -> weather?.display()
+                        !weatherGranted -> "Weather"
+                        else -> null
+                    }
                     HomeContent(
                         HomeUi(
                             now = now,
@@ -438,24 +473,54 @@ class MainActivity : ComponentActivity() {
                             waiting = waiting,
                             unread = unread,
                             needsSetup = !done.containsAll(ESSENTIAL),
+                            weather = weatherText,
                         ),
                         object : HomeActions {
                             override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
+                            override fun weather() {
+                                if (!weatherGranted) {
+                                    locationPermission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                                } else if (!com.rohan.calmports.home.WeatherApp.open(this@MainActivity)) {
+                                    weatherTick++
+                                }
+                            }
+                            override fun weatherRefresh() {
+                                if (!weatherGranted) {
+                                    locationPermission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                                } else {
+                                    weatherTick++
+                                }
+                            }
+                            override fun notifications() {
+                                val opened = CalmService.instance?.openNotifications() == true
+                                if (!opened) swipeTo(INBOX)
+                            }
                             override fun calendar() = swipeTo(CALENDAR)
                             override fun inbox() = swipeTo(INBOX)
                             override fun toRead() = push(Page.ToRead)
-                            override fun apps() {
-                                val service = CalmService.instance
-                                if (CalmService.overlaySearchEnabled(this@MainActivity) && service != null) {
-                                    service.startSearchSession()
-                                } else {
-                                    push(Page.Apps)
-                                }
-                            }
+                            override fun apps() = push(Page.Apps)
                             override fun modes() = push(Page.Modes)
                             override fun setup() = push(Page.Setup)
                             override fun capture(voice: Boolean) {
                                 startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_VOICE, voice))
+                            }
+                            override fun newTodo() {
+                                startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_MODE, CaptureActivity.MODE_TODO))
+                            }
+                            override fun newEvent() {
+                                CalendarApp.newEvent(this@MainActivity)
+                            }
+                            override fun timer() {
+                                val timers = Intent(AlarmClock.ACTION_SHOW_TIMERS)
+                                if (runCatching { startActivity(timers) }.isFailure) {
+                                    runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+                                }
+                            }
+                            override fun call() {
+                                dial(this@MainActivity, "")
+                            }
+                            override fun camera() {
+                                runCatching { startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
                             }
                             override fun open(app: PortedApp) = this@MainActivity.open(app)
                         },
@@ -512,12 +577,259 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private class TodoTarget(
+        val rel: String,
+        val rawTaskText: String,
+        val snapshot: SafeEdit.Snapshot,
+    )
+
+    private class DiskSearchIndex(
+        val entries: List<SearchEntry> = emptyList(),
+        val eventsById: Map<String, AgendaItem> = emptyMap(),
+        val todosById: Map<String, TodoTarget> = emptyMap(),
+        val readById: Map<String, ReadEntry> = emptyMap(),
+        val expandedDetails: Map<String, String> = emptyMap(),
+        val contactPhones: Map<String, String> = emptyMap(),
+    )
+
     @Composable
-    private fun Apps(vault: Vault, apps: List<PortedApp>, calm: Set<String>, favorites: List<String>, push: (Page) -> Unit, pop: () -> Unit) {
+    private fun Apps(
+        pager: PagerState,
+        vault: Vault,
+        data: HomeData?,
+        apps: List<PortedApp>,
+        byPackage: Map<String, PortedApp>,
+        calm: Set<String>,
+        favorites: List<String>,
+        push: (Page) -> Unit,
+        pop: () -> Unit,
+    ) {
+        val scope = rememberCoroutineScope()
         var query by remember { mutableStateOf("") }
         var notice by remember { mutableStateOf("") }
+        var indexing by remember { mutableStateOf(true) }
+        var diskIndex by remember { mutableStateOf(DiskSearchIndex()) }
+        val conversations by MessageInbox.list.collectAsState()
         val action = remember(query) { ActionParser.parse(query, TodoFormat.today()) }
         val visible = remember(refresh) { apps.filter { ModeEngine.isAppVisible(this, it.packageName) } }
+
+        fun openPagerTab(page: Int) {
+            pop()
+            scope.launch { pager.scrollToPage(page) }
+        }
+
+        // Expensive provider/disk reads run only when data may have changed — never on every notification tick.
+        LaunchedEffect(refresh) {
+            indexing = true
+            val built = withContext(Dispatchers.IO) {
+                val entries = ArrayList<SearchEntry>()
+                val eventsById = HashMap<String, AgendaItem>()
+                val todosById = HashMap<String, TodoTarget>()
+                val readById = HashMap<String, ReadEntry>()
+                val expandedDetails = HashMap<String, String>()
+                val contactPhones = HashMap<String, String>()
+                val today = LocalDate.now()
+                val todayStr = TodoFormat.today(today)
+
+                // Device contacts (optional READ_CONTACTS).
+                if (ContactsReader.hasPermission(this@MainActivity)) {
+                    val contacts = runCatching { ContactsReader.read(this@MainActivity) }.getOrDefault(emptyList())
+                    contacts.forEachIndexed { idx, c ->
+                        val id = "contact:${c.id}:$idx"
+                        entries.add(
+                            SearchEntry(
+                                id = id,
+                                kind = SearchKind.Contact,
+                                title = c.name,
+                                detail = c.phone,
+                                keywords = ContactFormat.digitsKey(c.phone),
+                            ),
+                        )
+                        contactPhones[id] = c.phone
+                    }
+                }
+
+                // Google Calendar events (past 30 days through next 180 days, read only).
+                if (CalendarReader.granted(this@MainActivity)) {
+                    val zone = ZoneId.systemDefault()
+                    val events = runCatching {
+                        CalendarReader.events(this@MainActivity, today.minusDays(30), 210, zone)
+                    }.getOrDefault(emptyList())
+                    events.forEachIndexed { idx, e ->
+                        val start = java.time.Instant.ofEpochMilli(e.startMs).atZone(if (e.allDay) java.time.ZoneOffset.UTC else zone)
+                        val day = start.toLocalDate().toString()
+                        val time = if (e.allDay) "" else "%02d:%02d".format(start.hour, start.minute)
+                        val dayLabel = TodoFormat.dayLabel(day, todayStr)
+                        val item = AgendaItem(
+                            day = day,
+                            time = time,
+                            title = e.title,
+                            kind = com.rohan.calmports.home.Kind.Event,
+                            source = e.calendar,
+                            location = e.location,
+                            eventId = e.eventId,
+                            startMs = e.startMs,
+                            endMs = e.endMs,
+                        )
+                        val id = "cal:${e.eventId}:$idx"
+                        val detail = listOf(time.ifEmpty { "All day" }, e.location, e.calendar)
+                            .filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+                        entries.add(
+                            SearchEntry(
+                                id = id,
+                                kind = SearchKind.Calendar,
+                                title = e.title,
+                                detail = detail,
+                                trailing = dayLabel,
+                                keywords = "${e.location} ${e.calendar} $day $dayLabel",
+                            ),
+                        )
+                        eventsById[id] = item
+                        val endTime = if (!e.allDay && e.endMs > e.startMs) {
+                            val end = java.time.Instant.ofEpochMilli(e.endMs).atZone(zone)
+                            "%02d:%02d".format(end.hour, end.minute)
+                        } else ""
+                        val timeRange = when {
+                            e.allDay -> "All day"
+                            endTime.isNotEmpty() && endTime != time -> "$time\u2013$endTime"
+                            else -> time
+                        }
+                        val dateLine = if (dayLabel == day) day else "$dayLabel \u00B7 $day"
+                        expandedDetails[id] = listOf(dateLine, timeRange, e.location, e.calendar)
+                            .filter { it.isNotBlank() }.joinToString("\n")
+                    }
+                }
+
+                // Kula vault: ALL open to-dos (including undated), captures/notes, and To read list.
+                if (runCatching { vault.hasVault() }.getOrDefault(false)) {
+                    val todoFiles = runCatching { vault.todoFiles() }.getOrDefault(emptyList())
+                    for (file in todoFiles) {
+                        val listName = file.rel.substringAfterLast('/').removeSuffix(".md")
+                        TodoFormat.listTasks(file.text).filterNot { it.done }.forEachIndexed { idx, task ->
+                            val parsed = TodoFormat.parseTaskText(task.text)
+                            val title = Agenda.stripMeta(parsed.title)
+                            if (title.isEmpty()) return@forEachIndexed
+                            val atTime = Agenda.extractAtTime(task.text)
+                            val id = "todo:${file.rel}:$idx"
+                            val dueLabel = if (parsed.due.isNotEmpty()) TodoFormat.dayLabel(parsed.due, todayStr) else ""
+                            val detail = listOf(listName, atTime).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+                            entries.add(
+                                SearchEntry(
+                                    id = id,
+                                    kind = SearchKind.Todo,
+                                    title = title,
+                                    detail = detail,
+                                    trailing = dueLabel,
+                                    keywords = "${task.text} $dueLabel",
+                                ),
+                            )
+                            todosById[id] = TodoTarget(file.rel, task.text, file.snapshot)
+                            expandedDetails[id] = listOf(file.rel, dueLabel, atTime).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+                        }
+                    }
+
+                    val captures = runCatching { vault.recentCaptures(limit = 100) }.getOrDefault(emptyList())
+                    for (c in captures) {
+                        val item = c.item
+                        val id = "note:${c.rel}"
+                        val date = item.created.take(10)
+                        val detail = listOf(item.kind, item.preview.take(70))
+                            .filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+                        val full = listOf(
+                            listOf(item.kind, item.source, item.created.take(16).replace('T', ' ')).filter { it.isNotBlank() }.joinToString(" \u00B7 "),
+                            if (item.why.isNotBlank()) "Why: ${item.why}" else "",
+                            item.preview,
+                            item.labels.joinToString(", ") { "#$it" },
+                        ).filter { it.isNotBlank() }.joinToString("\n")
+                        val kw = listOf(item.why, item.preview, item.labels.joinToString(" "), c.rel, date).joinToString(" ")
+                        entries.add(SearchEntry(id, SearchKind.Note, item.title.ifBlank { item.preview.take(60) }, detail, trailing = date, keywords = kw))
+                        expandedDetails[id] = full
+                    }
+
+                    val reads = runCatching { vault.readList() }.getOrDefault(emptyList())
+                    reads.forEachIndexed { idx, e ->
+                        val id = "read:$idx:${e.raw.hashCode()}"
+                        val host = if (e.url.isNotEmpty()) runCatching { Uri.parse(e.url).host?.removePrefix("www.") }.getOrNull().orEmpty() else ""
+                        val detail = listOf(
+                            if (e.file.isNotEmpty()) "File" else host,
+                            e.added,
+                        ).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+                        entries.add(SearchEntry(id, SearchKind.ToRead, e.title, detail, trailing = if (e.done) "Done" else "", keywords = "${e.url} ${e.file}"))
+                        readById[id] = e
+                        if (e.url.isEmpty() && e.file.isEmpty()) {
+                            val status = if (e.done) "Done" else "Unread"
+                            val meta = listOf(
+                                if (e.added.isNotBlank()) "Added ${e.added}" else "",
+                                status,
+                            ).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+                            expandedDetails[id] = listOf(e.title, meta).filter { it.isNotBlank() }.joinToString("\n")
+                        }
+                    }
+                }
+
+                DiskSearchIndex(entries, eventsById, todosById, readById, expandedDetails, contactPhones)
+            }
+            diskIndex = built
+            indexing = false
+        }
+
+        // In-memory sources combine instantaneously with zero disk IO and zero flicker.
+        val pagesById = remember(refresh) {
+            linkedMapOf<String, () -> Unit>(
+                "page:inbox" to { openPagerTab(INBOX) },
+                "page:calendar" to { openPagerTab(CALENDAR) },
+                "page:to-read" to { push(Page.ToRead) },
+                "page:kula-inbox" to { push(Page.KulaInbox) },
+                "page:modes" to { push(Page.Modes) },
+                "page:settings" to { push(Page.Settings) },
+                "page:setup" to { push(Page.Setup) },
+                "page:calm-apps" to { push(Page.CalmApps) },
+                "page:home-apps" to { push(Page.HomeApps) },
+                "page:inbox-apps" to { push(Page.InboxApps) },
+            )
+        }
+        val shortcutEntries = remember {
+            listOf(
+                SearchEntry("page:inbox", SearchKind.Shortcut, "Inbox", "Messages, emails, missed calls"),
+                SearchEntry("page:calendar", SearchKind.Shortcut, "Calendar", "Events and Kula to-dos"),
+                SearchEntry("page:to-read", SearchKind.Shortcut, "To read", "Saved links, notes, and files"),
+                SearchEntry("page:kula-inbox", SearchKind.Shortcut, "Kula inbox", "Recent quick captures"),
+                SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Pauses, limits, grayscale"),
+                SearchEntry("page:settings", SearchKind.Shortcut, "Settings", "Setup, search, calm apps"),
+                SearchEntry("page:setup", SearchKind.Shortcut, "Setup", "Permissions and home screen"),
+                SearchEntry("page:calm-apps", SearchKind.Shortcut, "Calm apps", "Choose apps that open as plain text"),
+                SearchEntry("page:home-apps", SearchKind.Shortcut, "Apps on Home", "Order and remove"),
+                SearchEntry("page:inbox-apps", SearchKind.Shortcut, "Inbox apps", "Notification sources"),
+            )
+        }
+        val systemEntries = remember { SystemSettingsSearch.entries() }
+        val appEntries = remember(apps) {
+            apps.map { SearchEntry("app:${it.packageName}", SearchKind.App, it.label, keywords = it.packageName) }
+        }
+        val inboxData = remember(conversations, data?.calls, refresh) {
+            val inboxPrefs = InboxPrefs(this@MainActivity)
+            val merged = InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = inboxPrefs.clearedCalls())
+            val map = HashMap<String, InboxItem>(merged.size)
+            val entries = merged.map { item ->
+                val id = "inbox:${item.key}"
+                val appLabel = byPackage[item.packageName]?.label.orEmpty()
+                val snippet = item.lines.lastOrNull().orEmpty().take(90)
+                val detail = listOf(appLabel, snippet).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+                val trailing = if (item.count > 1) "${item.count}" else ""
+                val kw = (item.lines + item.links + item.number).joinToString(" ")
+                map[id] = item
+                SearchEntry(id, SearchKind.Inbox, item.who, detail, trailing = trailing, keywords = kw)
+            }
+            entries to map
+        }
+
+        val allEntries = remember(appEntries, diskIndex.entries, inboxData.first, shortcutEntries, systemEntries) {
+            appEntries + diskIndex.entries + inboxData.first + shortcutEntries + systemEntries
+        }
+        val localResults = remember(query, allEntries) { UniversalSearch.search(query, allEntries) }
+        val calcResult = remember(query, action) { if (action == null) QuickCalc.evaluate(query) else null }
+        val openUrl = remember(query, action) { if (action == null) SmartQuery.openUrl(query) else null }
+        val phoneNumber = remember(query, action) { if (action == null) SmartQuery.phoneNumber(query) else null }
         val command = when (action) {
             is QuickAction.Todo -> action.describe(TodoFormat.today())
             is QuickAction.Note -> action.describe()
@@ -530,7 +842,22 @@ class MainActivity : ComponentActivity() {
             if (!heard.isNullOrBlank()) { query = heard; notice = "" }
         }
         AppsContent(
-            AppsUi(visible, apps, calm, favorites, query, command, notice),
+            AppsUi(
+                apps = visible,
+                searchable = apps,
+                calm = calm,
+                favorites = favorites,
+                query = query,
+                command = command,
+                notice = notice,
+                localResults = localResults,
+                indexing = indexing,
+                calcResult = calcResult,
+                openUrl = openUrl,
+                phoneNumber = phoneNumber,
+                expandedDetails = diskIndex.expandedDetails,
+                contactPhones = diskIndex.contactPhones,
+            ),
             object : AppsActions {
                 override fun back() = pop()
                 override fun query(text: String) { query = text; notice = "" }
@@ -542,17 +869,88 @@ class MainActivity : ComponentActivity() {
                 override fun lens() {
                     if (!WebSearch.lens(this@MainActivity)) notice = "Google Lens was not found."
                 }
-                override fun web() {
-                    val service = CalmService.instance
-                    if (CalmService.overlaySearchEnabled(this@MainActivity) && service != null) {
-                        service.startSearchSession(query.trim())
-                        return
+                override fun copyCalc(value: String) {
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Calculation", value))
+                    notice = "Copied $value"
+                }
+                override fun openUrl(url: String) {
+                    if (runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isFailure) {
+                        notice = "No app could open that link."
                     }
-                    val browser = apps.firstOrNull { it.packageName == WebSearch.browser(this@MainActivity) }
-                    val view = Intent(Intent.ACTION_VIEW, Uri.parse(WebSearch.url(query))).setPackage(browser?.packageName)
-                    val search = { runCatching { startActivity(view) }.isSuccess }
-                    // Searching opens the browser, so the current mode has its say first.
-                    if (browser != null) open(browser, openAt = search) else if (!search()) notice = "No browser found."
+                }
+                override fun callNumber(number: String) {
+                    dial(this@MainActivity, number)
+                }
+                override fun messageNumber(number: String) {
+                    if (runCatching {
+                            startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(number)}")))
+                        }.isFailure
+                    ) {
+                        notice = "No messaging app found."
+                    }
+                }
+                override fun web() {
+                    // Always search through the Google app (not Chrome).
+                    if (!WebSearch.openInGoogleApp(this@MainActivity, query.trim())) {
+                        notice = "No Google app or browser found."
+                    }
+                }
+                override fun drive() {
+                    if (!WebSearch.openGoogleDrive(this@MainActivity, query.trim())) {
+                        notice = "Google Drive was not found."
+                    }
+                }
+                override fun tickTodo(result: SearchResult) {
+                    val target = diskIndex.todosById[result.entry.id] ?: return
+                    lifecycleScope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            runCatching { vault.tickTodo(target.rel, target.snapshot, target.rawTaskText) }
+                                .getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                        }
+                        notice = saveNotice(res, saved = "Marked done")
+                        refresh++
+                    }
+                }
+                override fun openResult(result: SearchResult) {
+                    val entry = result.entry
+                    when (entry.kind) {
+                        SearchKind.Contact -> {
+                            val phone = diskIndex.contactPhones[entry.id] ?: entry.detail
+                            if (phone.isNotBlank()) dial(this@MainActivity, phone)
+                        }
+                        SearchKind.Calendar -> {
+                            val event = diskIndex.eventsById[entry.id] ?: return
+                            if (!CalendarApp.openEvent(this@MainActivity, event)) notice = "No calendar app could open that."
+                        }
+                        SearchKind.Todo -> openPagerTab(CALENDAR)
+                        SearchKind.Note -> push(Page.KulaInbox)
+                        SearchKind.ToRead -> {
+                            val r = diskIndex.readById[entry.id]
+                            if (r != null && r.url.isNotEmpty()) {
+                                if (runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.url))) }.isFailure) push(Page.ToRead)
+                            } else if (r != null && r.file.isNotEmpty()) {
+                                lifecycleScope.launch {
+                                    val uri = withContext(Dispatchers.IO) { runCatching { vault.fileUri(r.file) }.getOrNull() }
+                                    if (uri != null) {
+                                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri))
+                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        if (runCatching { startActivity(view) }.isFailure) push(Page.ToRead)
+                                    } else {
+                                        push(Page.ToRead)
+                                    }
+                                }
+                            } else {
+                                push(Page.ToRead)
+                            }
+                        }
+                        SearchKind.Inbox -> inboxData.second[entry.id]?.let { openFromInbox(it, byPackage) }
+                        SearchKind.Shortcut -> pagesById[entry.id]?.invoke()
+                        SearchKind.SystemSetting -> {
+                            if (!SystemSettingsSearch.open(this@MainActivity, entry.id)) notice = "Could not open that setting."
+                        }
+                        SearchKind.App -> Unit
+                    }
                 }
                 override fun kulaInbox() = push(Page.KulaInbox)
                 override fun toggleHome(app: PortedApp) {
@@ -608,7 +1006,6 @@ class MainActivity : ComponentActivity() {
         when (val d = ModeEngine.decide(this, app.packageName)) {
             is OpenDecision.Open -> launch(app, openAt)
             is OpenDecision.Wait -> gate = Gate(app, d.seconds, d.note, true, openAt)
-            is OpenDecision.Blocked -> gate = Gate(app, 0, d.note, false, openAt)
         }
     }
 
