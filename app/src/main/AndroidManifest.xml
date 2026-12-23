@@ -15,7 +15,7 @@
 
     <!-- Optional approximate location for Home weather (rounded to ~1 km before requesting Open-Meteo). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Used only to fetch Home weather from Open-Meteo (no message text ever leaves the phone). -->
+    <!-- Used only for optional Home weather (Open-Meteo) and optional Google Drive OAuth search (no message text ever leaves the phone). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Lets the app see which apps can be opened, to list them. -->

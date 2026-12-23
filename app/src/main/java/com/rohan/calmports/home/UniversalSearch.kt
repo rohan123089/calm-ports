@@ -9,10 +9,12 @@ enum class SearchKind(val label: String, val priority: Int) {
     Calendar("Calendar", 2),
     Todo("To-do", 3),
     Note("Note", 4),
-    ToRead("To read", 5),
-    Inbox("Inbox", 6),
-    Shortcut("Calm ports", 7),
-    SystemSetting("Phone settings", 8),
+    VaultOcr("Kula OCR", 5),
+    Drive("Google Drive", 6),
+    ToRead("To read", 7),
+    Inbox("Inbox", 8),
+    Shortcut("Calm ports", 9),
+    SystemSetting("Phone settings", 10),
 }
 
 /** One searchable item indexed locally in the background (no network calls). */

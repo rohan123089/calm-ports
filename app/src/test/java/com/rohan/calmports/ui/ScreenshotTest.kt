@@ -79,7 +79,6 @@ class ScreenshotTest {
         mode = "Work",
         dots = List(24) { if (it in 7..14) (if (it == 12) Dot.Distracted else Dot.Used) else Dot.Quiet },
         next = listOf("Today" to standup, "Today" to call, "Overdue" to groups[0].items[0]),
-        favorites = listOf("Phone", "Messages", "WhatsApp", "Gmail", "Outlook", "Camera").map(::app),
         waiting = 3,
         unread = 2,
         weather = "57° · Partly cloudy",
@@ -88,7 +87,7 @@ class ScreenshotTest {
     @Test fun home() = shoot("home") { HomeContent(home, object : HomeActions {}) }
 
     @Test fun homeUnfinished() = shoot("home-unfinished") {
-        HomeContent(HomeUi(now = home.now, favorites = home.favorites.take(3), needsSetup = true), object : HomeActions {})
+        HomeContent(HomeUi(now = home.now, needsSetup = true), object : HomeActions {})
     }
 
     @Test
@@ -96,7 +95,15 @@ class ScreenshotTest {
     fun homeSmallPhone() = shoot("home-small") { HomeContent(home, object : HomeActions {}) }
 
     @Test fun apps() = shoot("apps") {
-        AppsContent(AppsUi(apps, calm = setOf("whatsapp", "youtube"), favorites = listOf("phone")), object : AppsActions {}, autoFocus = false)
+        AppsContent(
+            AppsUi(
+                apps,
+                calm = setOf("whatsapp", "youtube"),
+                favorites = listOf("phone", "messages", "whatsapp", "gmail", "outlook", "camera"),
+            ),
+            object : AppsActions {},
+            autoFocus = false,
+        )
     }
 
     @Test fun appsSearch() = shoot("apps-search") {

@@ -36,22 +36,22 @@ class InboxPrefs(context: Context) {
             .apply()
     }
 
-    private fun set(name: String): Set<String> = prefs.getStringSet(name, emptySet())!!.toSet()
+    private fun set(name: String): Set<String> = prefs.getStringSet(name, null)?.toSet().orEmpty()
 
-    fun flagged(): List<InboxItem> = prefs.getStringSet("flagged_rows", emptySet())!!.mapNotNull(InboxLogic::decodeFlag)
+    fun flagged(): List<InboxItem> = prefs.getStringSet("flagged_rows", null)?.mapNotNull(InboxLogic::decodeFlag).orEmpty()
 
     fun saveFlagged(v: List<InboxItem>) {
         prefs.edit().putStringSet("flagged_rows", v.map(InboxLogic::encodeFlag).toHashSet()).apply()
     }
 
-    fun groups(): Map<String, Group> = InboxLogic.decodeGroups(prefs.getStringSet("groups", emptySet())!!)
+    fun groups(): Map<String, Group> = InboxLogic.decodeGroups(prefs.getStringSet("groups", null).orEmpty())
 
     /** Caller key to the time of the newest call you cleared. */
-    fun clearedCalls(): Map<String, Long> = prefs.getStringSet("cleared_calls", emptySet())!!.mapNotNull { s ->
+    fun clearedCalls(): Map<String, Long> = prefs.getStringSet("cleared_calls", null)?.mapNotNull { s ->
         val i = s.indexOf('\t')
         val at = if (i > 0) s.substring(0, i).toLongOrNull() else null
         at?.let { s.substring(i + 1) to it }
-    }.toMap()
+    }?.toMap().orEmpty()
 
     fun clearCall(key: String, at: Long) {
         val next = clearedCalls() + (key to at)

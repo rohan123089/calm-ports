@@ -126,6 +126,11 @@ class CaptureActivity : ComponentActivity() {
         tempAudioFile = null
     }
 
+    override fun onStop() {
+        stopPlayer()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         stopRecorder()
         discardTempAudio()

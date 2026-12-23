@@ -10,17 +10,17 @@ import java.time.ZoneId
 
 /** Which apps were in front today, from Android's Usage access. Stays on the phone. */
 object UsageReader {
-    fun granted(ctx: Context): Boolean {
-        val ops = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        return ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName) ==
+    fun granted(ctx: Context): Boolean = runCatching {
+        val ops = ctx.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return@runCatching false
+        ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName) ==
             AppOpsManager.MODE_ALLOWED
-    }
+    }.getOrDefault(false)
 
     fun spans(ctx: Context, date: LocalDate, zone: ZoneId, nowMs: Long = System.currentTimeMillis()): List<Span> {
         if (!granted(ctx)) return emptyList()
         val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
-        val mgr = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val events = mgr.queryEvents(from, nowMs) ?: return emptyList()
+        val mgr = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return emptyList()
+        val events = runCatching { mgr.queryEvents(from, nowMs) }.getOrNull() ?: return emptyList()
         val open = HashMap<String, Long>()
         val out = mutableListOf<Span>()
         val e = UsageEvents.Event()

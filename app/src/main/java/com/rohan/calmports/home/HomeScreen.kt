@@ -4,13 +4,17 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,7 +43,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.ListRow
@@ -57,12 +60,13 @@ data class HomeUi(
     val dots: List<Dot>? = null,
     /** Day label to item, at most three. */
     val next: List<Pair<String, AgendaItem>> = emptyList(),
-    val favorites: List<PortedApp> = emptyList(),
     val waiting: Int = 0,
     val unread: Int = 0,
     val needsSetup: Boolean = false,
     /** Calm text weather beside the clock, e.g. `57° · Partly cloudy`, or `"Weather"` if permission not yet granted. */
     val weather: String? = null,
+    /** Quiet status line shown above the bottom bar while hold-to-speak Memo listens or confirms sorting. */
+    val memoStatus: String? = null,
 )
 
 interface HomeActions {
@@ -77,12 +81,13 @@ interface HomeActions {
     fun modes() {}
     fun setup() {}
     fun capture(voice: Boolean) {}
+    fun memoHoldStart() {}
+    fun memoHoldEnd() {}
     fun newTodo() {}
     fun newEvent() {}
     fun timer() {}
     fun call() {}
     fun camera() {}
-    fun open(app: PortedApp) {}
 }
 
 /** Below this much room above the bottom bar, show a tighter single row of agenda + tiles. */
@@ -92,7 +97,7 @@ private val TileBorder = Color(0xFF2B2B2B)
 
 private enum class TileIcon { Note, Todo, Event, Timer, Call, Message, Camera, Memo }
 
-/** One screen, nothing to scroll: clock, weather, agenda, quick tiles, favorites, and bottom bar. */
+/** One screen, nothing to scroll: clock, weather, agenda, quick tiles, and bottom bar. */
 @Composable
 fun HomeContent(ui: HomeUi, actions: HomeActions) {
     val current by rememberUpdatedState(actions)
@@ -119,7 +124,7 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
             val roomy = maxHeight >= ROOMY
             val next = if (roomy) ui.next.take(2) else ui.next.take(1)
             val hiddenNext = ui.next.size - next.size
-            Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxSize()) {
                 Column(Modifier.padding(start = Space.Side, end = Space.Side, top = if (roomy) 16.dp else 10.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
@@ -165,9 +170,28 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                     }
                 }
                 Spacer(Modifier.height(if (roomy) 10.dp else 6.dp))
+                Spacer(Modifier.weight(0.32f))
                 ShortcutGrid(roomy = roomy, actions = actions)
-                Spacer(Modifier.height(if (roomy) 6.dp else 2.dp))
-                ui.favorites.forEach { app -> ListRow(app.label, titleLines = 1, onClick = { actions.open(app) }) }
+                Spacer(Modifier.weight(0.68f))
+                if (!ui.memoStatus.isNullOrBlank()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Space.Side, vertical = 8.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(TileBg)
+                            .border(1.dp, TileBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            ui.memoStatus,
+                            style = Type.Detail,
+                            color = Calm.Text,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
         Rule()
@@ -246,16 +270,24 @@ private fun ShortcutGrid(roomy: Boolean, actions: HomeActions) {
         Modifier.fillMaxWidth().padding(horizontal = Space.Side),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TileRow(row1, compact = !roomy)
-        if (roomy) TileRow(row2, compact = false)
+        TileRow(row1, compact = !roomy, actions = actions)
+        if (roomy) TileRow(row2, compact = false, actions = actions)
     }
 }
 
 @Composable
-private fun TileRow(items: List<Triple<String, TileIcon, () -> Unit>>, compact: Boolean) {
+private fun TileRow(items: List<Triple<String, TileIcon, () -> Unit>>, compact: Boolean, actions: HomeActions) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEach { (label, icon, onClick) ->
-            ShortcutTile(label, icon, compact = compact, onClick = onClick, modifier = Modifier.weight(1f))
+            ShortcutTile(
+                label = label,
+                icon = icon,
+                compact = compact,
+                onClick = onClick,
+                onHoldStart = if (icon == TileIcon.Memo) actions::memoHoldStart else null,
+                onHoldEnd = if (icon == TileIcon.Memo) actions::memoHoldEnd else null,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -266,15 +298,48 @@ private fun ShortcutTile(
     icon: TileIcon,
     compact: Boolean,
     onClick: () -> Unit,
+    onHoldStart: (() -> Unit)? = null,
+    onHoldEnd: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(12.dp)
+    val currentClick by rememberUpdatedState(onClick)
+    val currentHoldStart by rememberUpdatedState(onHoldStart)
+    val currentHoldEnd by rememberUpdatedState(onHoldEnd)
+    val gestureMod = if (onHoldStart != null && onHoldEnd != null) {
+        Modifier.pointerInput(icon) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                var cancelled = false
+                var releasedQuickly = false
+                val res = withTimeoutOrNull(180L) {
+                    val up = waitForUpOrCancellation()
+                    if (up == null) cancelled = true else releasedQuickly = true
+                }
+                if (releasedQuickly) {
+                    currentClick()
+                } else if (res == null && !cancelled) {
+                    currentHoldStart?.invoke()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.none { it.pressed }) break
+                        }
+                    } finally {
+                        currentHoldEnd?.invoke()
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Column(
         modifier
             .clip(shape)
             .background(TileBg)
             .border(1.dp, TileBorder, shape)
-            .clickable(onClick = onClick)
+            .then(gestureMod)
             .padding(vertical = if (compact) 8.dp else 11.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),

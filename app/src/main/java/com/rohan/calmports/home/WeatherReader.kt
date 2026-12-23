@@ -40,8 +40,10 @@ object WeatherFormat {
 
     /** Rounds coordinates to 2 decimal places (~1 km) before building the Open-Meteo request URL. */
     fun url(lat: Double, lon: Double, fahrenheit: Boolean): String {
-        val rLat = (lat * 100.0).roundToInt() / 100.0
-        val rLon = (lon * 100.0).roundToInt() / 100.0
+        val safeLat = if (lat.isFinite()) lat.coerceIn(-90.0, 90.0) else 0.0
+        val safeLon = if (lon.isFinite()) lon.coerceIn(-180.0, 180.0) else 0.0
+        val rLat = (safeLat * 100.0).roundToInt() / 100.0
+        val rLon = (safeLon * 100.0).roundToInt() / 100.0
         val unitParam = if (fahrenheit) "fahrenheit" else "celsius"
         return String.format(
             Locale.ROOT,
@@ -87,45 +89,60 @@ object WeatherReader {
     private const val KEY_CONDITION = "condition"
     private const val KEY_UNIT = "unit"
     private const val KEY_UPDATED_MS = "updated_ms"
+    private const val KEY_ATTEMPT_MS = "attempt_ms"
     private const val TIMEOUT_MS = 5000
     private const val LOCATION_TIMEOUT_MS = 4000L
+    private const val FAIL_COOLDOWN_MS = 60L * 1000L
     const val DEFAULT_MAX_AGE_MS = 30L * 60L * 1000L
 
-    fun hasPermission(ctx: Context): Boolean =
+    fun hasPermission(ctx: Context): Boolean = runCatching {
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
 
-    fun cached(ctx: Context): Weather? {
+    fun cached(ctx: Context): Weather? = runCatching {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.contains(KEY_TEMP)) return null
-        val condition = prefs.getString(KEY_CONDITION, null) ?: return null
+        if (!prefs.contains(KEY_TEMP)) return@runCatching null
+        val condition = prefs.getString(KEY_CONDITION, null) ?: return@runCatching null
         val unit = prefs.getString(KEY_UNIT, "C") ?: "C"
-        return Weather(prefs.getInt(KEY_TEMP, 0), condition, unit)
-    }
+        Weather(prefs.getInt(KEY_TEMP, 0), condition, unit)
+    }.getOrNull()
 
     /** Returns cached weather if fresh, else fetches using rounded coarse location (IO thread). */
     suspend fun fetchIfStale(ctx: Context, force: Boolean = false, maxAgeMs: Long = DEFAULT_MAX_AGE_MS): Weather? {
-        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val prev = cached(ctx)
-        val age = System.currentTimeMillis() - prefs.getLong(KEY_UPDATED_MS, 0L)
-        if (!force && prev != null && age in 0 until maxAgeMs) return prev
-        if (!hasPermission(ctx)) return prev
+        val appCtx = ctx.applicationContext ?: ctx
+        val prev = cached(appCtx)
+        return try {
+            val prefs = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val nowMs = System.currentTimeMillis()
+            val age = nowMs - prefs.getLong(KEY_UPDATED_MS, 0L)
+            if (!force && prev != null && age in 0 until maxAgeMs) return prev
+            val lastAttempt = prefs.getLong(KEY_ATTEMPT_MS, 0L)
+            if (!force && nowMs - lastAttempt in 0 until FAIL_COOLDOWN_MS) return prev
+            if (!hasPermission(appCtx)) return prev
 
-        val loc = getCoarseLocation(ctx) ?: return prev
-        val fahrenheit = WeatherFormat.useFahrenheit()
-        val body = httpGet(WeatherFormat.url(loc.latitude, loc.longitude, fahrenheit)) ?: return prev
-        val parsed = WeatherFormat.parse(body, fahrenheit) ?: return prev
-        prefs.edit()
-            .putInt(KEY_TEMP, parsed.temp)
-            .putString(KEY_CONDITION, parsed.condition)
-            .putString(KEY_UNIT, parsed.unit)
-            .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
-            .apply()
-        return parsed
+            prefs.edit().putLong(KEY_ATTEMPT_MS, nowMs).apply()
+            val loc = getCoarseLocation(appCtx) ?: return prev
+            if (!loc.latitude.isFinite() || !loc.longitude.isFinite()) return prev
+            val fahrenheit = WeatherFormat.useFahrenheit()
+            val body = httpGet(WeatherFormat.url(loc.latitude, loc.longitude, fahrenheit)) ?: return prev
+            val parsed = WeatherFormat.parse(body, fahrenheit) ?: return prev
+            prefs.edit()
+                .putInt(KEY_TEMP, parsed.temp)
+                .putString(KEY_CONDITION, parsed.condition)
+                .putString(KEY_UNIT, parsed.unit)
+                .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
+                .apply()
+            parsed
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            prev
+        }
     }
 
     @SuppressLint("MissingPermission")
     private suspend fun getCoarseLocation(ctx: Context): Location? {
-        val lm = ctx.getSystemService(LocationManager::class.java) ?: return null
+        val lm = runCatching { ctx.getSystemService(LocationManager::class.java) }.getOrNull() ?: return null
         val providers = listOf(
             LocationManager.FUSED_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
@@ -144,12 +161,12 @@ object WeatherReader {
         val fresh = withTimeoutOrNull(LOCATION_TIMEOUT_MS) {
             suspendCancellableCoroutine { cont ->
                 val signal = CancellationSignal()
-                cont.invokeOnCancellation { signal.cancel() }
-                runCatching {
+                cont.invokeOnCancellation { runCatching { signal.cancel() } }
+                try {
                     lm.getCurrentLocation(activeProvider, signal, ContextCompat.getMainExecutor(ctx)) { loc ->
                         if (cont.isActive) cont.resume(loc)
                     }
-                }.onFailure {
+                } catch (_: Throwable) {
                     if (cont.isActive) cont.resume(null)
                 }
             }
@@ -168,10 +185,10 @@ object WeatherReader {
             }
             if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
             conn.inputStream.bufferedReader().use { it.readText() }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         } finally {
-            conn?.disconnect()
+            runCatching { conn?.disconnect() }
         }
     }
 }
@@ -181,15 +198,16 @@ object WeatherApp {
     private const val PIXEL_WEATHER = "com.google.android.apps.weather"
 
     fun open(ctx: Context): Boolean {
-        val launch = ctx.packageManager.getLaunchIntentForPackage(PIXEL_WEATHER)
-        if (launch != null) {
-            try {
+        val launched = runCatching {
+            val launch = ctx.packageManager.getLaunchIntentForPackage(PIXEL_WEATHER)
+            if (launch != null) {
                 ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                return true
-            } catch (_: ActivityNotFoundException) {
-            } catch (_: SecurityException) {
+                true
+            } else {
+                false
             }
-        }
-        return WebSearch.openInGoogleApp(ctx, "weather")
+        }.getOrDefault(false)
+        if (launched) return true
+        return runCatching { WebSearch.openInGoogleApp(ctx, "weather") }.getOrDefault(false)
     }
 }

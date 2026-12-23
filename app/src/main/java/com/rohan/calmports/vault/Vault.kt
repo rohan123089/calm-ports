@@ -90,6 +90,82 @@ class Vault(private val app: Context) {
                 readText(rel)?.let { text -> VaultCapture(rel, CaptureFormat.parseCaptureItem(text, rel)) }
             }
 
+    /**
+     * Scans OCR and text files across the Kula vault (skipping `Todo/`, `Inbox/`, hidden folders,
+     * and `_` bookkeeping files) for offline universal search.
+     */
+    fun ocrDocuments(limit: Int = 200, maxDepth: Int = 5): List<VaultOcrDoc> {
+        val tree = treeUri ?: return emptyList()
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<VaultOcrDoc>()
+        val proj = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+        )
+
+        fun walk(parentDocId: String, relPrefix: String, depth: Int) {
+            if (depth > maxDepth || out.size >= limit) return
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
+            val rows = ArrayList<Triple<String, String, String>>()
+            runCatching {
+                app.contentResolver.query(childrenUri, proj, null, null, null)?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0) ?: continue
+                        val name = c.getString(1) ?: continue
+                        val mime = c.getString(2).orEmpty()
+                        rows.add(Triple(id, name, mime))
+                    }
+                }
+            }
+            val namesInDir = rows.map { it.second }.toSet()
+            for ((id, name, mime) in rows) {
+                if (out.size >= limit) break
+                val rel = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    if (!com.rohan.calmports.home.VaultOcr.shouldSkipDir(name)) {
+                        walk(id, rel, depth + 1)
+                    }
+                } else if (com.rohan.calmports.home.VaultOcr.isCandidateFile(name)) {
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                    val raw = readTextBounded(docUri, com.rohan.calmports.home.VaultOcr.MAX_FILE_BYTES) ?: continue
+                    val body = com.rohan.calmports.home.VaultOcr.extractText(name, raw)
+                    if (body.isBlank()) continue
+                    val pairedBase = com.rohan.calmports.home.VaultOcr.pairedBaseName(name)
+                    val pairedRel = if (pairedBase != null && pairedBase in namesInDir) {
+                        if (relPrefix.isEmpty()) pairedBase else "$relPrefix/$pairedBase"
+                    } else {
+                        ""
+                    }
+                    out.add(
+                        VaultOcrDoc(
+                            rel = rel,
+                            title = com.rohan.calmports.home.VaultOcr.displayTitle(name),
+                            body = body,
+                            sourceRel = pairedRel,
+                        ),
+                    )
+                }
+            }
+        }
+
+        walk(rootDocId, "", 0)
+        return out
+    }
+
+    private fun readTextBounded(uri: Uri, maxBytes: Int): String? = runCatching {
+        app.contentResolver.openInputStream(uri)?.use { input ->
+            val buf = ByteArray(maxBytes)
+            var total = 0
+            while (total < maxBytes) {
+                val n = input.read(buf, total, maxBytes - total)
+                if (n <= 0) break
+                total += n
+            }
+            String(buf, 0, total, Charsets.UTF_8)
+        }
+    }.getOrNull()
+
     /** Appends a to-do line to `Todo/To-do.md`, creating it the way Satchel does. */
     fun addTodoLineResult(line: String): SaveResult {
         statusErrorOrNull()?.let { return it }
@@ -221,12 +297,17 @@ class Vault(private val app: Context) {
         val resolver = app.contentResolver
         val name = displayName(source)?.replace(Regex("[\\\\/:*?\"<>|#^\\[\\]]+"), " ")?.trim()?.ifEmpty { null } ?: "file"
         val parent = ensureDir(tree, ReadList.FILES_DIR) ?: return false
-        val created = DocumentsContract.createDocument(
-            resolver, parent, resolver.getType(source) ?: "application/octet-stream", name,
-        ) ?: return false
+        val created = runCatching {
+            DocumentsContract.createDocument(
+                resolver, parent, resolver.getType(source) ?: "application/octet-stream", name,
+            )
+        }.getOrNull() ?: return false
         val copied = runCatching {
-            resolver.openInputStream(source)!!.use { input -> resolver.openOutputStream(created, "w")!!.use { input.copyTo(it) } }
-        }.isSuccess
+            val input = resolver.openInputStream(source) ?: return@runCatching false
+            val output = resolver.openOutputStream(created, "w") ?: return@runCatching false
+            input.use { i -> output.use { o -> i.copyTo(o) } }
+            true
+        }.getOrDefault(false)
         // The provider may have renamed it to avoid replacing another file.
         val saved = displayName(created) ?: name
         val listed = copied && changeReadList("add file to read") {
@@ -277,16 +358,18 @@ class Vault(private val app: Context) {
         val tree = treeUri ?: return emptyList()
         val dir = findChild(tree, relDir) ?: return emptyList()
         val out = mutableListOf<String>()
-        app.contentResolver.query(
-            DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir)),
-            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
-            null, null, null,
-        )?.use { c ->
-            while (c.moveToNext()) {
-                val name = c.getString(0) ?: continue
-                if (name.startsWith(".") || name.contains(".sync-conflict-")) continue
-                if (c.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                if (name.endsWith(".md", ignoreCase = true)) out += name
+        runCatching {
+            app.contentResolver.query(
+                DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir)),
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                null, null, null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    if (name.startsWith(".") || name.contains(".sync-conflict-")) continue
+                    if (c.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    if (name.endsWith(".md", ignoreCase = true)) out += name
+                }
             }
         }
         return out
@@ -359,7 +442,9 @@ class Vault(private val app: Context) {
         var parent = root(tree)
         for (part in rel.split('/').filter { it.isNotEmpty() }) {
             parent = childNamed(tree, parent, part)
-                ?: DocumentsContract.createDocument(app.contentResolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, part)
+                ?: runCatching {
+                    DocumentsContract.createDocument(app.contentResolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, part)
+                }.getOrNull()
                 ?: return null
         }
         return parent
@@ -371,18 +456,18 @@ class Vault(private val app: Context) {
         return parent
     }
 
-    private fun childNamed(tree: Uri, parent: Uri, name: String): Uri? {
+    private fun childNamed(tree: Uri, parent: Uri, name: String): Uri? = runCatching {
         app.contentResolver.query(
             DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(parent)),
             arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
             null, null, null,
         )?.use { c ->
             while (c.moveToNext()) {
-                if (c.getString(1) == name) return DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+                if (c.getString(1) == name) return@use DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
             }
+            null
         }
-        return null
-    }
+    }.getOrNull()
 
     private companion object {
         const val KEY = "tree_uri"
@@ -392,3 +477,12 @@ class Vault(private val app: Context) {
         val journalLock = Any()
     }
 }
+
+/** One indexed OCR or text file inside the Kula vault. */
+data class VaultOcrDoc(
+    val rel: String,
+    val title: String,
+    val body: String,
+    val sourceRel: String = "",
+)
+

@@ -41,6 +41,7 @@ import com.rohan.calmports.apps.AppsActions
 import com.rohan.calmports.apps.AppsContent
 import com.rohan.calmports.apps.AppsUi
 import com.rohan.calmports.apps.Favorites
+import com.rohan.calmports.apps.HiddenApps
 import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarApp
 import com.rohan.calmports.calendar.CalendarContent
@@ -72,6 +73,11 @@ import com.rohan.calmports.inbox.InboxLogic
 import com.rohan.calmports.inbox.InboxPrefs
 import com.rohan.calmports.inbox.InboxScreen
 import com.rohan.calmports.inbox.dial
+import com.rohan.calmports.home.DriveAccount
+import com.rohan.calmports.home.DriveClient
+import com.rohan.calmports.home.DriveFile
+import com.rohan.calmports.home.DriveFormat
+import com.rohan.calmports.home.DriveStore
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.modes.FrictionGate
@@ -88,7 +94,9 @@ import com.rohan.calmports.read.ToReadScreen
 import com.rohan.calmports.service.CalmService
 import com.rohan.calmports.setup.CalmAppsContent
 import com.rohan.calmports.setup.CalmOffContent
+import com.rohan.calmports.setup.DriveAccountsContent
 import com.rohan.calmports.setup.ESSENTIAL
+import com.rohan.calmports.setup.HiddenAppsContent
 import com.rohan.calmports.setup.HomeAppsContent
 import com.rohan.calmports.setup.InboxAppsContent
 import com.rohan.calmports.setup.SettingsContent
@@ -108,7 +116,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, InboxApps, CalmApps, ToRead, KulaInbox }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -243,6 +251,7 @@ class MainActivity : ComponentActivity() {
         val apps = remember(refresh) { PortedApps.launchable(this) }
         val calm = remember(refresh) { PortedApps.chosen(this).map { it.packageName }.toSet() }
         val favorites = remember(refresh) { Favorites.list(this, apps.map { it.packageName }.toSet(), PortedApps.homeSuggestions) }
+        val hidden = remember(refresh) { HiddenApps.list(this) }
         val byPackage = remember(apps) { apps.associateBy { it.packageName } }
 
         fun push(p: Page) { pages.add(p) }
@@ -307,7 +316,7 @@ class MainActivity : ComponentActivity() {
         when (pages.lastOrNull()) {
             null -> Main(pager, vault, now, data, apps, calm, favorites, byPackage, ::push)
             // Keyed, so each swipe up starts with an empty search box.
-            Page.Apps -> key(goHome) { Apps(pager, vault, data, apps, byPackage, calm, favorites, ::push, ::pop) }
+            Page.Apps -> key(goHome) { Apps(pager, vault, data, apps, byPackage, calm, favorites, hidden, ::push, ::pop) }
             Page.Setup -> SetupScreen(refresh, changed = { refresh++ }, onDone = ::pop)
             Page.Settings -> {
                 val connected by CalmService.connected.collectAsState()
@@ -367,6 +376,124 @@ class MainActivity : ComponentActivity() {
                     },
                     kulaConnected = remember(refresh) { vault.hasVault() },
                     onDisconnectKula = { vault.disconnect(); refresh++ },
+                    driveCount = remember(refresh) {
+                        com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
+                    },
+                    onDriveAccounts = { push(Page.DriveAccounts) },
+                    hiddenCount = hidden.size,
+                    onHiddenApps = { push(Page.HiddenApps) },
+                )
+            }
+            Page.DriveAccounts -> {
+                var localFolders by remember { mutableStateOf(com.rohan.calmports.home.LocalDriveStore.folders(this)) }
+                var accounts by remember { mutableStateOf(DriveStore.accounts(this)) }
+                var status by remember { mutableStateOf("") }
+                var pendingEmail by remember { mutableStateOf<String?>(null) }
+                val playOk = remember { DriveClient.isPlayServicesAvailable(this) }
+
+                val localFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                    if (uri != null) {
+                        com.rohan.calmports.home.LocalDriveStore.add(this@MainActivity, uri)
+                        localFolders = com.rohan.calmports.home.LocalDriveStore.folders(this@MainActivity)
+                        status = "Added local folder."
+                        refresh++
+                    }
+                }
+
+                fun saveAuthorized(accessToken: String?, fallbackEmail: String?) {
+                    if (accessToken.isNullOrBlank()) {
+                        status = "Authorization did not return a token."
+                        return
+                    }
+                    lifecycleScope.launch {
+                        val fetched = withContext(Dispatchers.IO) { DriveClient.fetchEmail(accessToken) }
+                        val email = fetched ?: fallbackEmail
+                        if (email.isNullOrBlank()) {
+                            status = "Connected, but could not read the account email."
+                        } else {
+                            val existing = DriveStore.accounts(this@MainActivity).firstOrNull { it.email.equals(email, ignoreCase = true) }
+                            DriveStore.add(this@MainActivity, DriveAccount(email, existing?.label.orEmpty()))
+                            accounts = DriveStore.accounts(this@MainActivity)
+                            status = "Connected $email"
+                            refresh++
+                        }
+                    }
+                }
+
+                val authLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+                    val target = pendingEmail
+                    pendingEmail = null
+                    if (res.resultCode != RESULT_OK) {
+                        status = "Cancelled."
+                        return@rememberLauncherForActivityResult
+                    }
+                    val auth = DriveClient.resultFromIntent(this@MainActivity, res.data)
+                    saveAuthorized(auth?.accessToken, target)
+                }
+
+                fun launchAuth(req: com.google.android.gms.auth.api.identity.AuthorizationRequest, fallbackEmail: String?) {
+                    if (!playOk) {
+                        status = "Google Play Services is not available on this phone."
+                        return
+                    }
+                    pendingEmail = fallbackEmail
+                    lifecycleScope.launch {
+                        val result = runCatching { DriveClient.authorize(this@MainActivity, req) }.getOrElse { err ->
+                            pendingEmail = null
+                            status = "Google Drive sign-in failed: ${err.message ?: "check OAuth client ID & SHA-1"}"
+                            return@launch
+                        }
+                        if (result.hasResolution()) {
+                            val pi = result.pendingIntent
+                            if (pi != null) {
+                                runCatching {
+                                    authLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+                                }.onFailure {
+                                    pendingEmail = null
+                                    status = "Could not open Google sign-in."
+                                }
+                            } else {
+                                pendingEmail = null
+                                status = "Could not start Google sign-in."
+                            }
+                        } else {
+                            pendingEmail = null
+                            saveAuthorized(result.accessToken, fallbackEmail)
+                        }
+                    }
+                }
+
+                DriveAccountsContent(
+                    localFolders = localFolders,
+                    accounts = accounts,
+                    status = status,
+                    playServicesOk = playOk,
+                    onBack = ::pop,
+                    onAddLocal = { localFolderPicker.launch(null) },
+                    onRenameLocal = { folder, label ->
+                        com.rohan.calmports.home.LocalDriveStore.rename(this@MainActivity, folder.uri, label)
+                        localFolders = com.rohan.calmports.home.LocalDriveStore.folders(this@MainActivity)
+                        refresh++
+                    },
+                    onRemoveLocal = { folder ->
+                        com.rohan.calmports.home.LocalDriveStore.remove(this@MainActivity, folder.uri)
+                        localFolders = com.rohan.calmports.home.LocalDriveStore.folders(this@MainActivity)
+                        status = "Removed ${folder.displayName}"
+                        refresh++
+                    },
+                    onAdd = { launchAuth(DriveClient.buildAddAccountRequest(), null) },
+                    onReconnect = { acc -> launchAuth(DriveClient.buildReconnectRequest(acc.email), acc.email) },
+                    onRename = { acc, label ->
+                        DriveStore.rename(this@MainActivity, acc.email, label)
+                        accounts = DriveStore.accounts(this@MainActivity)
+                        refresh++
+                    },
+                    onRemove = { acc ->
+                        DriveStore.remove(this@MainActivity, acc.email)
+                        accounts = DriveStore.accounts(this@MainActivity)
+                        status = "Removed ${acc.email}"
+                        refresh++
+                    },
                 )
             }
             Page.Modes -> ModesScreen(onClose = ::pop)
@@ -378,6 +505,17 @@ class MainActivity : ComponentActivity() {
                 onMove = { app, by -> Favorites.save(this, Favorites.move(favorites, app.packageName, by)); refresh++ },
                 onRemove = { app -> Favorites.save(this, favorites - app.packageName); refresh++ },
             )
+            Page.HiddenApps -> {
+                // Ticked (hidden) apps first as they were when the screen opened, so rows do not jump as you tap.
+                val ordered = remember(apps) {
+                    val initial = HiddenApps.list(this)
+                    apps.sortedBy { it.packageName !in initial }
+                }
+                HiddenAppsContent(ordered, hidden, onBack = ::pop) { app ->
+                    HiddenApps.save(this, HiddenApps.toggle(hidden, app.packageName))
+                    refresh++
+                }
+            }
             Page.CalmApps -> {
                 // Ticked apps first, as they were when the screen opened, so rows do not jump as you tap.
                 val ordered = remember(apps) {
@@ -422,6 +560,205 @@ class MainActivity : ComponentActivity() {
         val isHomeApp = remember(refresh) { HomeMode.isDefault(this) || CalmService.pixelHomeActive(this) }
         BackHandler(enabled = pager.currentPage != HOME || isHomeApp) { if (pager.currentPage != HOME) swipeTo(HOME) }
 
+        // Keep launchers and async state above HorizontalPager so pager recycling can never detach them.
+        var weather by remember { mutableStateOf(com.rohan.calmports.home.WeatherReader.cached(this@MainActivity)) }
+        var weatherGranted by remember { mutableStateOf(com.rohan.calmports.home.WeatherReader.hasPermission(this@MainActivity)) }
+        var weatherForce by remember { mutableStateOf(false) }
+        var weatherTick by remember { mutableIntStateOf(0) }
+        val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            weatherGranted = granted
+            if (granted) {
+                weatherForce = true
+                weatherTick++
+            }
+        }
+        LaunchedEffect(refresh) {
+            weatherGranted = com.rohan.calmports.home.WeatherReader.hasPermission(this@MainActivity)
+        }
+        LaunchedEffect(refresh, weatherGranted, weatherTick) {
+            if (!weatherGranted) return@LaunchedEffect
+            val forceNow = weatherForce
+            if (forceNow) weatherForce = false
+            val fresh = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.rohan.calmports.home.WeatherReader.fetchIfStale(applicationContext, force = forceNow)
+                }.getOrNull()
+            }
+            if (fresh != null) weather = fresh
+        }
+
+        // Hold-to-speak Memo: SpeechRecognizer inline on Home, auto-sorted by MemoRouter (Inbox fallback).
+        var memoStatus by remember { mutableStateOf<String?>(null) }
+        var memoClearTick by remember { mutableIntStateOf(0) }
+        var memoListening by remember { mutableStateOf(false) }
+        var memoRecognizer by remember { mutableStateOf<android.speech.SpeechRecognizer?>(null) }
+        LaunchedEffect(memoClearTick) {
+            if (memoClearTick > 0) {
+                delay(4_000)
+                if (!memoListening) memoStatus = null
+            }
+        }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose {
+                runCatching { memoRecognizer?.destroy() }
+                memoRecognizer = null
+            }
+        }
+        fun routeSpokenMemo(spoken: String) {
+            val todayStr = TodoFormat.today()
+            val dest = com.rohan.calmports.home.MemoRouter.route(spoken, todayStr)
+            if (dest == null) {
+                memoStatus = null
+                return
+            }
+            if (dest is com.rohan.calmports.home.MemoDest.Assistant) {
+                memoStatus = if (AssistantHandoff.send(this@MainActivity, dest.command)) {
+                    dest.confirmation()
+                } else {
+                    "No Google app found to ask."
+                }
+                memoClearTick++
+                return
+            }
+            memoStatus = "Sorting\u2026"
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        when (dest) {
+                            is com.rohan.calmports.home.MemoDest.Todo -> vault.addTodoLineResult(dest.line())
+                            is com.rohan.calmports.home.MemoDest.Read ->
+                                if (vault.addToRead(dest.text)) SaveResult.Saved else SaveResult.IoError()
+                            is com.rohan.calmports.home.MemoDest.Inbox -> vault.addCaptureResult(
+                                text = dest.text,
+                                why = if (dest.needsSort) "voice memo (to sort)" else "",
+                                source = "calm-ports-voice",
+                            )
+                            is com.rohan.calmports.home.MemoDest.Assistant -> SaveResult.Saved
+                        }
+                    }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                }
+                memoStatus = when (res) {
+                    SaveResult.Saved -> when (dest) {
+                        is com.rohan.calmports.home.MemoDest.Todo ->
+                            "Added to-do: ${com.rohan.calmports.home.MemoRouter.shortPreview(dest.title)}" +
+                                listOf(TodoFormat.dayLabel(dest.due, todayStr), dest.at).filter { it.isNotEmpty() }.joinToString(" ").let {
+                                    if (it.isNotEmpty()) " \u00B7 $it" else ""
+                                }
+                        is com.rohan.calmports.home.MemoDest.Read ->
+                            "Added to To read: ${com.rohan.calmports.home.MemoRouter.shortPreview(dest.text)}"
+                        is com.rohan.calmports.home.MemoDest.Inbox ->
+                            if (dest.needsSort) "Inbox to sort: ${com.rohan.calmports.home.MemoRouter.shortPreview(dest.text)}"
+                            else "Saved note: ${com.rohan.calmports.home.MemoRouter.shortPreview(dest.text)}"
+                        is com.rohan.calmports.home.MemoDest.Assistant -> dest.confirmation()
+                    }
+                    SaveResult.NoVault -> "Choose your Kula folder in Setup."
+                    SaveResult.PermissionLost -> "Kula folder permission was lost."
+                    SaveResult.Conflict -> "Conflict saving to Kula. Try again."
+                    is SaveResult.IoError -> "Could not save to Kula."
+                }
+                if (res == SaveResult.Saved) refresh++
+                memoClearTick++
+            }
+        }
+        val memoFallbackLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            memoListening = false
+            val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!heard.isNullOrBlank()) routeSpokenMemo(heard)
+            else { memoStatus = null }
+        }
+        val memoMicPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                memoStatus = "Hold Memo and speak"
+                memoClearTick++
+            } else {
+                memoStatus = "Mic permission denied."
+                memoClearTick++
+            }
+        }
+        fun startMemoHold() {
+            val micOk = androidx.core.content.ContextCompat.checkSelfPermission(
+                this@MainActivity, android.Manifest.permission.RECORD_AUDIO,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!micOk) {
+                runCatching { memoMicPermission.launch(android.Manifest.permission.RECORD_AUDIO) }
+                return
+            }
+            if (!runCatching { android.speech.SpeechRecognizer.isRecognitionAvailable(this@MainActivity) }.getOrDefault(false)) {
+                val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak memo")
+                if (runCatching { memoFallbackLauncher.launch(i) }.isFailure) {
+                    memoStatus = "No speech recogniser on this phone."
+                    memoClearTick++
+                }
+                return
+            }
+            runCatching { memoRecognizer?.destroy() }
+            val sr = runCatching { android.speech.SpeechRecognizer.createSpeechRecognizer(this@MainActivity) }.getOrNull()
+            if (sr == null) {
+                memoStatus = "Could not start voice memo."
+                memoClearTick++
+                return
+            }
+            memoRecognizer = sr
+            memoListening = true
+            memoStatus = "Listening\u2026 release to sort"
+            sr.setRecognitionListener(object : android.speech.RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() { memoListening = false }
+                override fun onError(error: Int) {
+                    memoListening = false
+                    runCatching { sr.destroy() }
+                    if (memoRecognizer === sr) memoRecognizer = null
+                    memoStatus = if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        "Didn't catch that."
+                    } else {
+                        "Voice error ($error)."
+                    }
+                    memoClearTick++
+                }
+                override fun onResults(results: Bundle?) {
+                    memoListening = false
+                    runCatching { sr.destroy() }
+                    if (memoRecognizer === sr) memoRecognizer = null
+                    val heard = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!heard.isNullOrBlank()) routeSpokenMemo(heard)
+                    else {
+                        memoStatus = "Didn't catch that."
+                        memoClearTick++
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!partial.isNullOrBlank() && memoListening) {
+                        memoStatus = com.rohan.calmports.home.MemoRouter.shortPreview(partial)
+                    }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            runCatching { sr.startListening(intent) }.onFailure {
+                memoListening = false
+                runCatching { sr.destroy() }
+                memoRecognizer = null
+                memoStatus = "Could not listen."
+                memoClearTick++
+            }
+        }
+        fun endMemoHold() {
+            if (memoListening) {
+                memoListening = false
+                memoStatus = "Sorting\u2026"
+                runCatching { memoRecognizer?.stopListening() }
+            }
+        }
+
         HorizontalPager(state = pager) { page ->
             when (page) {
                 INBOX -> InboxScreen(refresh, onToRead = { push(Page.ToRead) }) { item -> openFromInbox(item, byPackage) }
@@ -430,25 +767,6 @@ class MainActivity : ComponentActivity() {
                     val conversations by MessageInbox.list.collectAsState()
                     val inboxPrefs = remember { InboxPrefs(this@MainActivity) }
                     var unread by remember { mutableIntStateOf(0) }
-                    var weather by remember { mutableStateOf(com.rohan.calmports.home.WeatherReader.cached(this@MainActivity)) }
-                    var weatherGranted by remember(refresh) { mutableStateOf(com.rohan.calmports.home.WeatherReader.hasPermission(this@MainActivity)) }
-                    var weatherTick by remember { mutableIntStateOf(0) }
-                    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                        weatherGranted = granted
-                        if (granted) weatherTick++
-                        refresh++
-                    }
-                    LaunchedEffect(refresh, weatherGranted, weatherTick) {
-                        if (weatherGranted) {
-                            val fresh = withContext(Dispatchers.IO) {
-                                com.rohan.calmports.home.WeatherReader.fetchIfStale(
-                                    applicationContext,
-                                    force = weatherTick > 0,
-                                )
-                            }
-                            if (fresh != null) weather = fresh
-                        }
-                    }
                     LaunchedEffect(refresh, pages.size) {
                         unread = withContext(Dispatchers.IO) { runCatching { vault.readList().count { !it.done } }.getOrDefault(0) }
                     }
@@ -458,36 +776,34 @@ class MainActivity : ComponentActivity() {
                         InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = cleared), sorting, nowMs,
                     )
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
-                    val weatherText = when {
-                        weather != null -> weather?.display()
-                        !weatherGranted -> "Weather"
-                        else -> null
-                    }
+                    val weatherText = weather?.display() ?: "Weather"
                     HomeContent(
                         HomeUi(
                             now = now,
                             mode = remember(refresh, now.minute) { ModeEngine.currentMode(this@MainActivity)?.name },
                             dots = data?.dots,
                             next = Agenda.next(data?.agenda.orEmpty(), nowMs, 3),
-                            favorites = favorites.filter { ModeEngine.isAppVisible(this@MainActivity, it) }.mapNotNull { byPackage[it] },
                             waiting = waiting,
                             unread = unread,
                             needsSetup = !done.containsAll(ESSENTIAL),
                             weather = weatherText,
+                            memoStatus = memoStatus,
                         ),
                         object : HomeActions {
                             override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
                             override fun weather() {
                                 if (!weatherGranted) {
-                                    locationPermission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                                    runCatching { locationPermission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION) }
                                 } else if (!com.rohan.calmports.home.WeatherApp.open(this@MainActivity)) {
+                                    weatherForce = true
                                     weatherTick++
                                 }
                             }
                             override fun weatherRefresh() {
                                 if (!weatherGranted) {
-                                    locationPermission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                                    runCatching { locationPermission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION) }
                                 } else {
+                                    weatherForce = true
                                     weatherTick++
                                 }
                             }
@@ -502,10 +818,16 @@ class MainActivity : ComponentActivity() {
                             override fun modes() = push(Page.Modes)
                             override fun setup() = push(Page.Setup)
                             override fun capture(voice: Boolean) {
-                                startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_VOICE, voice))
+                                runCatching {
+                                    startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_VOICE, voice))
+                                }
                             }
+                            override fun memoHoldStart() = startMemoHold()
+                            override fun memoHoldEnd() = endMemoHold()
                             override fun newTodo() {
-                                startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_MODE, CaptureActivity.MODE_TODO))
+                                runCatching {
+                                    startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_MODE, CaptureActivity.MODE_TODO))
+                                }
                             }
                             override fun newEvent() {
                                 CalendarApp.newEvent(this@MainActivity)
@@ -522,7 +844,6 @@ class MainActivity : ComponentActivity() {
                             override fun camera() {
                                 runCatching { startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
                             }
-                            override fun open(app: PortedApp) = this@MainActivity.open(app)
                         },
                     )
                 }
@@ -556,8 +877,8 @@ class MainActivity : ComponentActivity() {
                 override fun openApp() {
                     notice = if (CalendarApp.open(this@MainActivity)) "" else "No calendar app found."
                 }
-                override fun allowCalendar() = permission.launch(android.Manifest.permission.READ_CALENDAR)
-                override fun connectKula() = folder.launch(null)
+                override fun allowCalendar() { runCatching { permission.launch(android.Manifest.permission.READ_CALENDAR) } }
+                override fun connectKula() { runCatching { folder.launch(null) } }
                 override fun tick(todo: AgendaItem) = edit(todo) { vault.tickTodo(todo.sourceRel, it, todo.rawTaskText) }
                 override fun reschedule(todo: AgendaItem, newDue: String) =
                     edit(todo) { vault.rescheduleTodo(todo.sourceRel, it, todo.rawTaskText, newDue) }
@@ -588,6 +909,8 @@ class MainActivity : ComponentActivity() {
         val eventsById: Map<String, AgendaItem> = emptyMap(),
         val todosById: Map<String, TodoTarget> = emptyMap(),
         val readById: Map<String, ReadEntry> = emptyMap(),
+        val localDriveById: Map<String, com.rohan.calmports.home.LocalDriveFile> = emptyMap(),
+        val ocrById: Map<String, com.rohan.calmports.vault.VaultOcrDoc> = emptyMap(),
         val expandedDetails: Map<String, String> = emptyMap(),
         val contactPhones: Map<String, String> = emptyMap(),
     )
@@ -601,6 +924,7 @@ class MainActivity : ComponentActivity() {
         byPackage: Map<String, PortedApp>,
         calm: Set<String>,
         favorites: List<String>,
+        hidden: Set<String>,
         push: (Page) -> Unit,
         pop: () -> Unit,
     ) {
@@ -609,9 +933,14 @@ class MainActivity : ComponentActivity() {
         var notice by remember { mutableStateOf("") }
         var indexing by remember { mutableStateOf(true) }
         var diskIndex by remember { mutableStateOf(DiskSearchIndex()) }
+        var driveResults by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+        var driveFilesById by remember { mutableStateOf<Map<String, DriveFile>>(emptyMap()) }
+        var driveSearching by remember { mutableStateOf(false) }
+        var driveNeedsReconnect by remember { mutableStateOf(false) }
+        val driveAccounts = remember(refresh) { DriveStore.accounts(this) }
         val conversations by MessageInbox.list.collectAsState()
         val action = remember(query) { ActionParser.parse(query, TodoFormat.today()) }
-        val visible = remember(refresh) { apps.filter { ModeEngine.isAppVisible(this, it.packageName) } }
+        val visible = remember(refresh, hidden) { apps.filter { it.packageName !in hidden && ModeEngine.isAppVisible(this, it.packageName) } }
 
         fun openPagerTab(page: Int) {
             pop()
@@ -626,10 +955,25 @@ class MainActivity : ComponentActivity() {
                 val eventsById = HashMap<String, AgendaItem>()
                 val todosById = HashMap<String, TodoTarget>()
                 val readById = HashMap<String, ReadEntry>()
+                val localDriveById = HashMap<String, com.rohan.calmports.home.LocalDriveFile>()
+                val ocrById = HashMap<String, com.rohan.calmports.vault.VaultOcrDoc>()
                 val expandedDetails = HashMap<String, String>()
                 val contactPhones = HashMap<String, String>()
                 val today = LocalDate.now()
                 val todayStr = TodoFormat.today(today)
+
+                // Local synced Drive folders (default offline multi-drive search).
+                val localFolders = runCatching { com.rohan.calmports.home.LocalDriveStore.folders(this@MainActivity) }.getOrDefault(emptyList())
+                if (localFolders.isNotEmpty()) {
+                    val localFiles = runCatching {
+                        com.rohan.calmports.home.LocalDriveIndexer.indexAll(this@MainActivity, localFolders)
+                    }.getOrDefault(emptyList())
+                    for (f in localFiles) {
+                        val entry = com.rohan.calmports.home.LocalDriveFormat.toSearchEntry(f, localFolders.size)
+                        entries.add(entry)
+                        localDriveById[entry.id] = f
+                    }
+                }
 
                 // Device contacts (optional READ_CONTACTS).
                 if (ContactsReader.hasPermission(this@MainActivity)) {
@@ -765,9 +1109,28 @@ class MainActivity : ComponentActivity() {
                             expandedDetails[id] = listOf(e.title, meta).filter { it.isNotBlank() }.joinToString("\n")
                         }
                     }
+                    val ocrDocs = runCatching { vault.ocrDocuments(limit = 200) }.getOrDefault(emptyList())
+                    for (doc in ocrDocs) {
+                        val id = "ocr:${doc.rel}"
+                        val folder = doc.rel.substringBeforeLast('/', "")
+                        val detail = listOf(folder, doc.body.replace(Regex("\\s+"), " ").take(80))
+                            .filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+                        entries.add(
+                            SearchEntry(
+                                id = id,
+                                kind = SearchKind.VaultOcr,
+                                title = doc.title,
+                                detail = detail,
+                                trailing = if (doc.sourceRel.isNotEmpty()) doc.sourceRel.substringAfterLast('.', "").uppercase() else "",
+                                keywords = "${doc.rel} ${doc.body}",
+                            ),
+                        )
+                        ocrById[id] = doc
+                        expandedDetails[id] = listOf(doc.rel, doc.body.take(500)).filter { it.isNotBlank() }.joinToString("\n")
+                    }
                 }
 
-                DiskSearchIndex(entries, eventsById, todosById, readById, expandedDetails, contactPhones)
+                DiskSearchIndex(entries, eventsById, todosById, readById, localDriveById, ocrById, expandedDetails, contactPhones)
             }
             diskIndex = built
             indexing = false
@@ -785,7 +1148,9 @@ class MainActivity : ComponentActivity() {
                 "page:setup" to { push(Page.Setup) },
                 "page:calm-apps" to { push(Page.CalmApps) },
                 "page:home-apps" to { push(Page.HomeApps) },
+                "page:hidden-apps" to { push(Page.HiddenApps) },
                 "page:inbox-apps" to { push(Page.InboxApps) },
+                "page:drive-accounts" to { push(Page.DriveAccounts) },
             )
         }
         val shortcutEntries = remember {
@@ -798,8 +1163,10 @@ class MainActivity : ComponentActivity() {
                 SearchEntry("page:settings", SearchKind.Shortcut, "Settings", "Setup, search, calm apps"),
                 SearchEntry("page:setup", SearchKind.Shortcut, "Setup", "Permissions and home screen"),
                 SearchEntry("page:calm-apps", SearchKind.Shortcut, "Calm apps", "Choose apps that open as plain text"),
-                SearchEntry("page:home-apps", SearchKind.Shortcut, "Apps on Home", "Order and remove"),
+                SearchEntry("page:home-apps", SearchKind.Shortcut, "Pinned apps", "Top of app drawer"),
+                SearchEntry("page:hidden-apps", SearchKind.Shortcut, "Hidden apps", "Hide apps from the drawer"),
                 SearchEntry("page:inbox-apps", SearchKind.Shortcut, "Inbox apps", "Notification sources"),
+                SearchEntry("page:drive-accounts", SearchKind.Shortcut, "Google Drives", "Local sync folders and optional OAuth"),
             )
         }
         val systemEntries = remember { SystemSettingsSearch.entries() }
@@ -826,10 +1193,62 @@ class MainActivity : ComponentActivity() {
         val allEntries = remember(appEntries, diskIndex.entries, inboxData.first, shortcutEntries, systemEntries) {
             appEntries + diskIndex.entries + inboxData.first + shortcutEntries + systemEntries
         }
-        val localResults = remember(query, allEntries) { UniversalSearch.search(query, allEntries) }
+        val rawLocalResults = remember(query, allEntries) { UniversalSearch.search(query, allEntries) }
+        val localResults = remember(query, rawLocalResults, diskIndex.ocrById) {
+            if (query.isBlank()) rawLocalResults
+            else rawLocalResults.map { hit ->
+                val doc = if (hit.entry.kind == SearchKind.VaultOcr) diskIndex.ocrById[hit.entry.id] else null
+                if (doc != null) {
+                    val snip = com.rohan.calmports.home.VaultOcr.snippet(doc.body, query)
+                    if (snip.isNotBlank()) hit.copy(entry = hit.entry.copy(detail = snip)) else hit
+                } else hit
+            }
+        }
+        val expandedDetails = remember(query, rawLocalResults, diskIndex.ocrById, diskIndex.expandedDetails) {
+            if (rawLocalResults.none { it.entry.kind == SearchKind.VaultOcr }) {
+                diskIndex.expandedDetails
+            } else {
+                val copy = HashMap(diskIndex.expandedDetails)
+                rawLocalResults.forEach { hit ->
+                    if (hit.entry.kind == SearchKind.VaultOcr) {
+                        val doc = diskIndex.ocrById[hit.entry.id] ?: return@forEach
+                        val snip = com.rohan.calmports.home.VaultOcr.snippet(doc.body, query, radius = 160)
+                        copy[hit.entry.id] = listOf(doc.rel, snip).filter { it.isNotBlank() }.joinToString("\n")
+                    }
+                }
+                copy
+            }
+        }
         val calcResult = remember(query, action) { if (action == null) QuickCalc.evaluate(query) else null }
         val openUrl = remember(query, action) { if (action == null) SmartQuery.openUrl(query) else null }
         val phoneNumber = remember(query, action) { if (action == null) SmartQuery.phoneNumber(query) else null }
+
+        // Optional multi-account Google Drive OAuth search (debounced 350ms in the background).
+        LaunchedEffect(query, driveAccounts, action, calcResult) {
+            val trimmed = query.trim()
+            if (driveAccounts.isEmpty() || trimmed.length < 2 || action != null || calcResult != null) {
+                driveResults = emptyList()
+                driveFilesById = emptyMap()
+                driveSearching = false
+                driveNeedsReconnect = false
+                return@LaunchedEffect
+            }
+            driveSearching = true
+            delay(350)
+            val batch = withContext(Dispatchers.IO) {
+                DriveClient.searchAll(applicationContext, driveAccounts, trimmed)
+            }
+            val fileMap = HashMap<String, DriveFile>(batch.files.size)
+            driveResults = batch.files.map { file ->
+                val entry = DriveFormat.toSearchEntry(file, driveAccounts.size)
+                fileMap[entry.id] = file
+                SearchResult(entry, 50)
+            }
+            driveFilesById = fileMap
+            driveNeedsReconnect = batch.reconnectEmails.isNotEmpty()
+            driveSearching = false
+        }
+
         val command = when (action) {
             is QuickAction.Todo -> action.describe(TodoFormat.today())
             is QuickAction.Note -> action.describe()
@@ -847,6 +1266,7 @@ class MainActivity : ComponentActivity() {
                 searchable = apps,
                 calm = calm,
                 favorites = favorites,
+                hidden = hidden,
                 query = query,
                 command = command,
                 notice = notice,
@@ -855,14 +1275,18 @@ class MainActivity : ComponentActivity() {
                 calcResult = calcResult,
                 openUrl = openUrl,
                 phoneNumber = phoneNumber,
-                expandedDetails = diskIndex.expandedDetails,
+                expandedDetails = expandedDetails,
                 contactPhones = diskIndex.contactPhones,
+                driveResults = driveResults,
+                driveSearching = driveSearching,
+                driveNeedsReconnect = driveNeedsReconnect,
             ),
             object : AppsActions {
                 override fun back() = pop()
                 override fun query(text: String) { query = text; notice = "" }
                 override fun open(app: PortedApp) = this@MainActivity.open(app)
                 override fun settings() = push(Page.Settings)
+                override fun driveAccounts() = push(Page.DriveAccounts)
                 override fun voice() {
                     try { speech.launch(WebSearch.voice()) } catch (_: ActivityNotFoundException) { notice = "No voice typing found." }
                 }
@@ -925,6 +1349,33 @@ class MainActivity : ComponentActivity() {
                         }
                         SearchKind.Todo -> openPagerTab(CALENDAR)
                         SearchKind.Note -> push(Page.KulaInbox)
+                        SearchKind.VaultOcr -> {
+                            val doc = diskIndex.ocrById[entry.id] ?: return
+                            val targetRel = doc.sourceRel.ifEmpty { doc.rel }
+                            lifecycleScope.launch {
+                                val uri = withContext(Dispatchers.IO) { runCatching { vault.fileUri(targetRel) }.getOrNull() }
+                                if (uri != null) {
+                                    val mime = runCatching { contentResolver.getType(uri) }.getOrNull() ?: "text/plain"
+                                    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    if (runCatching { startActivity(view) }.isFailure) {
+                                        notice = "No app could open that file."
+                                    }
+                                } else {
+                                    notice = "Could not locate that file in Kula."
+                                }
+                            }
+                        }
+                        SearchKind.Drive -> {
+                            val oauthFile = driveFilesById[entry.id]
+                            val localFile = diskIndex.localDriveById[entry.id]
+                            val opened = when {
+                                oauthFile != null -> DriveClient.openFile(this@MainActivity, oauthFile)
+                                localFile != null -> com.rohan.calmports.home.LocalDriveIndexer.openFile(this@MainActivity, localFile)
+                                else -> false
+                            }
+                            if (!opened) notice = "Could not open that file."
+                        }
                         SearchKind.ToRead -> {
                             val r = diskIndex.readById[entry.id]
                             if (r != null && r.url.isNotEmpty()) {
@@ -933,7 +1384,8 @@ class MainActivity : ComponentActivity() {
                                 lifecycleScope.launch {
                                     val uri = withContext(Dispatchers.IO) { runCatching { vault.fileUri(r.file) }.getOrNull() }
                                     if (uri != null) {
-                                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri))
+                                        val mime = runCatching { contentResolver.getType(uri) }.getOrNull()
+                                        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
                                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         if (runCatching { startActivity(view) }.isFailure) push(Page.ToRead)
                                     } else {
@@ -955,6 +1407,10 @@ class MainActivity : ComponentActivity() {
                 override fun kulaInbox() = push(Page.KulaInbox)
                 override fun toggleHome(app: PortedApp) {
                     Favorites.save(this@MainActivity, Favorites.toggle(favorites, app.packageName))
+                    refresh++
+                }
+                override fun toggleHidden(app: PortedApp) {
+                    HiddenApps.save(this@MainActivity, HiddenApps.toggle(hidden, app.packageName))
                     refresh++
                 }
                 override fun runCommand() {
@@ -1021,8 +1477,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openNormally(app: PortedApp, openAt: (() -> Boolean)?) {
-        if (openAt?.invoke() != true) {
-            packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
+        if (runCatching { openAt?.invoke() }.getOrDefault(false) != true) {
+            runCatching {
+                packageManager.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
+            }
         }
     }
 }

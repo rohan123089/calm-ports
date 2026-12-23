@@ -1,16 +1,26 @@
 package com.rohan.calmports.apps
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,12 +29,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rohan.calmports.home.SearchKind
 import com.rohan.calmports.home.SearchResult
 import com.rohan.calmports.ports.PortedApp
@@ -40,6 +55,9 @@ import com.rohan.calmports.ui.SectionLabel
 import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
 
+private val PinnedTileBg = Color(0xFF0E0E0E)
+private val PinnedTileBorder = Color(0xFF2B2B2B)
+
 data class AppsUi(
     /** Every app to list when nothing is typed. */
     val apps: List<PortedApp>,
@@ -47,6 +65,8 @@ data class AppsUi(
     val searchable: List<PortedApp> = apps,
     val calm: Set<String> = emptySet(),
     val favorites: List<String> = emptyList(),
+    /** Package names hidden from the drawer (still searchable by name). */
+    val hidden: Set<String> = emptySet(),
     val query: String = "",
     /** What typing would do ("Add to-do: ..."), if it is a command. */
     val command: String? = null,
@@ -65,6 +85,12 @@ data class AppsUi(
     val expandedDetails: Map<String, String> = emptyMap(),
     /** Raw phone numbers keyed by contact search entry id. */
     val contactPhones: Map<String, String> = emptyMap(),
+    /** Live inline results fetched quietly across all connected Google Drive accounts. */
+    val driveResults: List<SearchResult> = emptyList(),
+    /** True while Google Drive accounts are being queried in the background. */
+    val driveSearching: Boolean = false,
+    /** True if one or more connected Google Drive accounts need consent refreshed in Settings. */
+    val driveNeedsReconnect: Boolean = false,
 )
 
 interface AppsActions {
@@ -79,12 +105,15 @@ interface AppsActions {
     fun web() {}
     /** Opens the query in Google Drive. */
     fun drive() {}
+    /** Opens Google Drives management in Settings. */
+    fun driveAccounts() {}
     fun voice() {}
     fun lens() {}
     fun open(app: PortedApp) {}
     fun openResult(result: SearchResult) {}
     fun tickTodo(result: SearchResult) {}
     fun toggleHome(app: PortedApp) {}
+    fun toggleHidden(app: PortedApp) {}
     fun settings() {}
     fun kulaInbox() {}
 }
@@ -102,6 +131,7 @@ fun AppsUi.shown(): List<PortedApp> {
 @Composable
 fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
     var expandedApp by remember { mutableStateOf<String?>(null) }
+    var expandedPinned by remember { mutableStateOf<String?>(null) }
     var expandedResult by remember(ui.query) { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -116,6 +146,10 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
         }
     }
     val shown = ui.shown()
+    val pinnedApps = remember(ui.favorites, ui.apps) {
+        val byPkg = ui.apps.associateBy { it.packageName }
+        ui.favorites.mapNotNull { byPkg[it] }
+    }
     val nonAppResults = remember(ui.localResults) { ui.localResults.filter { it.entry.kind != SearchKind.App } }
     val grouped = remember(nonAppResults) {
         nonAppResults.groupBy { it.entry.kind }.toList().sortedBy { it.first.priority }
@@ -148,6 +182,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                         ui.query.isBlank() -> Unit
                         shown.isNotEmpty() -> actions.open(shown.first())
                         nonAppResults.isNotEmpty() -> actions.openResult(nonAppResults.first())
+                        ui.driveResults.isNotEmpty() -> actions.openResult(ui.driveResults.first())
                         else -> actions.web()
                     }
                 }),
@@ -185,6 +220,30 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                     Rule()
                 }
             }
+            if (ui.query.isBlank() && pinnedApps.isNotEmpty()) {
+                item(key = "pinned-icons") {
+                    PinnedAppsRow(
+                        apps = pinnedApps,
+                        onOpen = actions::open,
+                        onLongClick = { app ->
+                            expandedPinned = if (expandedPinned == app.packageName) null else app.packageName
+                        },
+                    )
+                    val selected = pinnedApps.firstOrNull { it.packageName == expandedPinned }
+                    if (selected != null) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = Space.Side),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            Action("Unpin ${selected.label}", {
+                                actions.toggleHome(selected)
+                                expandedPinned = null
+                            })
+                        }
+                    }
+                    Rule()
+                }
+            }
             if (ui.query.isBlank()) {
                 item(key = "quick-starters") {
                     Row(
@@ -205,10 +264,13 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             }
             items(shown, key = { it.packageName }) { app ->
                 val calm = app.packageName in ui.calm
-                val onHome = app.packageName in ui.favorites
-                val tags = listOfNotNull(if (onHome) "home" else null, if (calm) "calm" else null)
-                    .joinToString(" \u00B7 ")
-                    .ifEmpty { null }
+                val pinned = app.packageName in ui.favorites
+                val hidden = app.packageName in ui.hidden
+                val tags = listOfNotNull(
+                    if (hidden) "hidden" else null,
+                    if (pinned && !hidden) "pinned" else null,
+                    if (calm) "calm" else null,
+                ).joinToString(" \u00B7 ").ifEmpty { null }
                 ListRow(
                     app.label,
                     trailing = tags,
@@ -217,10 +279,20 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                 )
                 if (expandedApp == app.packageName) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        val full = !onHome && ui.favorites.size >= Favorites.MAX
+                        val full = !pinned && ui.favorites.size >= Favorites.MAX
+                        if (!hidden) {
+                            Action(
+                                if (pinned) "Unpin" else if (full) "Pinned is full" else "Pin to top",
+                                { actions.toggleHome(app) }, enabled = !full,
+                            )
+                        }
                         Action(
-                            if (onHome) "Remove from Home" else if (full) "Home is full" else "Add to Home",
-                            { actions.toggleHome(app) }, enabled = !full,
+                            if (hidden) "Unhide" else "Hide from drawer",
+                            {
+                                actions.toggleHidden(app)
+                                expandedApp = null
+                            },
+                            color = Calm.Quiet,
                         )
                     }
                     Rule()
@@ -234,6 +306,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                             kind == SearchKind.Todo ||
                             kind == SearchKind.Calendar ||
                             kind == SearchKind.Contact ||
+                            kind == SearchKind.VaultOcr ||
                             (kind == SearchKind.ToRead && !ui.expandedDetails[hit.entry.id].isNullOrBlank())
                         val isOpen = expandedResult == hit.entry.id
                         val fullDetail = if (isOpen) ui.expandedDetails[hit.entry.id] ?: hit.entry.detail else hit.entry.detail
@@ -265,6 +338,15 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                                         horizontalArrangement = Arrangement.spacedBy(24.dp),
                                     ) {
                                         Action("Open Kula inbox", { actions.openResult(hit) }, color = Calm.Quiet)
+                                    }
+                                    Rule()
+                                }
+                                SearchKind.VaultOcr -> {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = Space.Side),
+                                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                                    ) {
+                                        Action("Open file", { actions.openResult(hit) })
                                     }
                                     Rule()
                                 }
@@ -306,10 +388,38 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                         }
                     }
                 }
-                if (ui.indexing && grouped.isEmpty() && shown.isEmpty()) {
+                if (ui.indexing && grouped.isEmpty() && shown.isEmpty() && ui.driveResults.isEmpty()) {
                     item(key = "indexing") { Note("Searching calendar, notes, and inbox\u2026") }
-                } else if (grouped.isEmpty() && shown.isEmpty() && ui.calcResult == null && ui.openUrl == null && ui.phoneNumber == null) {
+                } else if (
+                    grouped.isEmpty() &&
+                    shown.isEmpty() &&
+                    ui.driveResults.isEmpty() &&
+                    !ui.driveSearching &&
+                    ui.calcResult == null &&
+                    ui.openUrl == null &&
+                    ui.phoneNumber == null
+                ) {
                     item(key = "empty-local") { Note("No local matches.") }
+                }
+                if (ui.driveResults.isNotEmpty() || ui.driveSearching || ui.driveNeedsReconnect) {
+                    item(key = "hdr-drive") { SectionLabel("Google Drive") }
+                }
+                items(ui.driveResults, key = { it.entry.id }) { hit ->
+                    ListRow(
+                        hit.entry.title,
+                        detail = hit.entry.detail.ifEmpty { null },
+                        trailing = hit.entry.trailing.ifEmpty { null },
+                        titleLines = 2,
+                        onClick = { actions.openResult(hit) },
+                    )
+                }
+                if (ui.driveSearching && ui.driveResults.isEmpty()) {
+                    item(key = "drive-searching") { Note("Searching Google Drive\u2026") }
+                }
+                if (ui.driveNeedsReconnect) {
+                    item(key = "drive-reconnect") {
+                        ListRow("Reconnect Google Drive", detail = "Tap to open Settings", onClick = actions::driveAccounts)
+                    }
                 }
                 item(key = "external-hdr") {
                     Rule()
@@ -324,8 +434,56 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             }
             if (ui.query.isBlank()) item(key = "footer-hint") {
                 Rule()
-                Note("Long-press an app to put it on Home. Calm apps are chosen in Settings.")
+                Note("Long-press an app to pin or hide it. Calm apps are chosen in Settings.")
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PinnedAppsRow(
+    apps: List<PortedApp>,
+    onOpen: (PortedApp) -> Unit,
+    onLongClick: (PortedApp) -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val visible = apps.take(Favorites.MAX)
+        visible.forEach { app ->
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 52.dp)
+                        .aspectRatio(1f)
+                        .clip(shape)
+                        .background(PinnedTileBg)
+                        .border(1.dp, PinnedTileBorder, shape)
+                        .combinedClickable(onClick = { onOpen(app) }, onLongClick = { onLongClick(app) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SimpleAppIcon(app, Modifier.size(20.dp))
+                }
+                Text(
+                    app.label,
+                    style = Type.Label.copy(fontSize = 11.sp, letterSpacing = 0.sp),
+                    color = Calm.Quiet,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        repeat(Favorites.MAX - visible.size) {
+            Spacer(Modifier.weight(1f))
         }
     }
 }

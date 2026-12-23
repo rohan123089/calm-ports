@@ -182,7 +182,7 @@ class CalmService : AccessibilityService() {
 
     /** Pulls down Android's system notification shade (e.g. swipe down on Home). */
     fun openNotifications(): Boolean =
-        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        runCatching { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) }.getOrDefault(false)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val s = session
