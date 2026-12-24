@@ -273,6 +273,8 @@ class MainActivity : ComponentActivity() {
         val appState by lifecycle.currentStateFlow.collectAsState()
         val showing = appState.isAtLeast(Lifecycle.State.RESUMED)
         var calendarTick by remember { mutableIntStateOf(0) }
+        var readTick by remember { mutableIntStateOf(0) }
+        var readAt by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
         androidx.compose.runtime.DisposableEffect(refresh) {
             val watch = object : android.database.ContentObserver(android.os.Handler(mainLooper)) {
                 override fun onChange(selfChange: Boolean) { calendarTick++ }
@@ -284,8 +286,11 @@ class MainActivity : ComponentActivity() {
         // Read again when you come back, when the calendar changes, at midnight, and every few minutes while it's on screen.
         LaunchedEffect(refresh, now.toLocalDate(), calendarTick, showing) {
             if (!showing && data != null) return@LaunchedEffect
-            if (calendarTick > 0) delay(400)
+            // A burst of calendar changes is read once, not once each.
+            if (calendarTick != readTick) delay(maxOf(400L, readAt + 15_000 - System.currentTimeMillis()))
+            readTick = calendarTick
             while (true) {
+                readAt = System.currentTimeMillis()
                 withContext(Dispatchers.IO) { runCatching { HomeData.load(applicationContext, vault) }.getOrNull() }?.let { data = it }
                 delay(3 * 60_000L)
             }
