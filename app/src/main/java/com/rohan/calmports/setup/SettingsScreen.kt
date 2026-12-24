@@ -61,7 +61,6 @@ fun SettingsContent(
     hiddenCount: Int = 0,
     onHiddenApps: () -> Unit = {},
     onAgentTest: () -> Unit = {},
-    onCalendar: () -> Unit = {},
 ) {
     Screen {
         Header("Settings", onBack = onBack)
@@ -76,7 +75,6 @@ fun SettingsContent(
                     detail = if (hiddenCount == 0) "None hidden" else "$hiddenCount hidden from drawer",
                     onClick = onHiddenApps,
                 )
-                ListRow("Calendar", detail = "Google, Outlook and Kula, and what shows", onClick = onCalendar)
                 ListRow("Inbox apps", detail = "Whose notifications are listed", onClick = onInboxApps)
                 ListRow(
                     "Google Drives",

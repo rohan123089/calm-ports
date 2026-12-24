@@ -15,8 +15,6 @@ data class CalEvent(
     val calendar: String,
     val eventId: Long = 0,
     val location: String = "",
-    /** As Google Calendar draws it, opaque. 0 if not known. */
-    val color: Int = 0,
 )
 
 enum class Kind { Event, Todo }
@@ -38,8 +36,6 @@ data class AgendaItem(
     /** For to-dos: the note it lives in and its line text, so it can be edited. */
     val sourceRel: String = "",
     val rawTaskText: String = "",
-    val color: Int = 0,
-    val allDay: Boolean = false,
 )
 
 data class AgendaGroup(val label: String, val items: List<AgendaItem>)
@@ -65,7 +61,6 @@ object Agenda {
                     out += AgendaItem(
                         d.toString(), "", e.title, Kind.Event, e.calendar,
                         location = e.location, eventId = e.eventId, startMs = e.startMs, endMs = e.endMs,
-                        color = e.color, allDay = true,
                     )
                     d = d.plusDays(1)
                 }
@@ -84,7 +79,6 @@ object Agenda {
                         e.title, Kind.Event, e.calendar,
                         endTime = if (d == end.toLocalDate() && e.endMs > e.startMs) clock(end) else "",
                         location = e.location, eventId = e.eventId, startMs = e.startMs, endMs = e.endMs,
-                        color = e.color,
                     )
                     d = d.plusDays(1)
                 }
@@ -108,9 +102,9 @@ object Agenda {
         AT.find(rawTaskText)?.groupValues?.get(1)?.let { pad(it) }.orEmpty()
 
     /** Like [fromTodoNotes], keeping each note's relative path and raw task line text for editing. */
-    fun fromTodoNotesWithSource(notes: List<Pair<String, String>>, today: LocalDate, days: Int = HORIZON_DAYS): List<AgendaItem> {
+    fun fromTodoNotesWithSource(notes: List<Pair<String, String>>, today: LocalDate): List<AgendaItem> {
         val todayStr = TodoFormat.today(today)
-        val last = TodoFormat.addDays(todayStr, days)
+        val last = TodoFormat.addDays(todayStr, HORIZON_DAYS)
         val out = mutableListOf<AgendaItem>()
         for ((rel, text) in notes) {
             for (t in TodoFormat.listTasks(text)) {
@@ -132,16 +126,6 @@ object Agenda {
             }
         }
         return out
-    }
-
-    /** Open to-dos with no day set, in the order they are written. */
-    fun undated(notes: List<Pair<String, String>>): List<AgendaItem> = notes.flatMap { (rel, text) ->
-        TodoFormat.listTasks(text).filterNot { it.done }.mapNotNull { t ->
-            val parsed = TodoFormat.parseTaskText(t.text)
-            val title = stripMeta(parsed.title)
-            if (parsed.due.isNotEmpty() || title.isEmpty()) null
-            else AgendaItem("", extractAtTime(t.text), title, Kind.Todo, sourceRel = rel, rawTaskText = t.text)
-        }
     }
 
     fun merge(items: List<AgendaItem>, today: LocalDate): List<AgendaGroup> {

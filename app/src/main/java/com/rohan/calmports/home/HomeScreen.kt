@@ -79,8 +79,6 @@ interface HomeActions {
     fun weatherRefresh() {}
     fun notifications() {}
     fun calendar() {}
-    /** Shows one event or to-do. */
-    fun show(item: AgendaItem) {}
     fun inbox() {}
     fun toRead() {}
     fun apps() {}
@@ -174,7 +172,7 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                         next.forEachIndexed { idx, (label, item) ->
                             val whenText = if (label == "Today") item.time.ifEmpty { "Today" } else label
                             val rest = if (idx == next.lastIndex && more > 0) "  +$more today" else ""
-                            AgendaCard(item.title, whenText + rest, item.kind == Kind.Todo, onClick = { actions.show(item) })
+                            AgendaCard(item.title, whenText + rest, item.kind == Kind.Todo, onClick = actions::calendar)
                         }
                     }
                 }

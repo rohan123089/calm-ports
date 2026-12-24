@@ -15,14 +15,6 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -54,25 +46,10 @@ import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarApp
 import com.rohan.calmports.calendar.CalendarContent
 import com.rohan.calmports.calendar.CalendarReader
-import com.rohan.calmports.calendar.CalendarGridState
-import com.rohan.calmports.calendar.CalendarList
-import com.rohan.calmports.calendar.CalendarPrefs
-import com.rohan.calmports.calendar.CalendarSettingsActions
-import com.rohan.calmports.calendar.CalendarSettingsContent
-import com.rohan.calmports.calendar.CalendarSettingsUi
 import com.rohan.calmports.calendar.CalendarUi
-import com.rohan.calmports.calendar.ColorUse
-import com.rohan.calmports.calendar.EventActions
-import com.rohan.calmports.calendar.EventContent
-import com.rohan.calmports.calendar.EventDetails
-import com.rohan.calmports.calendar.EventReader
-import com.rohan.calmports.calendar.EventUi
-import com.rohan.calmports.calendar.PhoneCalendar
 import com.rohan.calmports.home.ActionParser
 import com.rohan.calmports.home.Agenda
 import com.rohan.calmports.home.AgendaItem
-import com.rohan.calmports.home.CalEvent
-import com.rohan.calmports.home.Kind
 import com.rohan.calmports.home.AssistantHandoff
 import com.rohan.calmports.home.ContactFormat
 import com.rohan.calmports.home.ContactsReader
@@ -162,7 +139,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, CalendarSettings }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -193,13 +170,6 @@ class MainActivity : ComponentActivity() {
     /** A calm app that was asked for while the service that makes it calm was not running. */
     private class CalmOff(val app: PortedApp, val openAt: (() -> Boolean)?)
 
-    /** The event or to-do shown on top of whatever you were looking at. */
-    private var shownItem by mutableStateOf<AgendaItem?>(null)
-    private val calendarPrefs by lazy { CalendarPrefs(applicationContext) }
-    /** Kept here so the calendar is where you left it after opening another page. */
-    private val calendarGrid by lazy { CalendarGridState(calendarPrefs.mode, calendarPrefs.hourDp) }
-    private var gridEvents by mutableStateOf<List<CalEvent>?>(null)
-    private var gridFailed by mutableStateOf(false)
     private var calmOff by mutableStateOf<CalmOff?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -271,7 +241,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         pages.clear()
-        shownItem = null
         gate = null
         calmOff = null
         fromSwipe = false
@@ -460,7 +429,6 @@ class MainActivity : ComponentActivity() {
                     onDriveAccounts = { push(Page.DriveAccounts) },
                     hiddenCount = hidden.size,
                     onHiddenApps = { push(Page.HiddenApps) },
-                    onCalendar = { push(Page.CalendarSettings) },
                     onAgentTest = { startActivity(Intent(this, com.rohan.calmports.agents.AgentTestActivity::class.java)) },
                 )
             }
@@ -576,7 +544,6 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
-            Page.CalendarSettings -> CalendarSettingsPage(vault, ::pop)
             Page.Modes -> ModesScreen(onClose = ::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
             Page.KulaInbox -> KulaInboxScreen(vault, onClose = ::pop)
@@ -620,116 +587,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        ShownItem(vault, data, calendarTick)
-    }
-
-    /** An event or to-do, over whatever page it was opened from, so going back puts you right where you were. */
-    @Composable
-    private fun ShownItem(vault: Vault, data: HomeData?, calendarTick: Int) {
-        val item = shownItem
-        var last by remember { mutableStateOf<AgendaItem?>(null) }
-        if (item != null && last != item) last = item
-        val focus = androidx.compose.ui.platform.LocalFocusManager.current
-        LaunchedEffect(item) { if (item != null) focus.clearFocus() }
-        AnimatedVisibility(
-            item != null,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(260)) { it / 12 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 12 },
-        ) {
-            val showing = last ?: return@AnimatedVisibility
-            BackHandler { shownItem = null }
-            var notice by remember(showing) { mutableStateOf("") }
-            var read by remember(showing) { mutableStateOf<Result<EventDetails?>?>(null) }
-            if (showing.kind == Kind.Event) LaunchedEffect(showing, refresh, calendarTick) {
-                read = withContext(Dispatchers.IO) { EventReader.read(applicationContext, showing) }
-            }
-            fun open(intent: Intent, problem: String) { notice = if (runCatching { startActivity(intent) }.isSuccess) "" else problem }
-            val details = read?.getOrNull()
-            androidx.compose.foundation.layout.Box(Modifier.pointerInput(Unit) {}) {
-                EventContent(
-                    EventUi(showing, LocalDate.now(), details, gone = read?.isSuccess == true && details == null, failed = read?.isFailure == true, notice = notice),
-                    object : EventActions {
-                        override fun back() { shownItem = null }
-                        override fun openSource() {
-                            val source = details?.source ?: return
-                            if (source.showsEvent && CalendarApp.openEvent(this@MainActivity, details.item, source.app)) return
-                            val app = source.app?.let { packageManager.getLaunchIntentForPackage(it) }
-                            if (app == null) notice = "${source.name} couldn't be opened." else open(app, "${source.name} couldn't be opened.")
-                        }
-                        override fun openInCalendar() {
-                            if (!CalendarApp.openEvent(this@MainActivity, details?.item ?: showing)) notice = "No calendar app could open that."
-                        }
-                        override fun openLink(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "Nothing could open that link.")
-                        override fun openMap(place: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(place))), "No maps app found.")
-                        override fun tick() = editTodo(data, showing, { vault.tickTodo(showing.sourceRel, it, showing.rawTaskText) }, ::saved)
-                        override fun reschedule(newDue: String) =
-                            editTodo(data, showing, { vault.rescheduleTodo(showing.sourceRel, it, showing.rawTaskText, newDue) }, ::saved)
-                        private fun saved(problem: String) { if (problem.isEmpty()) shownItem = null else notice = problem }
-                        override fun openNote() {
-                            lifecycleScope.launch {
-                                val uri = withContext(Dispatchers.IO) { runCatching { vault.fileUri(showing.sourceRel) }.getOrNull() }
-                                val opened = uri != null && listOf("text/markdown", "text/plain").any { type ->
-                                    runCatching {
-                                        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                                    }.isSuccess
-                                }
-                                notice = if (opened) "" else "Nothing on this phone could open that note."
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
-
-    /** Writes only if the note is still as it was when the list was read. [done] gets what went wrong, or nothing. */
-    private fun editTodo(data: HomeData?, todo: AgendaItem, write: (SafeEdit.Snapshot) -> SaveResult, done: (String) -> Unit) {
-        val snapshot = data?.todoSnapshots?.get(todo.sourceRel)
-        lifecycleScope.launch {
-            val result = if (snapshot == null) SaveResult.Conflict else withContext(Dispatchers.IO) {
-                runCatching { write(snapshot) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
-            }
-            done(saveNotice(result, saved = ""))
-            refresh++
-        }
-    }
-
-    @Composable
-    private fun CalendarSettingsPage(vault: Vault, pop: () -> Unit) {
-        var tick by remember { mutableIntStateOf(0) }
-        var hidden by remember { mutableStateOf(calendarPrefs.hidden) }
-        var ui by remember { mutableStateOf(CalendarSettingsUi(granted = CalendarReader.granted(this), calendars = null)) }
-        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
-        val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) { vault.remember(uri); refresh++ }
-        }
-        LaunchedEffect(tick, refresh) {
-            ui = withContext(Dispatchers.IO) {
-                val list = CalendarList.read(applicationContext)
-                val events = CalendarReader.events(applicationContext, LocalDate.now().minusDays(28), 84, ZoneId.systemDefault())
-                CalendarSettingsUi(
-                    granted = CalendarReader.granted(applicationContext), calendars = list ?: emptyList(), failed = list == null,
-                    outlookInstalled = CalendarList.outlook(applicationContext) != null,
-                    kulaConnected = vault.vaultStatus() == VaultStatus.Connected,
-                    colors = events.groupBy { it.color }.toList().sortedByDescending { it.second.size }
-                        .map { (color, of) -> ColorUse(color, of.map { it.title }.distinct().take(2).joinToString(", ")) },
-                )
-            }
-        }
-        CalendarSettingsContent(
-            ui.copy(hidden = hidden),
-            object : CalendarSettingsActions {
-                override fun back() = pop()
-                override fun allow() { runCatching { permission.launch(android.Manifest.permission.READ_CALENDAR) } }
-                override fun connectKula() { runCatching { folder.launch(null) } }
-                override fun toggle(calendar: PhoneCalendar) { calendarPrefs.show(calendar.id, !calendar.shown); tick++ }
-                override fun openOutlook() { runCatching { startActivity(CalendarList.outlook(this@MainActivity)) } }
-                override fun addAccount() {
-                    runCatching { startActivity(Intent(Settings.ACTION_ADD_ACCOUNT).putExtra(Settings.EXTRA_ACCOUNT_TYPES, arrayOf("com.google"))) }
-                }
-                override fun hide(colors: Set<Int>) { calendarPrefs.hidden = colors; hidden = colors }
-            },
-        )
     }
 
     /** Inbox, Home and Calendar, side by side. */
@@ -1064,7 +921,7 @@ class MainActivity : ComponentActivity() {
         HorizontalPager(state = pager) { page ->
             when (page) {
                 INBOX -> InboxScreen(refresh, onToRead = { push(Page.ToRead) }, agentsUi, agentActions) { item -> openFromInbox(item, byPackage) }
-                CALENDAR -> CalendarPage(vault, now, data, push)
+                CALENDAR -> CalendarPage(vault, now.toLocalDate(), data)
                 else -> {
                     val conversations by MessageInbox.list.collectAsState()
                     val inboxPrefs = remember { InboxPrefs(this@MainActivity) }
@@ -1121,7 +978,6 @@ class MainActivity : ComponentActivity() {
                                 if (!opened) swipeTo(INBOX)
                             }
                             override fun calendar() = swipeTo(CALENDAR)
-                            override fun show(item: AgendaItem) { shownItem = item }
                             override fun inbox() = swipeTo(INBOX)
                             override fun toRead() = push(Page.ToRead)
                             override fun apps() = push(Page.Apps)
@@ -1180,31 +1036,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun CalendarPage(vault: Vault, now: LocalDateTime, data: HomeData?, push: (Page) -> Unit) {
-        val today = now.toLocalDate()
-        val grid = calendarGrid
-        val hour = now.hour + now.minute / 60f
-        // Left alone for a while, or a new day: back to today.
-        androidx.compose.runtime.DisposableEffect(Unit) {
-            if (System.currentTimeMillis() - grid.leftAt > CalendarGridState.STALE_MS && grid.h > 0) grid.place(today.toEpochDay(), hour)
-            onDispose {
-                grid.leftAt = System.currentTimeMillis()
-                saveGrid()
-            }
-        }
-        val newDay = remember(today) { grid.shownToday != 0L && grid.shownToday != today.toEpochDay() }
-        LaunchedEffect(today) { if (newDay && grid.h > 0) grid.place(today.toEpochDay(), hour) }
-        val stretch by remember { androidx.compose.runtime.derivedStateOf { grid.stretch } }
-        val listed = grid.mode == CalendarGridState.LIST
-        LaunchedEffect(stretch, data, listed) {
-            if (listed || data == null) return@LaunchedEffect
-            val from = LocalDate.ofEpochDay(stretch * CalendarGridState.STRETCH - CalendarGridState.MARGIN)
-            val read = withContext(Dispatchers.IO) {
-                CalendarReader.read(applicationContext, from, CalendarGridState.STRETCH + 2 * CalendarGridState.MARGIN, ZoneId.systemDefault())
-            }
-            gridFailed = read == null
-            if (read != null) gridEvents = read
-        }
+    private fun CalendarPage(vault: Vault, today: LocalDate, data: HomeData?) {
         var notice by remember { mutableStateOf("") }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -1217,38 +1049,39 @@ class MainActivity : ComponentActivity() {
                 calendarGranted = data?.calendarGranted ?: true,
                 vaultConnected = data?.vaultConnected ?: true,
                 vaultLost = data?.vaultStatus == VaultStatus.PermissionLost,
-                loading = data == null || !listed && gridEvents == null && !gridFailed,
-                failed = if (listed) data?.calendarFailed == true else gridFailed,
-                now = now,
-                events = gridEvents.orEmpty(),
-                todos = data?.todos.orEmpty(),
-                undated = data?.undated.orEmpty(),
-                hidden = remember(refresh) { calendarPrefs.hidden },
+                loading = data == null,
+                failed = data?.calendarFailed == true,
                 notice = notice,
             ),
             object : CalendarActions {
-                override fun open(event: AgendaItem) { shownItem = event }
-                override fun newEvent(startMs: Long, endMs: Long) {
-                    notice = if (CalendarApp.newEvent(this@MainActivity, startMs = startMs, endMs = endMs)) "" else "No calendar app found."
+                override fun open(event: AgendaItem) {
+                    notice = if (CalendarApp.openEvent(this@MainActivity, event)) "" else "No calendar app could open that."
                 }
-                override fun openApp(day: LocalDate?) {
-                    val at = day?.atTime(now.toLocalTime())?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: System.currentTimeMillis()
-                    notice = if (CalendarApp.open(this@MainActivity, at)) "" else "No calendar app found."
+                override fun newEvent() {
+                    notice = if (CalendarApp.newEvent(this@MainActivity)) "" else "No calendar app found."
                 }
-                override fun settings() = push(Page.CalendarSettings)
-                override fun viewChanged() = saveGrid()
+                override fun openApp() {
+                    notice = if (CalendarApp.open(this@MainActivity)) "" else "No calendar app found."
+                }
                 override fun allowCalendar() { runCatching { permission.launch(android.Manifest.permission.READ_CALENDAR) } }
                 override fun connectKula() { runCatching { folder.launch(null) } }
-                override fun tick(todo: AgendaItem) = editTodo(data, todo, { vault.tickTodo(todo.sourceRel, it, todo.rawTaskText) }) { notice = it }
+                override fun tick(todo: AgendaItem) = edit(todo) { vault.tickTodo(todo.sourceRel, it, todo.rawTaskText) }
                 override fun reschedule(todo: AgendaItem, newDue: String) =
-                    editTodo(data, todo, { vault.rescheduleTodo(todo.sourceRel, it, todo.rawTaskText, newDue) }) { notice = it }
+                    edit(todo) { vault.rescheduleTodo(todo.sourceRel, it, todo.rawTaskText, newDue) }
+
+                /** Writes only if the note is still as it was when the list was read. */
+                private fun edit(todo: AgendaItem, write: (SafeEdit.Snapshot) -> SaveResult) {
+                    val snapshot = data?.todoSnapshots?.get(todo.sourceRel)
+                    lifecycleScope.launch {
+                        val result = if (snapshot == null) SaveResult.Conflict else withContext(Dispatchers.IO) {
+                            runCatching { write(snapshot) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                        }
+                        notice = saveNotice(result, saved = "")
+                        refresh++
+                    }
+                }
             },
         )
-    }
-
-    private fun saveGrid() {
-        calendarPrefs.mode = calendarGrid.mode
-        if (calendarGrid.h > 0) calendarPrefs.hourDp = calendarGrid.h / resources.displayMetrics.density
     }
 
     private class TodoTarget(
@@ -1367,8 +1200,6 @@ class MainActivity : ComponentActivity() {
                             eventId = e.eventId,
                             startMs = e.startMs,
                             endMs = e.endMs,
-                            color = e.color,
-                            allDay = e.allDay,
                         )
                         val id = "cal:${e.eventId}:$idx"
                         val detail = listOf(time.ifEmpty { "All day" }, e.location, e.calendar)
@@ -1505,7 +1336,6 @@ class MainActivity : ComponentActivity() {
                 "page:home-apps" to { push(Page.HomeApps) },
                 "page:hidden-apps" to { push(Page.HiddenApps) },
                 "page:inbox-apps" to { push(Page.InboxApps) },
-                "page:calendar-settings" to { push(Page.CalendarSettings) },
                 "page:drive-accounts" to { push(Page.DriveAccounts) },
             )
         }
@@ -1513,7 +1343,6 @@ class MainActivity : ComponentActivity() {
             listOf(
                 SearchEntry("page:inbox", SearchKind.Shortcut, "Inbox", "Messages, emails, missed calls"),
                 SearchEntry("page:calendar", SearchKind.Shortcut, "Calendar", "Events and Kula to-dos"),
-                SearchEntry("page:calendar-settings", SearchKind.Shortcut, "Calendar settings", "Google, Outlook and Kula, and what shows"),
                 SearchEntry("page:to-read", SearchKind.Shortcut, "To read", "Saved links, notes, and files"),
                 SearchEntry("page:kula-inbox", SearchKind.Shortcut, "Kula inbox", "Recent quick captures"),
                 SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Pauses, limits, grayscale"),
@@ -1702,7 +1531,7 @@ class MainActivity : ComponentActivity() {
                         }
                         SearchKind.Calendar -> {
                             val event = diskIndex.eventsById[entry.id] ?: return
-                            shownItem = event
+                            if (!CalendarApp.openEvent(this@MainActivity, event)) notice = "No calendar app could open that."
                         }
                         SearchKind.Todo -> openPagerTab(CALENDAR)
                         SearchKind.Note -> push(Page.KulaInbox)

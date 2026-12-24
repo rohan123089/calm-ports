@@ -23,11 +23,6 @@ data class HomeData(
     val todoSnapshots: Map<String, SafeEdit.Snapshot> = emptyMap(),
     /** The calendar is allowed but could not be read just now. */
     val calendarFailed: Boolean = false,
-    /** Every open to-do with a day, however far off, for the day and week views. */
-    val todos: List<AgendaItem> = emptyList(),
-    val undated: List<AgendaItem> = emptyList(),
-    /** Makes each reading its own, so views that look further ahead read again too. */
-    val readAt: Long = 0,
 ) {
     companion object {
         fun load(ctx: Context, vault: Vault): HomeData {
@@ -38,12 +33,11 @@ data class HomeData(
             val status = vault.vaultStatus()
             val todoFiles = if (status == VaultStatus.Connected) vault.todoFiles() else emptyList()
             val todoSnapshots = todoFiles.associate { it.rel to it.snapshot }
-            val notes = todoFiles.map { it.rel to it.text }
             val events = if (calendar) CalendarReader.read(ctx, today, Agenda.HORIZON_DAYS, zone) else emptyList()
             val items = buildList {
                 addAll(Agenda.fromEvents(events.orEmpty(), today, zone))
                 if (status == VaultStatus.Connected) {
-                    addAll(Agenda.fromTodoNotesWithSource(notes, today))
+                    addAll(Agenda.fromTodoNotesWithSource(todoFiles.map { it.rel to it.text }, today))
                 }
             }
             val dots = if (usage) {
@@ -59,9 +53,6 @@ data class HomeData(
                 vaultStatus = status,
                 todoSnapshots = todoSnapshots,
                 calendarFailed = events == null,
-                todos = Agenda.fromTodoNotesWithSource(notes, today, days = 3650),
-                undated = Agenda.undated(notes),
-                readAt = System.currentTimeMillis(),
                 calls = CallReader.missed(ctx),
             )
         }
