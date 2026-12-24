@@ -85,7 +85,7 @@ object AgentWatch {
     fun keepOnly(live: Set<String>) = _notes.value.filter { it.showing && it.key !in live }.forEach { removed(it.key) }
 
     fun words(key: String): String = said[key].orEmpty()
-    fun canReply(key: String): Boolean = key.isNotEmpty() && key in replies
+    fun canReply(key: String): Boolean = key.isNotEmpty() && replies.containsKey(key)
 
     /** Opens the chat a notification came from. False if it's gone. */
     fun open(context: Context, key: String): Boolean {
