@@ -46,6 +46,12 @@
         <package android:name="com.google.android.dialer" />
         <package android:name="com.android.dialer" />
         <package android:name="com.google.android.apps.weather" />
+        <package android:name="com.google.android.calendar" />
+        <!-- To know which apps can show a calendar event. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="vnd.android.cursor.item/event" />
+        </intent>
     </queries>
 
     <application
