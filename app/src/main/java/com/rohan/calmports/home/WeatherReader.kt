@@ -30,7 +30,7 @@ data class Weather(
     val unit: String,
 ) {
     /** Compact display label, e.g. `57° · Cloudy`. */
-    fun display(): String = "$temp\u00B0 \u00B7 $condition"
+    fun display(): String = "$temp\u00B0" + if (condition.isEmpty()) "" else " \u00B7 $condition"
 }
 
 /** Why the last try came back with nothing. */
@@ -96,7 +96,7 @@ object WeatherFormat {
         80, 81, 82 -> "Showers"
         85, 86 -> "Snow showers"
         95, 96, 99 -> "Thunderstorm"
-        else -> "Weather"
+        else -> ""
     }
 }
 
@@ -115,6 +115,11 @@ object WeatherReader {
     private const val LOCATION_TIMEOUT_MS = 12_000L
     private const val FAIL_COOLDOWN_MS = 60L * 1000L
     const val DEFAULT_MAX_AGE_MS = 30L * 60L * 1000L
+    /** Past this, saying nothing is better than saying what it was. */
+    const val SHOW_FOR_MS = 90L * 60L * 1000L
+    /** A remembered place older than this may be the last town you were in. */
+    private const val PLACE_FRESH_MS = 15L * 60L * 1000L
+    private const val PLACE_USABLE_MS = 2L * 60L * 60L * 1000L
 
     @Volatile var problem: WeatherProblem? = null
         private set
@@ -124,9 +129,10 @@ object WeatherReader {
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
-    fun cached(ctx: Context): Weather? = runCatching {
+    fun cached(ctx: Context, nowMs: Long = System.currentTimeMillis()): Weather? = runCatching {
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_TEMP)) return@runCatching null
+        if (nowMs - prefs.getLong(KEY_UPDATED_MS, 0L) !in 0 until SHOW_FOR_MS) return@runCatching null
         val condition = prefs.getString(KEY_CONDITION, null) ?: return@runCatching null
         val unit = prefs.getString(KEY_UNIT, "C") ?: "C"
         Weather(prefs.getInt(KEY_TEMP, 0), condition, unit)
@@ -139,7 +145,7 @@ object WeatherReader {
      */
     suspend fun fetchIfStale(ctx: Context, force: Boolean = false, maxAgeMs: Long = DEFAULT_MAX_AGE_MS): Weather? {
         val appCtx = ctx.applicationContext ?: ctx
-        if (!hasPermission(appCtx)) return cached(appCtx)
+        if (!hasPermission(appCtx)) return null
         return load(appCtx, force, maxAgeMs, locationOn = { locationOn(appCtx) }, locate = { getCoarseLocation(appCtx) }, get = ::httpGet)
     }
 
@@ -196,15 +202,14 @@ object WeatherReader {
         val bestLast = providers
             .mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }
             .maxByOrNull { it.time }
-        if (bestLast != null && System.currentTimeMillis() - bestLast.time < 2L * 60L * 60L * 1000L) {
-            return bestLast
-        }
+        val age = bestLast?.let { System.currentTimeMillis() - it.time } ?: Long.MAX_VALUE
+        if (age < PLACE_FRESH_MS) return bestLast
         // One provider can stay silent, for example indoors, so ask each in turn.
         for (p in providers) {
             if (p == LocationManager.PASSIVE_PROVIDER || !runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)) continue
             currentFrom(lm, p, ctx)?.let { return it }
         }
-        return bestLast
+        return bestLast.takeIf { age < PLACE_USABLE_MS }
     }
 
     @SuppressLint("MissingPermission")

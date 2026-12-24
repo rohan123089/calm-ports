@@ -45,7 +45,7 @@ object ReplyStore {
     }
 
     fun message(r: ReplyResult) = when (r) {
-        ReplyResult.Sent -> "Sent."
+        ReplyResult.Sent -> "Handed to the app to send."
         ReplyResult.Empty -> "Nothing to send."
         ReplyResult.Gone -> "That notification is gone. Open the app to reply."
         ReplyResult.Failed -> "Could not send. Open the app to reply."

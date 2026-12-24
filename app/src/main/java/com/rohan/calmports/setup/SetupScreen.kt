@@ -68,6 +68,19 @@ fun doneSteps(ctx: Context): Set<Step> = buildSet {
     if (GrayscaleController.canWrite(ctx)) add(Step.Grayscale)
 }
 
+/** Switched on, but not working right now, and why. */
+fun stepTrouble(ctx: Context): Map<Step, String> = buildMap {
+    val done = doneSteps(ctx)
+    if (Step.Notifications in done && !com.rohan.calmports.notify.MessageListener.connected.value) put(Step.Notifications, "On, but Android hasn't connected it yet")
+    if (Step.Accessibility in done && CalmService.instance == null) put(Step.Accessibility, "On, but not running. Turn it off and on again")
+    if (Step.Weather in done) when (com.rohan.calmports.home.WeatherReader.problem) {
+        com.rohan.calmports.home.WeatherProblem.LocationOff -> put(Step.Weather, "Allowed, but the phone's location is off")
+        com.rohan.calmports.home.WeatherProblem.NoLocation -> put(Step.Weather, "Allowed, but no location found yet")
+        com.rohan.calmports.home.WeatherProblem.NoAnswer -> put(Step.Weather, "Allowed, but the last try didn't load")
+        null -> Unit
+    }
+}
+
 /** The ones Home nags about, quietly, while missing. */
 val ESSENTIAL = setOf(Step.Notifications, Step.Accessibility, Step.Calendar, Step.Kula)
 
@@ -83,7 +96,9 @@ fun SetupScreen(tick: Int, changed: () -> Unit, onDone: () -> Unit) {
     fun go(intent: Intent) { runCatching { context.startActivity(intent) } }
     val appInfo = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
 
-    SetupContent(done, onDone = onDone, onAppInfo = { go(appInfo) }) { step ->
+    val hears by com.rohan.calmports.notify.MessageListener.connected.collectAsState()
+    val trouble = androidx.compose.runtime.remember(tick, connected, hears) { stepTrouble(context) }
+    SetupContent(done, onDone = onDone, onAppInfo = { go(appInfo) }, trouble = trouble) { step ->
         when (step) {
             Step.Home -> {
                 val on = !HomeMode.isOn(context) || !HomeMode.isDefault(context)
@@ -106,7 +121,7 @@ fun SetupScreen(tick: Int, changed: () -> Unit, onDone: () -> Unit) {
 }
 
 @Composable
-fun SetupContent(done: Set<Step>, onDone: () -> Unit, onAppInfo: () -> Unit = {}, onStep: (Step) -> Unit) {
+fun SetupContent(done: Set<Step>, onDone: () -> Unit, onAppInfo: () -> Unit = {}, trouble: Map<Step, String> = emptyMap(), onStep: (Step) -> Unit) {
     Screen {
         Header("Setup") { Action("Done", onDone) }
         Rule()
@@ -119,7 +134,7 @@ fun SetupContent(done: Set<Step>, onDone: () -> Unit, onAppInfo: () -> Unit = {}
             }
             items(Step.values().toList()) { step ->
                 val on = step in done
-                ListRow(step.title, detail = step.what, trailing = if (on) "On" else "Off", onClick = { onStep(step) })
+                ListRow(step.title, detail = trouble[step] ?: step.what, trailing = if (step in trouble) "Check" else if (on) "On" else "Off", onClick = { onStep(step) })
                 if (step == Step.Accessibility && !on) {
                     Text(
                         "Greyed out? Open App info, tap the three-dot menu, choose Allow restricted settings.",

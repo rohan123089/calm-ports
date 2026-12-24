@@ -80,8 +80,8 @@ fun SettingsContent(
                     "Google Drives",
                     detail = when (driveCount) {
                         0 -> "Local sync or optional OAuth"
-                        1 -> "1 drive connected"
-                        else -> "$driveCount drives connected"
+                        1 -> "1 drive added"
+                        else -> "$driveCount drives added"
                     },
                     onClick = onDriveAccounts,
                 )

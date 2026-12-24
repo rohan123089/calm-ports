@@ -47,4 +47,11 @@ class WeatherReaderTest {
         assertEquals(61, load(force = true, locate = { place })?.temp)
         assertNull(WeatherReader.problem)
     }
+
+    @Test fun oldWeatherIsNotShown() = runBlocking {
+        load(force = true, locate = { place })
+        val now = System.currentTimeMillis()
+        assertEquals(61, WeatherReader.cached(ctx, now + 30 * 60_000)?.temp)
+        assertNull(WeatherReader.cached(ctx, now + 3 * 60 * 60_000))
+    }
 }

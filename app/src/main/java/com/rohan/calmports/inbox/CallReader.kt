@@ -11,7 +11,7 @@ import androidx.core.content.ContextCompat
 object CallReader {
     const val PERMISSION = Manifest.permission.READ_CALL_LOG
     private const val DAYS = 3L
-    private const val MAX_ROWS = 50
+    private const val MAX_ROWS = 500
 
     fun hasPermission(context: Context) =
         ContextCompat.checkSelfPermission(context, PERMISSION) == PackageManager.PERMISSION_GRANTED
@@ -27,18 +27,24 @@ object CallReader {
         try {
             context.contentResolver.query(
                 CallLog.Calls.CONTENT_URI,
-                arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE),
-                "${CallLog.Calls.TYPE} = ? AND ${CallLog.Calls.DATE} >= ?",
-                arrayOf(CallLog.Calls.MISSED_TYPE.toString(), since.toString()),
+                arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE, CallLog.Calls.TYPE, CallLog.Calls.NUMBER_PRESENTATION),
+                "${CallLog.Calls.DATE} >= ?",
+                arrayOf(since.toString()),
                 "${CallLog.Calls.DATE} DESC",
             )?.use { c ->
                 while (c.moveToNext() && rows.size < MAX_ROWS) {
-                    rows.add(CallRow(c.getString(0), c.getString(1), c.getLong(2)))
+                    val missed = when (c.getInt(3)) {
+                        CallLog.Calls.MISSED_TYPE -> true
+                        CallLog.Calls.INCOMING_TYPE, CallLog.Calls.OUTGOING_TYPE, CallLog.Calls.ANSWERED_EXTERNALLY_TYPE -> false
+                        else -> continue
+                    }
+                    val hidden = c.getInt(4) != CallLog.Calls.PRESENTATION_ALLOWED
+                    rows.add(CallRow(if (hidden) null else c.getString(0), if (hidden) InboxLogic.PRIVATE else c.getString(1), c.getLong(2), missed))
                 }
             }
         } catch (e: SecurityException) {
             return emptyList()
         }
-        return InboxLogic.callItems(rows, dialerPackage(context))
+        return InboxLogic.callItems(InboxLogic.stillMissed(rows), dialerPackage(context))
     }
 }

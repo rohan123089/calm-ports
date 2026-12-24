@@ -58,7 +58,13 @@ fun ToReadScreen(onClose: () -> Unit) {
     var showDone by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onClose)
-    LaunchedEffect(tick) { entries = withContext(Dispatchers.IO) { runCatching { vault.readList() }.getOrDefault(emptyList()) } }
+    LaunchedEffect(tick) {
+        // Checked every time: losing the folder must not look like an empty list.
+        val (there, list) = withContext(Dispatchers.IO) { vault.hasVault() to runCatching { vault.readList() }.getOrNull() }
+        connected = there
+        entries = list
+        if (there && list == null) notice = "Couldn't read your list just now."
+    }
     // Something may have been shared in, or ticked on the desktop, while away.
     LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose { } }
 

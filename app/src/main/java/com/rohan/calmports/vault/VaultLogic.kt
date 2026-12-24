@@ -59,6 +59,11 @@ object VaultLogic {
         return if (existing.endsWith("\n")) existing + line + "\n" else existing + "\n" + line + "\n"
     }
 
+    /** A saved time in this phone's time zone, as `2026-12-24 11:45`. Kula may write it in another one. */
+    fun localStamp(saved: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
+        runCatching { java.time.OffsetDateTime.parse(saved.trim()).atZoneSameInstant(zone).toLocalDateTime().toString().take(16).replace('T', ' ') }
+            .getOrDefault(saved.trim().take(16).replace('T', ' '))
+
     fun parseLabels(raw: String): List<String> =
         raw.split(',')
             .map { it.trim() }

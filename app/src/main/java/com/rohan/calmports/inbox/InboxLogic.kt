@@ -31,7 +31,7 @@ data class InboxItem(
     val links: List<String> = emptyList(),
 )
 
-data class CallRow(val number: String?, val cachedName: String?, val at: Long)
+data class CallRow(val number: String?, val cachedName: String?, val at: Long, val missed: Boolean = true)
 
 /** The parts of the inbox, in the order they are shown. Only [Quiet] and [Later] start folded. */
 enum class Section(val title: String, val folds: Boolean = false) {
@@ -89,6 +89,15 @@ object InboxLogic {
     /** Senders that are a machine, not a person: no-reply mail, newsletters, SMS short codes. */
     fun isAutomated(who: String) = AUTOMATED.containsMatchIn(who) || SHORT_CODE.matches(who.trim())
 
+    const val PRIVATE = "Private number"
+
+    /** Missed calls you haven't dealt with: a later call with the same number, either way, settles it. */
+    fun stillMissed(rows: List<CallRow>): List<CallRow> {
+        fun key(r: CallRow) = r.number.orEmpty().filter { it.isDigit() }.takeLast(10).takeIf { it.length >= 3 && r.number?.startsWith("-") != true }
+        val talked = rows.filter { !it.missed }.mapNotNull { r -> key(r)?.let { it to r.at } }.groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
+        return rows.filter { r -> r.missed && (key(r)?.let { talked[it] } ?: 0L) < r.at }
+    }
+
     /** Missed calls: names only (cached name, else number), one row per caller, newest first. */
     fun callItems(rows: List<CallRow>, dialerPackage: String): List<InboxItem> {
         val named = rows.mapNotNull { r ->
@@ -144,6 +153,7 @@ object InboxLogic {
             items.any { it.isGroup } -> at(Section.Groups)
             isAutomated(who) && calls == 0 -> at(Section.Updates)
             items.any { it.signal == Signal.Urgent } -> at(Section.NeedsYou, "Sounds urgent", 2)
+            calls > 0 && who == PRIVATE -> at(Section.People)
             calls > 1 -> at(Section.NeedsYou, "Called $calls times", 3)
             calls == 1 && !PHONE_NUMBER.matches(who) -> at(Section.NeedsYou, "Called you", 3)
             items.any { it.signal == Signal.Question } -> at(Section.NeedsYou, "Asked you something", 4)

@@ -157,6 +157,14 @@ object Agenda {
         return (today + overdue + later).take(count)
     }
 
+    /** How much of today is left beyond the [shown] lines already on Home. */
+    fun leftToday(groups: List<AgendaGroup>, nowMs: Long, shown: List<Pair<String, AgendaItem>>): Int =
+        next(groups, nowMs, Int.MAX_VALUE).count { it.first == "Today" } - shown.count { it.first == "Today" }
+
+    /** A day in words. Another year is said out loud, so an old date can't pass for a coming one. */
+    fun dayWords(day: String, today: String): String =
+        TodoFormat.dayLabel(day, today) + if (day.length >= 4 && day.take(4) != today.take(4) && kotlin.math.abs(LocalDate.parse(day).toEpochDay() - LocalDate.parse(today).toEpochDay()) > 1) " ${day.take(4)}" else ""
+
     private fun rank(i: AgendaItem): Int = when {
         i.kind == Kind.Event && i.time.isEmpty() -> 0
         i.time.isNotEmpty() -> 1

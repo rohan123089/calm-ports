@@ -88,6 +88,8 @@ data class InboxUi(
     val notice: String = "",
     val voicemail: Boolean = false,
     val needsAccess: Boolean = false,
+    /** Allowed, but Android isn't passing notifications on at the moment. */
+    val outOfDate: Boolean = false,
     val appLabels: Map<String, String> = emptyMap(),
     val now: Long = System.currentTimeMillis(),
     val agents: AgentsUi = AgentsUi(),
@@ -128,8 +130,13 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, agents: AgentsUi, agentActions:
     val prefs = remember { InboxPrefs(context) }
     val vault = remember { Vault(context.applicationContext) }
     val scope = rememberCoroutineScope()
-    val conversations by MessageInbox.list.collectAsState()
-    val voicemail by MessageInbox.voicemail.collectAsState()
+    val mirrored by MessageInbox.list.collectAsState()
+    val heardVoicemail by MessageInbox.voicemail.collectAsState()
+    val connected by MessageListener.connected.collectAsState()
+    val needsAccess = remember(tick, connected) { context.packageName !in NotificationManagerCompat.getEnabledListenerPackages(context) }
+    // Without access we can't know what is still waiting, so show none of it.
+    val conversations = if (needsAccess) emptyList() else mirrored
+    val voicemail = heardVoicemail && !needsAccess
     var flagged by remember { mutableStateOf(prefs.flagged()) }
     var sorting by remember { mutableStateOf(prefs.sorting()) }
     var cleared by remember { mutableStateOf(prefs.clearedCalls()) }
@@ -165,7 +172,8 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, agents: AgentsUi, agentActions:
         unfolded = unfolded,
         notice = notice,
         voicemail = voicemail,
-        needsAccess = remember(tick) { context.packageName !in NotificationManagerCompat.getEnabledListenerPackages(context) },
+        needsAccess = needsAccess,
+        outOfDate = !needsAccess && !connected,
         appLabels = all.map { it.packageName }.distinct().associateWith { appLabel(context, it) },
         now = now,
         agents = agents.copy(now = now),
@@ -318,7 +326,10 @@ fun InboxContent(ui: InboxUi, actions: InboxActions, agentActions: AgentActions 
                 Rule()
             }
             if (ui.voicemail) item(key = "voicemail") { Note("You have a voicemail.") }
-            if (ui.threads.isEmpty() && !ui.needsAccess) item(key = "empty") { ListRow("Nothing waiting.", color = Calm.Quiet) }
+            if (ui.outOfDate) item(key = "reconnecting") { Note("Reconnecting to your notifications. This may be out of date.") }
+            else if (ui.threads.isEmpty() && !ui.needsAccess) item(key = "empty") {
+                ListRow(if (ui.group == Group.All) "Nothing waiting." else "Nothing waiting in ${ui.group.name}.", color = Calm.Quiet)
+            }
             Section.values().forEach { section ->
                 val list = sections[section] ?: return@forEach
                 val shown = !section.folds || section in ui.unfolded

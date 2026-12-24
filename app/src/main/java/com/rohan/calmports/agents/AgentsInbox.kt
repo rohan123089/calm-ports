@@ -62,7 +62,7 @@ object JobWords {
         JobState.Ready -> "Ready to start"
         JobState.Queued -> "Sending in a moment"
         JobState.Sending -> "Sending now"
-        JobState.Sent -> "Sent ${timeLabel(j.sentAt, now)}, " + if (notifications) "nothing back yet" else "notifications are off"
+        JobState.Sent -> "Sent ${timeLabel(j.sentAt, now)}, " + if (notifications) "no notification yet" else "notifications are off"
         JobState.Answered -> "Notified you ${timeLabel(j.notedAt, now)}"
         JobState.Stuck -> "Stuck"
         JobState.Yours -> "Pick a time"

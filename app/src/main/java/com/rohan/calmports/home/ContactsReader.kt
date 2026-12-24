@@ -59,7 +59,7 @@ object ContactsReader {
     fun hasPermission(ctx: Context): Boolean =
         ContextCompat.checkSelfPermission(ctx, PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-    fun read(ctx: Context, limit: Int = 500): List<Contact> {
+    fun read(ctx: Context, limit: Int = 5_000): List<Contact> {
         if (limit <= 0 || !hasPermission(ctx)) return emptyList()
         return runCatching {
             val rows = ArrayList<Contact>()

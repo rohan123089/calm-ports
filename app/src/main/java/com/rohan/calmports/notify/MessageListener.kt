@@ -27,11 +27,13 @@ class MessageListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         instance = this
+        _connected.value = true
         sync()
     }
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
+        _connected.value = false
         requestRebind(ComponentName(this, MessageListener::class.java))
     }
 
@@ -158,7 +160,7 @@ class MessageListener : NotificationListenerService() {
         val who = title?.let { MessageSense.chatName(it, style?.conversationTitle?.toString(), group) }
         val body = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: text
         val lines = if (theirs.isNotEmpty()) {
-            theirs.map { m -> (if (group) "${m.person?.name}: " else "") + (m.text?.toString() ?: "") }
+            theirs.map { m -> (m.person?.name?.takeIf { group && it.isNotBlank() }?.let { "$it: " } ?: "") + (m.text?.toString() ?: "") }
         } else {
             extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }
                 ?: listOfNotNull(body?.trim()?.takeIf { it.isNotEmpty() })
@@ -193,6 +195,10 @@ class MessageListener : NotificationListenerService() {
     companion object {
         @Volatile var instance: MessageListener? = null
             private set
+
+        private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
+        /** Whether Android is telling us about notifications right now. */
+        val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
 
         private val IGNORED = setOf(Notification.CATEGORY_SERVICE, Notification.CATEGORY_PROGRESS, Notification.CATEGORY_TRANSPORT)
 

@@ -61,6 +61,8 @@ data class CalendarUi(
     val vaultConnected: Boolean = true,
     val notice: String = "",
     val vaultLost: Boolean = false,
+    val loading: Boolean = false,
+    val failed: Boolean = false,
 )
 
 interface CalendarActions {
@@ -90,7 +92,7 @@ fun sectionIndexes(groups: List<AgendaGroup>, leading: Int): Map<String, Int> {
 fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val leading = listOf(!ui.calendarGranted, !ui.vaultConnected, ui.notice.isNotEmpty()).count { it }
+    val leading = listOf(!ui.calendarGranted, !ui.vaultConnected, ui.failed, ui.notice.isNotEmpty()).count { it }
     val indexes = sectionIndexes(ui.groups, leading)
     var moving by remember { mutableStateOf<AgendaItem?>(null) }
     Screen {
@@ -131,6 +133,7 @@ fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
                     if (ui.vaultLost) "Reconnect your Kula folder (permission was lost)" else "Connect your Kula folder",
                     onClick = actions::connectKula,
                 ) }
+            if (ui.failed) item(key = "failed") { Note("Couldn't read your calendar just now, so events may be missing.") }
             if (ui.notice.isNotEmpty()) item(key = "notice") { Note(ui.notice) }
             ui.groups.forEachIndexed { g, group ->
                 item(key = "g$g") { SectionLabel(group.label) }
@@ -141,7 +144,9 @@ fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
                     }
                 }
             }
-            if (ui.groups.isEmpty()) item(key = "empty") { ListRow("Nothing in the next two weeks.", color = Calm.Quiet) }
+            if (ui.groups.isEmpty() && !ui.failed) item(key = "empty") {
+                ListRow(if (ui.loading) "Loading" else if (ui.calendarGranted) "Nothing in the next two weeks." else "Your events aren't shown yet.", color = Calm.Quiet)
+            }
         }
         Rule()
         ListRow("Open calendar app", color = Calm.Quiet, onClick = actions::openApp)
@@ -152,7 +157,10 @@ fun CalendarContent(ui: CalendarUi, actions: CalendarActions) {
 private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActions, move: () -> Unit) {
     val isEvent = item.kind == Kind.Event
     val overdueDay = if (overdue && item.day.isNotEmpty()) {
-        runCatching { LocalDate.parse(item.day).format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())) }.getOrNull()
+        runCatching {
+            val d = LocalDate.parse(item.day)
+            d.format(DateTimeFormatter.ofPattern(if (d.year == LocalDate.now().year) "d MMM" else "d MMM yyyy", Locale.getDefault()))
+        }.getOrNull()
     } else null
     val detail = listOfNotNull(
         overdueDay?.let { "due $it" },

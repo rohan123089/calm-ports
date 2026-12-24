@@ -267,10 +267,28 @@ class MainActivity : ComponentActivity() {
         val vault = remember { Vault(applicationContext) }
 
         var now by remember { mutableStateOf(LocalDateTime.now()) }
-        LaunchedEffect(refresh) { while (true) { now = LocalDateTime.now(); delay(10_000) } }
+        // Wakes just as each minute turns, so the clock is never behind.
+        LaunchedEffect(refresh) { while (true) { now = LocalDateTime.now(); delay(60_010L - (System.currentTimeMillis() % 60_000)) } }
         var data by remember { mutableStateOf<HomeData?>(null) }
-        LaunchedEffect(refresh, now.toLocalDate()) {
-            data = withContext(Dispatchers.IO) { runCatching { HomeData.load(applicationContext, vault) }.getOrNull() }
+        val appState by lifecycle.currentStateFlow.collectAsState()
+        val showing = appState.isAtLeast(Lifecycle.State.RESUMED)
+        var calendarTick by remember { mutableIntStateOf(0) }
+        androidx.compose.runtime.DisposableEffect(refresh) {
+            val watch = object : android.database.ContentObserver(android.os.Handler(mainLooper)) {
+                override fun onChange(selfChange: Boolean) { calendarTick++ }
+            }
+            val watching = CalendarReader.granted(this@MainActivity) &&
+                runCatching { contentResolver.registerContentObserver(android.provider.CalendarContract.CONTENT_URI, true, watch) }.isSuccess
+            onDispose { if (watching) contentResolver.unregisterContentObserver(watch) }
+        }
+        // Read again when you come back, when the calendar changes, at midnight, and every few minutes while it's on screen.
+        LaunchedEffect(refresh, now.toLocalDate(), calendarTick, showing) {
+            if (!showing && data != null) return@LaunchedEffect
+            if (calendarTick > 0) delay(400)
+            while (true) {
+                withContext(Dispatchers.IO) { runCatching { HomeData.load(applicationContext, vault) }.getOrNull() }?.let { data = it }
+                delay(3 * 60_000L)
+            }
         }
         val apps = remember(refresh) { PortedApps.launchable(this) }
         val calm = remember(refresh) { PortedApps.chosen(this).map { it.packageName }.toSet() }
@@ -609,8 +627,12 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(refresh) {
             weatherGranted = com.rohan.calmports.home.WeatherReader.hasPermission(this@MainActivity)
         }
-        LaunchedEffect(refresh, weatherGranted, weatherTick) {
-            if (!weatherGranted) return@LaunchedEffect
+        val weatherHere by lifecycle.currentStateFlow.collectAsState()
+        // Looks every few minutes while Home is on screen, and lets go of a reading once it's old.
+        LaunchedEffect(refresh, weatherGranted, weatherTick, weatherHere) {
+            if (!weatherGranted) { weather = null; return@LaunchedEffect }
+            if (!weatherHere.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+            while (true) {
             val forceNow = weatherForce
             if (forceNow) weatherForce = false
             weatherLoading = true
@@ -623,7 +645,9 @@ class MainActivity : ComponentActivity() {
             } finally {
                 weatherLoading = false
             }
-            if (fresh != null) weather = fresh
+            weather = fresh
+            delay(5 * 60_000L)
+            }
         }
 
         // Memo: hold to record, tap to type, check the pieces, then Go.
@@ -904,7 +928,7 @@ class MainActivity : ComponentActivity() {
                     val (sorting, cleared) = remember(refresh, pager.settledPage) { inboxPrefs.sorting() to inboxPrefs.clearedCalls() }
                     val waiting = InboxLogic.waiting(
                         InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = cleared), sorting, nowMs,
-                    ) + JobLogic.waitingForYou(jobs)
+                    ).let { if (listening) it else 0 } + JobLogic.waitingForYou(jobs)
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
                     val weatherText = com.rohan.calmports.home.WeatherFormat.homeLabel(
                         weather, weatherGranted, weatherLoading, com.rohan.calmports.home.WeatherReader.problem,
@@ -915,6 +939,7 @@ class MainActivity : ComponentActivity() {
                             mode = remember(refresh, now.minute) { ModeEngine.currentMode(this@MainActivity)?.name },
                             dots = data?.dots,
                             next = Agenda.next(data?.agenda.orEmpty(), nowMs, 3),
+                            leftToday = { shown -> Agenda.leftToday(data?.agenda.orEmpty(), nowMs, shown) },
                             waiting = waiting,
                             unread = unread,
                             needsSetup = !done.containsAll(ESSENTIAL),
@@ -1019,6 +1044,8 @@ class MainActivity : ComponentActivity() {
                 calendarGranted = data?.calendarGranted ?: true,
                 vaultConnected = data?.vaultConnected ?: true,
                 vaultLost = data?.vaultStatus == VaultStatus.PermissionLost,
+                loading = data == null,
+                failed = data?.calendarFailed == true,
                 notice = notice,
             ),
             object : CalendarActions {
@@ -1157,7 +1184,7 @@ class MainActivity : ComponentActivity() {
                         val start = java.time.Instant.ofEpochMilli(e.startMs).atZone(if (e.allDay) java.time.ZoneOffset.UTC else zone)
                         val day = start.toLocalDate().toString()
                         val time = if (e.allDay) "" else "%02d:%02d".format(start.hour, start.minute)
-                        val dayLabel = TodoFormat.dayLabel(day, todayStr)
+                        val dayLabel = Agenda.dayWords(day, todayStr)
                         val item = AgendaItem(
                             day = day,
                             time = time,
@@ -1209,7 +1236,7 @@ class MainActivity : ComponentActivity() {
                             if (title.isEmpty()) return@forEachIndexed
                             val atTime = Agenda.extractAtTime(task.text)
                             val id = "todo:${file.rel}:$idx"
-                            val dueLabel = if (parsed.due.isNotEmpty()) TodoFormat.dayLabel(parsed.due, todayStr) else ""
+                            val dueLabel = if (parsed.due.isNotEmpty()) Agenda.dayWords(parsed.due, todayStr) else ""
                             val detail = listOf(listName, atTime).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
                             entries.add(
                                 SearchEntry(
@@ -1230,11 +1257,11 @@ class MainActivity : ComponentActivity() {
                     for (c in captures) {
                         val item = c.item
                         val id = "note:${c.rel}"
-                        val date = item.created.take(10)
+                        val date = com.rohan.calmports.vault.VaultLogic.localStamp(item.created).take(10)
                         val detail = listOf(item.kind, item.preview.take(70))
                             .filter { it.isNotBlank() }.joinToString(" \u00B7 ")
                         val full = listOf(
-                            listOf(item.kind, item.source, item.created.take(16).replace('T', ' ')).filter { it.isNotBlank() }.joinToString(" \u00B7 "),
+                            listOf(item.kind, item.source, com.rohan.calmports.vault.VaultLogic.localStamp(item.created)).filter { it.isNotBlank() }.joinToString(" \u00B7 "),
                             if (item.why.isNotBlank()) "Why: ${item.why}" else "",
                             item.preview,
                             item.labels.joinToString(", ") { "#$it" },

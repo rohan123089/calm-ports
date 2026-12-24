@@ -17,7 +17,10 @@ object CalendarReader {
     fun granted(ctx: Context): Boolean =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-    fun events(ctx: Context, today: LocalDate, days: Int, zone: ZoneId): List<CalEvent> {
+    fun events(ctx: Context, today: LocalDate, days: Int, zone: ZoneId): List<CalEvent> = read(ctx, today, days, zone).orEmpty()
+
+    /** Null if the calendar could not be read, which is not the same as having nothing on. */
+    fun read(ctx: Context, today: LocalDate, days: Int, zone: ZoneId): List<CalEvent>? {
         if (!granted(ctx)) return emptyList()
         val from = today.atStartOfDay(zone).toInstant().toEpochMilli()
         // All-day events sit on UTC midnights, so reach a day either side and let Agenda trim.
@@ -27,8 +30,8 @@ object CalendarReader {
             android.content.ContentUris.appendId(it, to)
         }.build()
         val out = mutableListOf<CalEvent>()
-        runCatching {
-            ctx.contentResolver.query(
+        return runCatching {
+            val found = ctx.contentResolver.query(
                 uri,
                 arrayOf(
                     CalendarContract.Instances.TITLE,
@@ -39,10 +42,14 @@ object CalendarReader {
                     CalendarContract.Instances.EVENT_ID,
                     CalendarContract.Instances.EVENT_LOCATION,
                 ),
-                "${CalendarContract.Instances.VISIBLE} = 1",
+                // Leaves out events you said no to and ones that were called off, as calendar apps do.
+                "${CalendarContract.Instances.VISIBLE} = 1" +
+                    " AND ${CalendarContract.Instances.SELF_ATTENDEE_STATUS} != ${CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED}" +
+                    " AND (${CalendarContract.Instances.STATUS} IS NULL OR ${CalendarContract.Instances.STATUS} != ${CalendarContract.Events.STATUS_CANCELED})",
                 null,
                 "${CalendarContract.Instances.BEGIN} ASC",
-            )?.use { c ->
+            ) ?: return@runCatching null
+            found.use { c ->
                 while (c.moveToNext()) {
                     val title = c.getString(0)?.trim().orEmpty().ifEmpty { "(no title)" }
                     out += CalEvent(
@@ -51,8 +58,8 @@ object CalendarReader {
                     )
                 }
             }
-        }
-        return out
+            out
+        }.getOrNull()
     }
 
     private const val DAY = 24L * 60 * 60 * 1000

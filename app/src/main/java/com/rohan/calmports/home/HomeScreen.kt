@@ -66,6 +66,8 @@ data class HomeUi(
     /** Calm text weather beside the clock, e.g. `57° · Partly cloudy`, or what to do when there is none. */
     val weather: String? = null,
     /** Quiet status line shown above the bottom bar while hold-to-speak Memo listens or confirms sorting. */
+    /** What is left of today beyond the lines in [next] that fit. Worked out from everything, not just those lines. */
+    val leftToday: (List<Pair<String, AgendaItem>>) -> Int = { 0 },
     val memoStatus: String? = null,
     /** A word to tap beside [memoStatus], such as Stop. */
     val memoAction: String? = null,
@@ -128,7 +130,7 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
             val roomy = maxHeight >= ROOMY
             val next = if (roomy) ui.next.take(2) else ui.next.take(1)
-            val hiddenNext = ui.next.size - next.size
+            val more = ui.leftToday(next)
             Column(Modifier.fillMaxSize()) {
                 Column(Modifier.padding(start = Space.Side, end = Space.Side, top = if (roomy) 16.dp else 10.dp)) {
                     Row(
@@ -169,8 +171,8 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                     ) {
                         next.forEachIndexed { idx, (label, item) ->
                             val whenText = if (label == "Today") item.time.ifEmpty { "Today" } else label
-                            val more = if (idx == next.lastIndex && hiddenNext > 0) "+$hiddenNext" else null
-                            AgendaCard(item.title, whenText, more, item.kind == Kind.Todo, onClick = actions::calendar)
+                            val rest = if (idx == next.lastIndex && more > 0) "  +$more today" else ""
+                            AgendaCard(item.title, whenText + rest, item.kind == Kind.Todo, onClick = actions::calendar)
                         }
                     }
                 }
@@ -226,7 +228,7 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
 }
 
 @Composable
-private fun AgendaCard(title: String, whenText: String, more: String?, isTodo: Boolean, onClick: () -> Unit) {
+private fun AgendaCard(title: String, whenText: String, isTodo: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Row(
         Modifier
@@ -251,7 +253,7 @@ private fun AgendaCard(title: String, whenText: String, more: String?, isTodo: B
             modifier = Modifier.weight(1f),
         )
         Text(
-            more ?: whenText,
+            whenText,
             style = Type.Label.copy(letterSpacing = 0.sp),
             color = Calm.Quiet,
             maxLines = 1,

@@ -24,10 +24,10 @@ object ActivityBar {
     )
 
     fun hours(spans: List<Span>, distracting: Set<String>, date: LocalDate, zone: ZoneId): List<Dot> {
-        val start = date.atStartOfDay(zone)
         return (0 until 24).map { h ->
-            val from = start.plusHours(h.toLong()).toInstant().toEpochMilli()
-            val to = start.plusHours(h + 1L).toInstant().toEpochMilli()
+            // By the clock, so the dots still line up on the days the clocks change.
+            val from = date.atTime(h, 0).atZone(zone).toInstant().toEpochMilli()
+            val to = (if (h == 23) date.plusDays(1).atStartOfDay() else date.atTime(h + 1, 0)).atZone(zone).toInstant().toEpochMilli()
             var used = 0L
             var bad = 0L
             for (s in spans) {

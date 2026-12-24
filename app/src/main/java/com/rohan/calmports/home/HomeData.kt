@@ -21,6 +21,8 @@ data class HomeData(
     val calls: List<InboxItem> = emptyList(),
     val vaultStatus: VaultStatus = if (vaultConnected) VaultStatus.Connected else VaultStatus.Missing,
     val todoSnapshots: Map<String, SafeEdit.Snapshot> = emptyMap(),
+    /** The calendar is allowed but could not be read just now. */
+    val calendarFailed: Boolean = false,
 ) {
     companion object {
         fun load(ctx: Context, vault: Vault): HomeData {
@@ -31,8 +33,9 @@ data class HomeData(
             val status = vault.vaultStatus()
             val todoFiles = if (status == VaultStatus.Connected) vault.todoFiles() else emptyList()
             val todoSnapshots = todoFiles.associate { it.rel to it.snapshot }
+            val events = if (calendar) CalendarReader.read(ctx, today, Agenda.HORIZON_DAYS, zone) else emptyList()
             val items = buildList {
-                if (calendar) addAll(Agenda.fromEvents(CalendarReader.events(ctx, today, Agenda.HORIZON_DAYS, zone), today, zone))
+                addAll(Agenda.fromEvents(events.orEmpty(), today, zone))
                 if (status == VaultStatus.Connected) {
                     addAll(Agenda.fromTodoNotesWithSource(todoFiles.map { it.rel to it.text }, today))
                 }
@@ -49,6 +52,7 @@ data class HomeData(
                 vaultConnected = status == VaultStatus.Connected,
                 vaultStatus = status,
                 todoSnapshots = todoSnapshots,
+                calendarFailed = events == null,
                 calls = CallReader.missed(ctx),
             )
         }

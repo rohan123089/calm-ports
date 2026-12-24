@@ -28,6 +28,7 @@ fun KulaInboxScreen(vault: Vault, onClose: () -> Unit) {
 
     BackHandler(onBack = onClose)
 
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { reloadTick++; onPauseOrDispose { } }
     LaunchedEffect(reloadTick) {
         loading = true
         val (nextStatus, nextCaptures) = withContext(Dispatchers.IO) {
@@ -70,7 +71,7 @@ fun KulaInboxScreen(vault: Vault, onClose: () -> Unit) {
 private fun CaptureRow(capture: VaultCapture) {
     val item = capture.item
     val detail = listOf(
-        listOf(item.kind, item.source, item.created.take(16).replace('T', ' ')).filter { it.isNotBlank() }.joinToString("  \u00B7  "),
+        listOf(item.kind, item.source, com.rohan.calmports.vault.VaultLogic.localStamp(item.created)).filter { it.isNotBlank() }.joinToString("  \u00B7  "),
         if (item.why.isNotBlank()) "Why: ${item.why}" else "",
         item.preview.take(160),
         item.labels.joinToString(", ") { "#$it" },

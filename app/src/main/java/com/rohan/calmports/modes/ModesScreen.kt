@@ -64,7 +64,10 @@ fun ModesScreen(onClose: () -> Unit) {
         Header("Modes", onBack = onClose)
         Rule()
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            val current = Modes.activeMode(Modes.minuteOfDay(java.time.LocalTime.now()), modes, schedule, override)
+            // Looked at again every few seconds, so the name changes when a window starts or ends.
+            var minute by remember { mutableStateOf(java.time.LocalTime.now()) }
+            androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(5_000); minute = java.time.LocalTime.now() } }
+            val current = Modes.activeMode(Modes.minuteOfDay(minute), modes, schedule, override)
             SectionLabel("Now: ${current?.name ?: "no mode"}")
             CheckRow("Follow the schedule", override == null, { saveOverride(null) })
             modes.forEach { m -> CheckRow("Use ${m.name} now", override == m.id, { saveOverride(m.id) }) }
