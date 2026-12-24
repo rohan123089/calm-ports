@@ -10,7 +10,12 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import java.net.URL
@@ -27,6 +32,9 @@ data class Weather(
     /** Compact display label, e.g. `57° · Cloudy`. */
     fun display(): String = "$temp\u00B0 \u00B7 $condition"
 }
+
+/** Why the last try came back with nothing. */
+enum class WeatherProblem { LocationOff, NoLocation, NoAnswer }
 
 /** Pure formatting and parsing helpers for Open-Meteo responses (no API key, no account). */
 object WeatherFormat {
@@ -63,11 +71,16 @@ object WeatherFormat {
     }
 
     /** What Home shows: the weather, or plainly why there is none. */
-    fun homeLabel(weather: Weather?, granted: Boolean, loading: Boolean): String = when {
+    fun homeLabel(weather: Weather?, granted: Boolean, loading: Boolean, problem: WeatherProblem? = null): String = when {
         weather != null -> weather.display()
         !granted -> "Turn on weather"
         loading -> "Getting weather"
-        else -> "No weather, tap to retry"
+        else -> when (problem) {
+            WeatherProblem.LocationOff -> "Location is off"
+            WeatherProblem.NoLocation -> "No location yet, retry"
+            WeatherProblem.NoAnswer -> "Can't load weather, retry"
+            null -> "No weather, tap to retry"
+        }
     }
 
     /** Maps WMO weather interpretation codes to short calm words. */
@@ -103,6 +116,10 @@ object WeatherReader {
     private const val FAIL_COOLDOWN_MS = 60L * 1000L
     const val DEFAULT_MAX_AGE_MS = 30L * 60L * 1000L
 
+    @Volatile var problem: WeatherProblem? = null
+        private set
+    private val oneAtATime = Mutex()
+
     fun hasPermission(ctx: Context): Boolean = runCatching {
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
@@ -115,25 +132,46 @@ object WeatherReader {
         Weather(prefs.getInt(KEY_TEMP, 0), condition, unit)
     }.getOrNull()
 
-    /** Returns cached weather if fresh, else fetches using rounded coarse location (IO thread). */
+    /**
+     * Returns cached weather if fresh, else fetches using rounded coarse location.
+     * A request that has started always finishes: Home reopening cancels whoever asked, and the next
+     * caller waits for that same answer instead of being turned away by the cooldown.
+     */
     suspend fun fetchIfStale(ctx: Context, force: Boolean = false, maxAgeMs: Long = DEFAULT_MAX_AGE_MS): Weather? {
         val appCtx = ctx.applicationContext ?: ctx
-        val prev = cached(appCtx)
-        return try {
-            val prefs = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val nowMs = System.currentTimeMillis()
-            val age = nowMs - prefs.getLong(KEY_UPDATED_MS, 0L)
-            if (!force && prev != null && age in 0 until maxAgeMs) return prev
-            val lastAttempt = prefs.getLong(KEY_ATTEMPT_MS, 0L)
-            if (!force && nowMs - lastAttempt in 0 until FAIL_COOLDOWN_MS) return prev
-            if (!hasPermission(appCtx)) return prev
+        if (!hasPermission(appCtx)) return cached(appCtx)
+        return load(appCtx, force, maxAgeMs, locationOn = { locationOn(appCtx) }, locate = { getCoarseLocation(appCtx) }, get = ::httpGet)
+    }
 
+    internal suspend fun load(
+        ctx: Context,
+        force: Boolean,
+        maxAgeMs: Long,
+        locationOn: () -> Boolean,
+        locate: suspend () -> Location?,
+        get: (String) -> String?,
+    ): Weather? = withContext(NonCancellable + Dispatchers.IO) {
+        oneAtATime.withLock {
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val prev = cached(ctx)
+            val nowMs = System.currentTimeMillis()
+            if (!force && prev != null && nowMs - prefs.getLong(KEY_UPDATED_MS, 0L) in 0 until maxAgeMs) return@withLock prev
+            if (!force && nowMs - prefs.getLong(KEY_ATTEMPT_MS, 0L) in 0 until FAIL_COOLDOWN_MS) return@withLock prev
             prefs.edit().putLong(KEY_ATTEMPT_MS, nowMs).apply()
-            val loc = getCoarseLocation(appCtx) ?: return prev
-            if (!loc.latitude.isFinite() || !loc.longitude.isFinite()) return prev
+
+            val loc = runCatching { locate() }.getOrNull()?.takeIf { it.latitude.isFinite() && it.longitude.isFinite() }
+            if (loc == null) {
+                problem = if (locationOn()) WeatherProblem.NoLocation else WeatherProblem.LocationOff
+                return@withLock prev
+            }
             val fahrenheit = WeatherFormat.useFahrenheit()
-            val body = httpGet(WeatherFormat.url(loc.latitude, loc.longitude, fahrenheit)) ?: return prev
-            val parsed = WeatherFormat.parse(body, fahrenheit) ?: return prev
+            val parsed = runCatching { get(WeatherFormat.url(loc.latitude, loc.longitude, fahrenheit)) }.getOrNull()
+                ?.let { WeatherFormat.parse(it, fahrenheit) }
+            if (parsed == null) {
+                problem = WeatherProblem.NoAnswer
+                return@withLock prev
+            }
+            problem = null
             prefs.edit()
                 .putInt(KEY_TEMP, parsed.temp)
                 .putString(KEY_CONDITION, parsed.condition)
@@ -141,12 +179,11 @@ object WeatherReader {
                 .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
                 .apply()
             parsed
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            prev
         }
     }
+
+    private fun locationOn(ctx: Context): Boolean =
+        runCatching { ctx.getSystemService(LocationManager::class.java).isLocationEnabled }.getOrDefault(true)
 
     @SuppressLint("MissingPermission")
     private suspend fun getCoarseLocation(ctx: Context): Location? {
@@ -162,16 +199,22 @@ object WeatherReader {
         if (bestLast != null && System.currentTimeMillis() - bestLast.time < 2L * 60L * 60L * 1000L) {
             return bestLast
         }
-        val activeProvider = providers.firstOrNull { p ->
-            p != LocationManager.PASSIVE_PROVIDER && runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)
-        } ?: return bestLast
+        // One provider can stay silent, for example indoors, so ask each in turn.
+        for (p in providers) {
+            if (p == LocationManager.PASSIVE_PROVIDER || !runCatching { lm.isProviderEnabled(p) }.getOrDefault(false)) continue
+            currentFrom(lm, p, ctx)?.let { return it }
+        }
+        return bestLast
+    }
 
-        val fresh = withTimeoutOrNull(LOCATION_TIMEOUT_MS) {
+    @SuppressLint("MissingPermission")
+    private suspend fun currentFrom(lm: LocationManager, provider: String, ctx: Context): Location? =
+        withTimeoutOrNull(LOCATION_TIMEOUT_MS) {
             suspendCancellableCoroutine { cont ->
                 val signal = CancellationSignal()
                 cont.invokeOnCancellation { runCatching { signal.cancel() } }
                 try {
-                    lm.getCurrentLocation(activeProvider, signal, ContextCompat.getMainExecutor(ctx)) { loc ->
+                    lm.getCurrentLocation(provider, signal, ContextCompat.getMainExecutor(ctx)) { loc ->
                         if (cont.isActive) cont.resume(loc)
                     }
                 } catch (_: Throwable) {
@@ -179,8 +222,6 @@ object WeatherReader {
                 }
             }
         }
-        return fresh ?: bestLast
-    }
 
     private fun httpGet(urlString: String): String? {
         var conn: HttpURLConnection? = null

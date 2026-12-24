@@ -791,7 +791,9 @@ class MainActivity : ComponentActivity() {
                         InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = cleared), sorting, nowMs,
                     )
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
-                    val weatherText = com.rohan.calmports.home.WeatherFormat.homeLabel(weather, weatherGranted, weatherLoading)
+                    val weatherText = com.rohan.calmports.home.WeatherFormat.homeLabel(
+                        weather, weatherGranted, weatherLoading, com.rohan.calmports.home.WeatherReader.problem,
+                    )
                     HomeContent(
                         HomeUi(
                             now = now,
@@ -809,6 +811,9 @@ class MainActivity : ComponentActivity() {
                             override fun weather() {
                                 if (!weatherGranted) {
                                     runCatching { locationPermission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION) }
+                                } else if (weather == null && com.rohan.calmports.home.WeatherReader.problem == com.rohan.calmports.home.WeatherProblem.LocationOff) {
+                                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                                    weatherForce = true
                                 } else if (weather == null || !com.rohan.calmports.home.WeatherApp.open(this@MainActivity)) {
                                     weatherForce = true
                                     weatherTick++
