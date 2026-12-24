@@ -156,7 +156,7 @@ private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActio
     } else null
     val detail = listOfNotNull(
         overdueDay?.let { "due $it" },
-        if (isEvent) item.endTime.ifEmpty { null }?.let { "until $it" } else item.time.ifEmpty { null },
+        if (isEvent) item.endTime.ifEmpty { null }?.let { if (item.time.isEmpty()) it else "until $it" } else item.time.ifEmpty { null },
         item.location.ifEmpty { null },
     ).joinToString("  ·  ")
     ListRow(
@@ -170,7 +170,7 @@ private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActio
                     .then(if (isEvent) Modifier else Modifier.clickable { actions.tick(item) }),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (isEvent) Text(item.time.ifEmpty { "All day" }, style = Type.Detail, color = Calm.Quiet)
+                if (isEvent) Text(item.time.ifEmpty { if (item.endTime.isEmpty()) "All day" else "Ends" }, style = Type.Detail, color = Calm.Quiet)
                 else CheckBox(false)
             }
         },

@@ -19,7 +19,7 @@ data class CalEvent(
 
 enum class Kind { Event, Todo }
 
-/** One line on the home screen. [time] is empty for all-day events and undated times. */
+/** One line on the home screen. [time] is empty for all-day events, undated times and days an event only carries on into. */
 data class AgendaItem(
     val day: String,
     val time: String,
@@ -66,19 +66,28 @@ object Agenda {
                 }
             } else {
                 val start = Instant.ofEpochMilli(e.startMs).atZone(zone)
-                val day = maxOf(start.toLocalDate(), today)
-                if (day.isAfter(last)) continue
-                val time = if (start.toLocalDate() < today) "" else "%02d:%02d".format(start.hour, start.minute)
-                val end = Instant.ofEpochMilli(e.endMs).atZone(zone)
-                val endTime = if (time.isEmpty() || end.toLocalDate() != day || e.endMs <= e.startMs) "" else "%02d:%02d".format(end.hour, end.minute)
-                out += AgendaItem(
-                    day.toString(), time, e.title, Kind.Event, e.calendar, endTime = endTime,
-                    location = e.location, eventId = e.eventId, startMs = e.startMs, endMs = e.endMs,
-                )
+                val end = Instant.ofEpochMilli(maxOf(e.endMs, e.startMs)).atZone(zone)
+                // One that ends exactly at midnight belongs to the day before.
+                val lastDay = if (e.endMs > e.startMs) end.minusNanos(1).toLocalDate() else start.toLocalDate()
+                // Over before today began: the provider can still hand it back, but it isn't today's.
+                if (lastDay < today) continue
+                var d = maxOf(start.toLocalDate(), today)
+                while (!d.isAfter(minOf(lastDay, last))) {
+                    out += AgendaItem(
+                        d.toString(),
+                        if (d == start.toLocalDate()) clock(start) else "",
+                        e.title, Kind.Event, e.calendar,
+                        endTime = if (d == end.toLocalDate() && e.endMs > e.startMs) clock(end) else "",
+                        location = e.location, eventId = e.eventId, startMs = e.startMs, endMs = e.endMs,
+                    )
+                    d = d.plusDays(1)
+                }
             }
         }
         return out
     }
+
+    private fun clock(t: java.time.ZonedDateTime) = "%02d:%02d".format(t.hour, t.minute)
 
     /** Open to-dos with a day, overdue up to the horizon. Undated to-dos stay in Kula. */
     fun fromTodoNotes(noteTexts: List<String>, today: LocalDate): List<AgendaItem> =
@@ -142,7 +151,7 @@ object Agenda {
      */
     fun next(groups: List<AgendaGroup>, nowMs: Long, count: Int): List<Pair<String, AgendaItem>> {
         val labelled = groups.flatMap { g -> g.items.map { g.label to it } }
-        val today = labelled.filter { (label, i) -> label == "Today" && !(i.kind == Kind.Event && i.time.isNotEmpty() && i.endMs <= nowMs) }
+        val today = labelled.filter { (label, i) -> label == "Today" && !(i.kind == Kind.Event && (i.time + i.endTime).isNotEmpty() && i.endMs <= nowMs) }
         val overdue = labelled.filter { it.first == "Overdue" }
         val later = labelled.filter { it.first != "Today" && it.first != "Overdue" }
         return (today + overdue + later).take(count)
