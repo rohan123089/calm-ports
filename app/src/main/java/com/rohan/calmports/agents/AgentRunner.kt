@@ -128,7 +128,7 @@ object AgentRunner {
                 delay(STEP_MS)
                 val now = shoot()
                 if (now == null) {
-                    if (arrived && !inFront()) return RunResult(Outcome.Left, sending, newChat = tappedNew)
+                    if (arrived && away()) return RunResult(Outcome.Left, sending, newChat = tappedNew)
                     continue
                 }
                 arrived = true
@@ -160,14 +160,14 @@ object AgentRunner {
             val takesText = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
             if (!sending) return if (takesText) base else base.copy(outcome = Outcome.WontType)
             if (ComposeBox.draft(target).isNotEmpty()) return base.copy(outcome = Outcome.HasDraft)
-            if (!inFront()) return base.copy(outcome = Outcome.Left)
+            if (away()) return base.copy(outcome = Outcome.Left)
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             if (!setText(node, TEST_MESSAGE)) return base.copy(outcome = Outcome.WontType)
 
             var typed = false
             repeat(12) {
                 delay(STEP_MS)
-                if (!inFront()) return base.copy(outcome = Outcome.Left, note = "The test line may still be in the box")
+                if (away()) return base.copy(outcome = Outcome.Left, note = "The test line may still be in the box")
                 val now = shoot() ?: return@repeat
                 val live = ComposeBox.box(now.seen) ?: return@repeat
                 if (TEST_MESSAGE !in live.text) return@repeat
@@ -213,7 +213,15 @@ object AgentRunner {
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode }
             .maxByOrNull { it.layer }?.root
 
-        private fun inFront() = front()?.packageName?.toString() == pkg
+        /** Another app is really in front. A window that is still changing has no contents yet, and doesn't count. */
+        private suspend fun away(): Boolean {
+            repeat(3) {
+                val now = front()?.packageName?.toString()
+                if (now == null || now == pkg) return false
+                delay(STEP_MS)
+            }
+            return true
+        }
 
         private suspend fun shoot(): Shot? = withContext(Dispatchers.Default) {
             val root = front()?.takeIf { it.packageName?.toString() == pkg } ?: return@withContext null
