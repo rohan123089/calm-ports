@@ -8,9 +8,9 @@ adb install -r -g app/build/outputs/apk/debug/*.apk >/dev/null
 adb install -r -g app/build/outputs/apk/androidTest/debug/*.apk >/dev/null
 adb logcat -c
 adb shell am instrument -w -r $P.test/androidx.test.runner.AndroidJUnitRunner > /tmp/tests.txt
-grep -E "INSTRUMENTATION_STATUS: (stack|test)=|INSTRUMENTATION_CODE|FAILURES|^OK|Tests run|shortMsg|longMsg" /tmp/tests.txt | grep -A0 -E "stack=|FAIL|^OK|Tests run|Msg" | cut -c1-400 | sed 's/^/RESULT /'
+grep -E "^OK|Tests run|shortMsg|longMsg" /tmp/tests.txt | sed 's/^/RESULT /'
 BAD=0
-grep -qE "^OK \([1-9]" /tmp/tests.txt || { BAD=1; tail -60 /tmp/tests.txt | cut -c1-300 | sed 's/^/RESULT /'; }
+grep -qE "^OK \([1-9]" /tmp/tests.txt || { BAD=1; sed -n '/^There w/,$p' /tmp/tests.txt | grep -E "^[0-9]+\)|Error|Exception|WholeAppTest" | cut -c1-1200 | head -40 | sed 's/^/RESULT /'; }
 alive() {
   if adb logcat -d -b crash | grep -q "$P"; then echo "CRASHED: $1"; adb logcat -d -b crash | grep -E "FATAL|Process:|Exception|Error|Caused|at $C" | cut -c1-330 | sed 's/^/CRASH /' | head -60; exit 1; fi
   if [ -z "$(adb shell pidof $P)" ]; then echo "NOT RUNNING: $1"; BAD=1; fi

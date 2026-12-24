@@ -9,7 +9,12 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -96,7 +101,24 @@ class WholeAppTest {
 
     private fun has(m: SemanticsMatcher) = compose.onAllNodes(m).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
     private fun see(words: String, part: Boolean = false) = see(hasText(words, substring = part), words)
-    private fun see(m: SemanticsMatcher, words: String) = compose.waitUntil("\"$words\" to show", 20_000) { has(m) }
+    private fun see(m: SemanticsMatcher, words: String) = wait("\"$words\" to show") { has(m) }
+    private fun wait(what: String, until: () -> Boolean) = try {
+        compose.waitUntil(what, 20_000, until)
+    } catch (e: ComposeTimeoutException) {
+        val shown = compose.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes(atLeastOneRootRequired = false).flatMap { n ->
+            n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        }
+        throw AssertionError("Waited for $what. On screen: ${shown.joinToString(" | ").take(900)}", e)
+    }
+    /** Scrolls the calendar list to a line. */
+    private fun scrollTo(words: String) {
+        see(hasScrollToNodeAction(), "a list")
+        wait("\"$words\" in the list") {
+            compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().indices.any { i ->
+                runCatching { compose.onAllNodes(hasScrollToNodeAction())[i].performScrollToNode(hasText(words)) }.isSuccess
+            }
+        }
+    }
     private fun tap(words: String, part: Boolean = false) { see(words, part); compose.onAllNodes(hasText(words, substring = part)).onFirst().performClick(); compose.waitForIdle() }
     private fun back() { app.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
     private val grid = hasContentDescription("Calendar, ", substring = true)
@@ -121,8 +143,9 @@ class WholeAppTest {
     @Test fun everyEventOpens() {
         calendar()
         listOf("Lecture", "Overlap one", "Overlap two", "Past midnight", "No length", "(no title)", "Every day", "Whole day", "Two days long").forEach {
+            scrollTo(it)
             tap(it)
-            see("From", part = false)
+            see("FROM")
             back()
             see("3 days")
         }
@@ -144,7 +167,7 @@ class WholeAppTest {
             g.performTouchInput { pinch(Offset(centerX - 400, centerY), Offset(centerX - 20, centerY), Offset(centerX + 400, centerY), Offset(centerX + 20, centerY), 200) }
             g.performTouchInput { click(Offset(width * .9f, height * .9f)); advanceEventTime(60); click(Offset(width * .9f, height * .9f)) }
             compose.waitForIdle()
-            if (!has(grid)) back()   // the tap opened an event
+            if (has(hasText("Back"))) back()   // the tap opened an event
             tap("Today")
         }
         app.recreate()
@@ -152,25 +175,26 @@ class WholeAppTest {
         calendar()
         see(grid, "the view it was left on")
         tap("List")
-        see("Lecture")
+        scrollTo("Lecture")
     }
 
     @Test fun calendarSettingsHideAndShow() {
         calendar()
+        see("Whole day")
         tap("Calendar settings")
         see("Mine")
         tap("Mine")
         back()
-        compose.waitUntil("the calendar to be hidden", 20_000) { !has(hasText("Lecture")) }
+        wait("the calendar to be hidden") { !has(hasText("Whole day")) }
         tap("Calendar settings")
         tap("Mine")
         tap("Peacock")
         back()
-        compose.waitUntil("the color to be hidden", 20_000) { !has(hasText("Lecture")) }
+        wait("the color to be hidden") { !has(hasText("Whole day")) }
         tap("Calendar settings", part = true)
         tap("Peacock")
         back()
-        see("Lecture")
+        scrollTo("Lecture")
     }
 
     @Test fun searchFindsAndOpens() {
