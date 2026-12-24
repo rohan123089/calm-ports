@@ -44,7 +44,7 @@ object CalendarReader {
                 ),
                 // Leaves out events you said no to and ones that were called off, as calendar apps do.
                 "${CalendarContract.Instances.VISIBLE} = 1" +
-                    " AND ${CalendarContract.Instances.SELF_ATTENDEE_STATUS} != ${CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED}" +
+                    " AND (${CalendarContract.Instances.SELF_ATTENDEE_STATUS} IS NULL OR ${CalendarContract.Instances.SELF_ATTENDEE_STATUS} != ${CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED})" +
                     " AND (${CalendarContract.Instances.STATUS} IS NULL OR ${CalendarContract.Instances.STATUS} != ${CalendarContract.Events.STATUS_CANCELED})",
                 null,
                 "${CalendarContract.Instances.BEGIN} ASC",
