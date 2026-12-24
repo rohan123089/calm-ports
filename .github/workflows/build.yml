@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, true-info]
+    branches: [main]
   pull_request:
 
 jobs:
