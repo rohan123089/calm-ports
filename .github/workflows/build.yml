@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, weather-fix]
+    branches: [main]
   pull_request:
 
 jobs:
