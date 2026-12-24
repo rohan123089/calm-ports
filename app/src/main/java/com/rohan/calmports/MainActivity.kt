@@ -1303,7 +1303,7 @@ class MainActivity : ComponentActivity() {
         // Expensive provider/disk reads run only when data may have changed — never on every notification tick.
         LaunchedEffect(refresh) {
             indexing = true
-            val built = withContext(Dispatchers.IO) {
+            val built = withContext(Dispatchers.IO) { runCatching {
                 val entries = ArrayList<SearchEntry>()
                 val eventsById = HashMap<String, AgendaItem>()
                 val todosById = HashMap<String, TodoTarget>()
@@ -1486,8 +1486,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 DiskSearchIndex(entries, eventsById, todosById, readById, localDriveById, ocrById, expandedDetails, contactPhones)
-            }
-            diskIndex = built
+            }.getOrNull() }
+            // If something odd got in the way, keep what search already knew.
+            if (built != null) diskIndex = built
             indexing = false
         }
 

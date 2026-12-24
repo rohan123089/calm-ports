@@ -11,6 +11,7 @@ android {
         applicationId = "com.rohan.calmports"
         minSdk = 31
         targetSdk = 35
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
@@ -47,12 +48,22 @@ android {
             }
         }
     }
+    // The logic tests also run on a phone, because Android reads some text patterns more strictly than a computer does.
+    sourceSets.getByName("androidTest").java.srcDir(layout.buildDirectory.dir("phoneTests"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
 }
+
+val phoneTests by tasks.registering(Sync::class) {
+    into(layout.buildDirectory.dir("phoneTests"))
+    from("src/test/java", "../kula/src/test/kotlin") {
+        include { it.isDirectory || !it.file.readText().contains("Robolectric") }
+    }
+}
+tasks.matching { it.name.contains("AndroidTest") }.configureEach { dependsOn(phoneTests) }
 
 dependencies {
     implementation(project(":reader"))
@@ -76,4 +87,12 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:rules:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
 }
