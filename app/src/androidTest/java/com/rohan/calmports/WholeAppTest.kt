@@ -108,7 +108,7 @@ class WholeAppTest {
         val shown = compose.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes(atLeastOneRootRequired = false).flatMap { n ->
             n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
         }
-        throw AssertionError("Waited for $what. On screen: ${shown.joinToString(" | ").take(900)}", e)
+        throw AssertionError("Waited for $what. Saved: ${ctx.getSharedPreferences("calm_calendar", 0).all}. On screen: ${shown.joinToString(" | ").take(900)}", e)
     }
     /** Scrolls the calendar list to a line. */
     private fun scrollTo(words: String) {
@@ -170,27 +170,38 @@ class WholeAppTest {
             if (has(hasText("Back"))) back()   // the tap opened an event
             tap("Today")
         }
-        app.recreate()
-        see("Memo")
-        calendar()
-        see(grid, "the view it was left on")
         tap("List")
         scrollTo("Lecture")
     }
 
+    @Test fun calendarRemembersItsView() {
+        calendar()
+        tap("Week")
+        see(grid, "the week")
+        wait("the view to be saved") { ctx.getSharedPreferences("calm_calendar", 0).getInt("mode", 0) == 7 }
+        compose.onRoot().performTouchInput { swipe(Offset(width * .3f, 260f), Offset(width * .95f, 260f), 150) }
+        see("Memo")
+        calendar()
+        see(grid, "the week again")
+        app.recreate()
+        see("Memo")
+        calendar()
+        see(grid, "the week after restarting")
+    }
+
     @Test fun calendarSettingsHideAndShow() {
         calendar()
-        see("Whole day")
+        see("Long stay 0")
         tap("Calendar settings")
         see("Mine")
         tap("Mine")
         back()
-        wait("the calendar to be hidden") { !has(hasText("Whole day")) }
+        wait("the calendar to be hidden") { !has(hasText("Long stay 0")) }
         tap("Calendar settings")
         tap("Mine")
         tap("Peacock")
         back()
-        wait("the color to be hidden") { !has(hasText("Whole day")) }
+        wait("the color to be hidden") { !has(hasText("Long stay 0")) }
         tap("Calendar settings", part = true)
         tap("Peacock")
         back()
