@@ -4,6 +4,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.rohan.calmports.agents.Agent
+import com.rohan.calmports.agents.AgentNote
+import com.rohan.calmports.agents.AgentTestActions
+import com.rohan.calmports.agents.AgentTestContent
+import com.rohan.calmports.agents.AgentTestUi
+import com.rohan.calmports.agents.Outcome
+import com.rohan.calmports.agents.RunResult
 import com.rohan.calmports.apps.AppsActions
 import com.rohan.calmports.apps.AppsContent
 import com.rohan.calmports.apps.AppsUi
@@ -85,6 +92,21 @@ class ScreenshotTest {
     )
 
     @Test fun home() = shoot("home") { HomeContent(home, object : HomeActions {}) }
+
+    @Test fun agentTest() = shoot("agent-test") {
+        AgentTestContent(
+            AgentTestUi(
+                apps = Agent.entries.filter { it != Agent.Instinct }.associateWith { app(it.label) },
+                screenAccess = true,
+                results = mapOf(
+                    Agent.Claude to RunResult(Outcome.Sent, sending = true, millis = 4_200, newChat = true),
+                    Agent.ChatGpt to RunResult(Outcome.SignedOut, sending = false, millis = 2_100),
+                ),
+                notes = listOf(AgentNote("k", Agent.Claude, 0, running = false, canReply = true)),
+            ),
+            object : AgentTestActions {},
+        )
+    }
 
     @Test fun homeUnfinished() = shoot("home-unfinished") {
         HomeContent(HomeUi(now = home.now, needsSetup = true), object : HomeActions {})

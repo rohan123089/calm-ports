@@ -28,6 +28,8 @@ android {
         }
     }
     buildTypes {
+        // Installs beside the real app, so a test build never replaces it.
+        debug { applicationIdSuffix = ".test" }
         release {
             isMinifyEnabled = false
             signingConfigs.findByName("release")?.let { signingConfig = it }

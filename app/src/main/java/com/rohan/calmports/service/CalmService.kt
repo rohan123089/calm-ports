@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import com.rohan.calmports.HomeMode
 import com.rohan.calmports.MainActivity
+import com.rohan.calmports.agents.AgentRunner
 import com.rohan.calmports.home.QuickAction
 import com.rohan.calmports.home.SearchWidgetHost
 import com.rohan.calmports.ports.PortedApp
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class CalmService : AccessibilityService() {
     private var session: Session? = null
     private var handingOff = false
+    private var agentRun = false
 
     override fun onServiceConnected() {
         instance = this
@@ -44,6 +46,7 @@ class CalmService : AccessibilityService() {
 
     private fun disconnect() {
         cancelPendingHome()
+        AgentRunner.cancel()
         session?.end()
         session = null
         if (instance === this) instance = null
@@ -59,6 +62,7 @@ class CalmService : AccessibilityService() {
         initialQuery: String = "",
     ) {
         cancelPendingHome()
+        AgentRunner.cancel()
         val previous = session
         handingOff = previous != null
         previous?.end()
@@ -188,6 +192,8 @@ class CalmService : AccessibilityService() {
         val s = session
         if (s != null) {
             s.onEvent(event)
+        } else if (agentRun) {
+            Unit   // events are only on so the screen we read stays current
         } else if (swipeEnabled(this) || pixelHomeActive(this)) {
             detectPixelLauncher(event)
         }
@@ -196,6 +202,21 @@ class CalmService : AccessibilityService() {
     /** Re-applies what to listen for, after a Pixel Launcher switch or a session changes. */
     fun refresh() {
         if (!pixelHomeActive(this)) cancelPendingHome()
+        listen(session != null || agentRun)
+    }
+
+    /** Lets [AgentRunner] read the app it opens. False if a calm app is using the screen. */
+    fun beginAgentRun(): Boolean {
+        if (session != null || agentRun) return false
+        cancelPendingHome()
+        agentRun = true
+        listen(true)
+        return true
+    }
+
+    fun endAgentRun() {
+        if (!agentRun) return
+        agentRun = false
         listen(session != null)
     }
 

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -165,6 +166,7 @@ fun Input(
     underline: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     Column(modifier.fillMaxWidth()) {
         BasicTextField(
@@ -176,6 +178,7 @@ fun Input(
             cursorBrush = SolidColor(Calm.Text),
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
+            visualTransformation = visualTransformation,
             modifier = Modifier.fillMaxWidth().heightIn(min = Space.Touch),
             decorationBox = { inner ->
                 Box(Modifier.padding(vertical = 12.dp)) {

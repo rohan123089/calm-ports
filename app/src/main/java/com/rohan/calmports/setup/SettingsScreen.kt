@@ -60,6 +60,7 @@ fun SettingsContent(
     onDriveAccounts: () -> Unit = {},
     hiddenCount: Int = 0,
     onHiddenApps: () -> Unit = {},
+    onAgentTest: () -> Unit = {},
 ) {
     Screen {
         Header("Settings", onBack = onBack)
@@ -84,6 +85,7 @@ fun SettingsContent(
                     },
                     onClick = onDriveAccounts,
                 )
+                ListRow("Agent test", detail = "What works with your AI apps", onClick = onAgentTest)
                 ListRow("Modes", detail = "Pauses, limits, grayscale", onClick = onModes)
                 if (kulaConnected) {
                     ListRow("Disconnect Kula folder", detail = "Choose another in Setup", onClick = onDisconnectKula)

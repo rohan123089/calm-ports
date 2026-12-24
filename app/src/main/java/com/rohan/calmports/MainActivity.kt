@@ -382,6 +382,7 @@ class MainActivity : ComponentActivity() {
                     onDriveAccounts = { push(Page.DriveAccounts) },
                     hiddenCount = hidden.size,
                     onHiddenApps = { push(Page.HiddenApps) },
+                    onAgentTest = { startActivity(Intent(this, com.rohan.calmports.agents.AgentTestActivity::class.java)) },
                 )
             }
             Page.DriveAccounts -> {

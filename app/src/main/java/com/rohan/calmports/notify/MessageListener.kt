@@ -12,6 +12,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.rohan.calmports.agents.AgentWatch
 import com.rohan.calmports.inbox.InboxPrefs
 import com.rohan.calmports.inbox.ReplyStore
 import com.rohan.calmports.inbox.remoteReplyHandle
@@ -45,6 +46,9 @@ class MessageListener : NotificationListenerService() {
     fun sync() {
         val current = runCatching { activeNotifications }.getOrNull() ?: return
         val ranking = runCatching { currentRanking }.getOrNull()
+        AgentWatch.follow(this)
+        current.forEach { AgentWatch.posted(applicationContext, it) }
+        AgentWatch.keepOnly(current.mapTo(HashSet()) { it.key })
         val sources = InboxPrefs(this).sources()
         val liveKeys = HashSet<String>(current.size)
         val liveVoicemail = HashSet<String>()
@@ -70,9 +74,13 @@ class MessageListener : NotificationListenerService() {
         MessageInbox.sync(nextIncoming)
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) = take(sbn)
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        AgentWatch.posted(applicationContext, sbn)
+        take(sbn)
+    }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        AgentWatch.removed(sbn.key)
         synchronized(this) {
             forget(sbn.key)
             if (voicemailKeys.remove(sbn.key)) MessageInbox.setVoicemail(voicemailKeys.isNotEmpty())

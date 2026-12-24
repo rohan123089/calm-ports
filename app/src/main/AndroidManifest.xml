@@ -15,7 +15,8 @@
 
     <!-- Optional approximate location for Home weather (rounded to ~1 km before requesting Open-Meteo). -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Used only for optional Home weather (Open-Meteo) and optional Google Drive OAuth search (no message text ever leaves the phone). -->
+    <!-- Used only for optional Home weather (Open-Meteo) optional Google Drive OAuth search, and the
+         optional Claude Code test request you start yourself (no message text ever leaves the phone). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Lets the app see which apps can be opened, to list them. -->
@@ -88,6 +89,17 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- Checks what works with each AI app. Opened from Settings. -->
+        <activity
+            android:name=".agents.AgentTestActivity"
+            android:exported="false"
+            android:label="@string/agent_test_label"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.rohan.calmports.agents"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.CalmPorts" />
 
         <!-- "To read" in any app's Share sheet: a link, some text, PDFs or pictures. -->
         <activity
