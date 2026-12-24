@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, agent-send-test]
+    branches: [main]
   pull_request:
 
 jobs:
