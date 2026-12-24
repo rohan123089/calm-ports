@@ -59,9 +59,9 @@ android {
 
 val phoneTests by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("phoneTests"))
-    from("src/test/java", "../kula/src/test/kotlin") {
-        include(Spec<FileTreeElement> { it.isDirectory || !it.file.readText().contains("Robolectric") })
-    }
+    from("src/test/java")
+    from("../kula/src/test/kotlin")
+    exclude(Spec<FileTreeElement> { !it.isDirectory && it.file.readText().contains("Robolectric") })
 }
 tasks.matching { it.name.contains("AndroidTest") }.configureEach { dependsOn(phoneTests) }
 
