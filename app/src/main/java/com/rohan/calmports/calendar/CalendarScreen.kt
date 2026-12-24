@@ -149,40 +149,38 @@ fun CalendarContent(
     val listed = grid.mode == CalendarGridState.LIST
     val layout = remember(ui.events, ui.todos, ui.hidden) { CalendarGrid.layout(ui.events, ui.todos, ZoneId.systemDefault(), ui.hidden) }
     val hour = ui.now.hour + ui.now.minute / 60f
-    run {
-        Screen {
-            Header(if (listed) "Calendar" else gridTitle(grid, ui.today)) {
-                if (!listed) Action("Today", { grid.today(scope, hour) }, color = Calm.Quiet)
-                Action("New", { actions.newEvent() })
+    Screen {
+        Header(if (listed) "Calendar" else gridTitle(grid, ui.today)) {
+            if (!listed) Action("Today", { grid.today(scope, hour) }, color = Calm.Quiet)
+            Action("New", { actions.newEvent() })
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).selectableGroup()) {
+            VIEWS.forEach { (mode, label) ->
+                val on = grid.mode == mode
+                Box(
+                    Modifier.heightIn(min = Space.Touch).selectable(on, role = Role.Tab) {
+                        if (mode == CalendarGridState.LIST) grid.mode = mode
+                        else {
+                            // Keep today if it's in sight, otherwise the day you were looking at.
+                            val today = ui.today.toEpochDay()
+                            val day = if (listed || today in grid.firstDay until grid.firstDay + grid.days) today else grid.firstDay
+                            grid.show(scope, mode, day, layout, hour, still = listed)
+                        }
+                        actions.viewChanged()
+                    }.padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, style = Type.Detail.copy(fontWeight = if (on) FontWeight.Medium else FontWeight.Normal), color = if (on) Calm.Text else Calm.Quiet, maxLines = 1) }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).selectableGroup()) {
-                VIEWS.forEach { (mode, label) ->
-                    val on = grid.mode == mode
-                    Box(
-                        Modifier.heightIn(min = Space.Touch).selectable(on, role = Role.Tab) {
-                            if (mode == CalendarGridState.LIST) grid.mode = mode
-                            else {
-                                // Keep today if it's in sight, otherwise the day you were looking at.
-                                val today = ui.today.toEpochDay()
-                                val day = if (listed || today in grid.firstDay until grid.firstDay + grid.days) today else grid.firstDay
-                                grid.show(scope, mode, day, layout, hour, still = listed)
-                            }
-                            actions.viewChanged()
-                        }.padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(label, style = Type.Detail.copy(fontWeight = if (on) FontWeight.Medium else FontWeight.Normal), color = if (on) Calm.Text else Calm.Quiet, maxLines = 1) }
-                }
-            }
-            if (!listed) Notices(ui, actions)
-            Crossfade(listed, Modifier.weight(1f).fillMaxWidth(), animationSpec = tween(200), label = "view") { list ->
-                if (list) AgendaList(ui, actions)
-                else CalendarGridView(grid, layout, ui.today, ui.now, onItem = actions::open, onNew = { from, to -> actions.newEvent(from, to) })
-            }
-            Rule()
-            Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.SpaceBetween) {
-                Action("Open calendar app", { actions.openApp(if (listed) null else LocalDate.ofEpochDay(grid.middle)) }, color = Calm.Quiet, style = Type.Detail)
-                Action(if (ui.hidden.isEmpty()) "Calendar settings" else "Calendar settings, ${ui.hidden.size} hidden", actions::settings, color = Calm.Quiet, style = Type.Detail)
-            }
+        }
+        if (!listed) Notices(ui, actions)
+        Crossfade(listed, Modifier.weight(1f).fillMaxWidth(), animationSpec = tween(200), label = "view") { list ->
+            if (list) AgendaList(ui, actions)
+            else CalendarGridView(grid, layout, ui.today, ui.now, onItem = actions::open, onNew = { from, to -> actions.newEvent(from, to) })
+        }
+        Rule()
+        Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.SpaceBetween) {
+            Action("Open calendar app", { actions.openApp(if (listed) null else LocalDate.ofEpochDay(grid.middle)) }, color = Calm.Quiet, style = Type.Detail)
+            Action(if (ui.hidden.isEmpty()) "Calendar settings" else "Calendar settings, ${ui.hidden.size} hidden", actions::settings, color = Calm.Quiet, style = Type.Detail)
         }
     }
 }
