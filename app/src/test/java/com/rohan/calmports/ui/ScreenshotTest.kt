@@ -45,7 +45,12 @@ import com.rohan.calmports.reader.interpret.TextBlock
 import com.rohan.calmports.reader.interpret.Tone
 import com.rohan.calmports.setup.CalmAppsContent
 import com.rohan.calmports.setup.CalmOffContent
+import com.rohan.calmports.setup.GesturesContent
+import com.rohan.calmports.setup.SettingsActions
+import com.rohan.calmports.setup.SettingsContent
+import com.rohan.calmports.setup.SettingsUi
 import com.rohan.calmports.setup.SetupContent
+import com.rohan.calmports.setup.setupSummary
 import com.rohan.calmports.setup.Step
 import org.junit.Rule
 import org.junit.Test
@@ -192,6 +197,21 @@ class ScreenshotTest {
     @Test fun calendar() = shoot("calendar") { CalendarContent(CalendarUi(today, groups), object : CalendarActions {}) }
 
     @Test fun setup() = shoot("setup") { SetupContent(setOf(Step.Calendar, Step.Kula), onDone = {}) {} }
+
+    @Test fun settings() = shoot("settings") {
+        SettingsContent(
+            SettingsUi(setupSummary(setOf(Step.Notifications, Step.Accessibility, Step.Calendar, Step.Kula), emptySet()), 4, 6, 0, 5, "Work", true, 2),
+            object : SettingsActions {},
+        )
+    }
+
+    @Test fun settingsNew() = shoot("settings-new") {
+        SettingsContent(SettingsUi(setupSummary(setOf(Step.Calendar), emptySet()), 0, 6, 0, 3), object : SettingsActions {})
+    }
+
+    @Test fun gestures() = shoot("gestures") { GesturesContent(true, true, true, false, false, false, {}, {}, {}, {}, {}, {}) }
+
+    @Test fun gesturesOff() = shoot("gestures-off") { GesturesContent(false, false, false, true, false, false, {}, {}, {}, {}, {}, {}) }
 
     @Test fun calmOff() = shoot("calm-off") { CalmOffContent("WhatsApp", switchedOn = false, {}, {}, {}, {}) }
 
