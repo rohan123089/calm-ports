@@ -108,6 +108,18 @@ class ScreenshotTest {
         )
     }
 
+    private val agentsReady = Agent.entries.associateWith { if (it == Agent.ChatGpt) com.rohan.calmports.agents.Readiness.Missing else com.rohan.calmports.agents.Readiness.Ready }
+    private fun memo(setUp: (com.rohan.calmports.memo.MemoState) -> Unit): @Composable () -> Unit = {
+        val s = androidx.compose.runtime.remember { com.rohan.calmports.memo.MemoState().also(setUp) }
+        com.rohan.calmports.memo.MemoContent(s, "Have Claude plan the agents page", 0.7f, false, agentsReady, emptyList(), "Next", object : com.rohan.calmports.memo.MemoActions {}, autoFocus = false)
+    }
+
+    @Test fun memoRecording() = shoot("memo-recording", memo { it.stage = com.rohan.calmports.memo.MemoStage.Recording })
+    @Test fun memoTyping() = shoot("memo-typing", memo { it.type("Plan the quiz page") })
+    @Test fun memoCheck() = shoot("memo-check", memo {
+        it.check(com.rohan.calmports.memo.MemoParser.parse("Have Claude plan the agents page, then have Antigravity build it. Ask ChatGPT to check it. Remind me to pack", Agent.entries.toSet(), "2026-12-24"))
+    })
+
     @Test fun homeUnfinished() = shoot("home-unfinished") {
         HomeContent(HomeUi(now = home.now, needsSetup = true), object : HomeActions {})
     }

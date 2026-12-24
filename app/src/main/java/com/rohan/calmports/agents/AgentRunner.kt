@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ports.Safety
 import com.rohan.calmports.service.CalmService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,6 +35,7 @@ enum class Outcome(val words: String) {
     HasDraft("There's already a draft in the box, so it was left alone"),
     WontType("Found the box, but it wouldn't take text"),
     NoSend("Typed the message, but found no Send button. The text was cleared"),
+    WrongChat("Couldn't find that chat again"),
     Left("Stopped, because you left the app"),
     Failed("Something went wrong"),
 }
@@ -49,8 +51,11 @@ data class RunResult(
     val note: String = "",
 )
 
+/** Whether Send has been tapped yet, for when a send is cut off part way. */
+class Sending { @Volatile var tapped = false }
+
 /**
- * Opens one real AI app, finds its message box, and (only for a send) types one fixed test line and taps
+ * Opens one real AI app, finds its message box, and (only for a send) types one message and taps
  * Send once. It stops if you leave the app, never types over a draft, and never taps Send a second time.
  */
 object AgentRunner {
@@ -70,29 +75,56 @@ object AgentRunner {
     private val _results = MutableStateFlow<Map<Agent, RunResult>>(emptyMap())
     val results: StateFlow<Map<Agent, RunResult>> = _results.asStateFlow()
 
+    /** The test screen's Check and Send test. */
     fun run(agent: Agent, app: PortedApp, sending: Boolean) {
-        val service = CalmService.instance
-        if (service == null) return put(agent, RunResult(Outcome.NoAccess, sending))
-        if (Safety.blocked(app.packageName)) return put(agent, RunResult(Outcome.Failed, sending))
-        if (_running.value != null || !service.beginAgentRun()) return put(agent, RunResult(Outcome.Busy, sending))
-        _running.value = agent
-        job = scope.launch {
-            val started = SystemClock.elapsedRealtime()
+        val service = CalmService.instance ?: return put(agent, RunResult(Outcome.NoAccess, sending))
+        val started = launch(service) {
+            mark(agent)
             try {
-                val result = runCatching { Run(service, app.packageName).go(sending) }.getOrElse {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    RunResult(Outcome.Failed, sending, note = it.javaClass.simpleName)
-                }
-                put(agent, result.copy(millis = SystemClock.elapsedRealtime() - started))
+                val result = drive(service, app, TEST_MESSAGE.takeIf { sending }, sameChat = false, "", "", Sending())
+                put(agent, result)
                 if (result.outcome != Outcome.Left) comeBack(service)
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 put(agent, RunResult(Outcome.Left, sending))
                 throw e
-            } finally {
-                service.endAgentRun()
-                _running.value = null
             }
         }
+        if (!started) put(agent, RunResult(Outcome.Busy, sending))
+    }
+
+    /** One thing at a time has the screen. False if something else already does. */
+    fun launch(service: CalmService, block: suspend () -> Unit): Boolean {
+        if (job?.isActive == true || !service.beginAgentRun()) return false
+        job = scope.launch {
+            try {
+                block()
+            } finally {
+                _running.value = null
+                service.endAgentRun()
+            }
+        }
+        return true
+    }
+
+    fun mark(agent: Agent) { _running.value = agent }
+
+    /** Types [message] into the agent's app and taps Send once. Call it from inside [launch]. */
+    suspend fun send(
+        service: CalmService, app: PortedApp, message: String, sameChat: Boolean, noteKey: String, anchor: String, sending: Sending,
+    ): RunResult = drive(service, app, message, sameChat, noteKey, anchor, sending)
+
+    private suspend fun drive(
+        service: CalmService, app: PortedApp, message: String?, sameChat: Boolean, noteKey: String, anchor: String, sending: Sending,
+    ): RunResult {
+        if (Safety.blocked(app.packageName)) return RunResult(Outcome.Failed, message != null)
+        val started = SystemClock.elapsedRealtime()
+        val result = runCatching { Run(service, app.packageName, message.orEmpty(), sending).go(message != null, sameChat, noteKey, anchor) }
+            .getOrElse {
+                if (it is CancellationException) throw it
+                // After Send was tapped, a crash here says nothing about whether the message went.
+                RunResult(if (sending.tapped) Outcome.Unconfirmed else Outcome.Failed, message != null, note = it.javaClass.simpleName)
+            }
+        return result.copy(millis = SystemClock.elapsedRealtime() - started)
     }
 
     fun cancel() { job?.cancel() }
@@ -110,19 +142,33 @@ object AgentRunner {
 
     private class Shot(val seen: List<Seen>, val nodes: List<AccessibilityNodeInfo>)
 
-    private class Run(private val service: AccessibilityService, private val pkg: String) {
+    private class Run(
+        private val service: AccessibilityService,
+        private val pkg: String,
+        private val message: String,
+        private val sent: Sending,
+    ) {
+        /** Apps may change spacing, so compare the start of the message with spacing evened out. */
+        private val mark = ComposeBox.even(message).take(80)
         private val density = service.resources.displayMetrics.density
 
-        suspend fun go(sending: Boolean): RunResult {
-            val launch = service.packageManager.getLaunchIntentForPackage(pkg)
-                ?: return RunResult(Outcome.DidNotOpen, sending)
-            service.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        suspend fun go(sending: Boolean, sameChat: Boolean, noteKey: String, anchor: String): RunResult {
+            // A notification opens the very chat it came from.
+            val pointed = sameChat && AgentWatch.open(service, noteKey)
+            if (!pointed) {
+                val launch = service.packageManager.getLaunchIntentForPackage(pkg)
+                    ?: return RunResult(Outcome.DidNotOpen, sending)
+                service.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
 
             var arrived = false
             var tappedNew = false
             var shot: Shot? = null
             var box: Seen? = null
             var signedOut = 0
+            // Without a notification to follow, the chat has to show what was sent before.
+            var rightChat = !sameChat || pointed
+            val known = ComposeBox.even(anchor).take(60)
             val until = SystemClock.elapsedRealtime() + OPEN_MS
             while (SystemClock.elapsedRealtime() < until) {
                 delay(STEP_MS)
@@ -136,17 +182,19 @@ object AgentRunner {
                 // Seen three times running, so a screen that is still loading isn't mistaken for a sign-in page.
                 signedOut = if (ComposeBox.signedOut(now.seen)) signedOut + 1 else 0
                 if (signedOut >= 3) return RunResult(Outcome.SignedOut, sending)
-                // A fresh chat, so the test line doesn't land in a real conversation.
-                val fresh = if (tappedNew) null else ComposeBox.newChat(now.seen)
+                if (!rightChat && known.isNotEmpty()) rightChat = now.seen.any { !it.editable && known in ComposeBox.even(it.text + " " + it.description) }
+                // A fresh chat, so the message doesn't land in a real conversation.
+                val fresh = if (tappedNew || sameChat) null else ComposeBox.newChat(now.seen)
                 if (sending && fresh != null) {
                     tappedNew = now.nodes[fresh.index].performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     if (tappedNew) { box = null; delay(1_000); continue }
                 }
                 val found = ComposeBox.box(now.seen)
-                if (found != null && box != null) { box = found; break }
+                if (found != null && box != null && (rightChat || SystemClock.elapsedRealtime() > until - OPEN_MS / 2)) { box = found; break }
                 box = found
             }
             if (!arrived) return RunResult(Outcome.DidNotOpen, sending)
+            if (!rightChat) return RunResult(Outcome.WrongChat, sending)
             val at = shot
             val target = box
             if (at == null || target == null) return RunResult(Outcome.NoBox, sending, newChat = tappedNew)
@@ -162,18 +210,19 @@ object AgentRunner {
             if (ComposeBox.draft(target).isNotEmpty()) return base.copy(outcome = Outcome.HasDraft)
             if (away()) return base.copy(outcome = Outcome.Left)
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (!setText(node, TEST_MESSAGE)) return base.copy(outcome = Outcome.WontType)
+            if (!setText(node, message)) return base.copy(outcome = Outcome.WontType)
 
             var typed = false
             repeat(12) {
                 delay(STEP_MS)
-                if (away()) return base.copy(outcome = Outcome.Left, note = "The test line may still be in the box")
+                if (away()) return base.copy(outcome = Outcome.Left, note = "The message may still be in the box")
                 val now = shoot() ?: return@repeat
                 val live = ComposeBox.box(now.seen) ?: return@repeat
-                if (TEST_MESSAGE !in live.text) return@repeat
+                if (mark !in ComposeBox.even(live.text)) return@repeat
                 typed = true
                 val send = ComposeBox.send(live, now.seen, density) ?: return@repeat
                 val named = base.copy(buttons = names(live, now))
+                sent.tapped = true
                 if (!now.nodes[send.index].performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     return named.copy(outcome = Outcome.Unconfirmed)
                 }
@@ -181,7 +230,7 @@ object AgentRunner {
             }
             val last = shoot()
             val live = last?.let { ComposeBox.box(it.seen) }
-            if (last != null && live != null && live.text.trim() == TEST_MESSAGE) setText(last.nodes[live.index], "")
+            if (last != null && live != null && ComposeBox.even(live.text) == ComposeBox.even(message)) setText(last.nodes[live.index], "")
             val names = if (last != null && live != null) names(live, last) else base.buttons
             return base.copy(outcome = if (typed) Outcome.NoSend else Outcome.WontType, buttons = names)
         }
@@ -192,7 +241,7 @@ object AgentRunner {
                 delay(STEP_MS)
                 val now = shoot() ?: return@repeat
                 val live = ComposeBox.box(now.seen) ?: return@repeat
-                if (TEST_MESSAGE !in live.text) return true
+                if (mark !in ComposeBox.even(live.text)) return true
             }
             return false
         }

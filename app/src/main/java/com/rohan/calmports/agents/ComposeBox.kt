@@ -35,6 +35,8 @@ object ComposeBox {
     )
     private val sendId = Regex("(^|[_\\-./:])(send|submit)([_\\-]?(button|btn|message|icon|prompt))?$", RegexOption.IGNORE_CASE)
 
+    fun even(s: String) = s.replace(Regex("\\s+"), " ").trim()
+
     /** What a person would call it: its own words, or those of the icon or text inside it. */
     fun label(node: Seen, all: List<Seen>): String {
         node.description.trim().takeIf { it.isNotEmpty() }?.let { return it }

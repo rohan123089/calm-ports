@@ -67,6 +67,8 @@ data class HomeUi(
     val weather: String? = null,
     /** Quiet status line shown above the bottom bar while hold-to-speak Memo listens or confirms sorting. */
     val memoStatus: String? = null,
+    /** A word to tap beside [memoStatus], such as Stop. */
+    val memoAction: String? = null,
 )
 
 interface HomeActions {
@@ -81,6 +83,9 @@ interface HomeActions {
     fun modes() {}
     fun setup() {}
     fun capture(voice: Boolean) {}
+    /** Tap Memo to type. Holding it records. */
+    fun memo() {}
+    fun memoAction() {}
     fun memoHoldStart() {}
     fun memoHoldEnd() {}
     fun newTodo() {}
@@ -174,14 +179,15 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                 ShortcutGrid(roomy = roomy, actions = actions)
                 Spacer(Modifier.weight(0.68f))
                 if (!ui.memoStatus.isNullOrBlank()) {
-                    Box(
+                    Row(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = Space.Side, vertical = 8.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(TileBg)
                             .border(1.dp, TileBorder, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                            .padding(horizontal = 14.dp, vertical = if (ui.memoAction == null) 9.dp else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             ui.memoStatus,
@@ -189,7 +195,9 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                             color = Calm.Text,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
+                        ui.memoAction?.let { Action(it, actions::memoAction, style = Type.Detail, align = Alignment.CenterEnd) }
                     }
                 }
             }
@@ -263,7 +271,7 @@ private fun ShortcutGrid(roomy: Boolean, actions: HomeActions) {
         Triple("Call", TileIcon.Call) { actions.call() },
         Triple("Message", TileIcon.Message) { actions.inbox() },
         Triple("Camera", TileIcon.Camera) { actions.camera() },
-        Triple("Memo", TileIcon.Memo) { actions.capture(true) },
+        Triple("Memo", TileIcon.Memo) { actions.memo() },
     )
     Column(
         Modifier.fillMaxWidth().padding(horizontal = Space.Side),
@@ -322,6 +330,8 @@ private fun ShortcutTile(
                     try {
                         while (true) {
                             val event = awaitPointerEvent()
+                            // While recording, moving your thumb must not open Apps or change page.
+                            event.changes.forEach { it.consume() }
                             if (event.changes.none { it.pressed }) break
                         }
                     } finally {

@@ -201,10 +201,11 @@ object CalendarApp {
     )
 
     /** Opens the calendar app's new-event screen, filled in as far as given. You pick the time and save it there. */
-    fun newEvent(ctx: Context, title: String = "", notes: String = ""): Boolean {
+    fun newEvent(ctx: Context, title: String = "", notes: String = "", startMs: Long = 0): Boolean {
         val intent = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
         if (title.isNotEmpty()) intent.putExtra(CalendarContract.Events.TITLE, title)
         if (notes.isNotEmpty()) intent.putExtra(CalendarContract.Events.DESCRIPTION, notes)
+        if (startMs > 0) intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
         return start(ctx, intent)
     }
 

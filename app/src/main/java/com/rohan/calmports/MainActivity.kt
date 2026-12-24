@@ -97,6 +97,29 @@ import com.rohan.calmports.setup.CalmOffContent
 import com.rohan.calmports.setup.DriveAccountsContent
 import com.rohan.calmports.setup.ESSENTIAL
 import com.rohan.calmports.setup.HiddenAppsContent
+import com.rohan.calmports.agents.Agent
+import com.rohan.calmports.agents.AgentActions
+import com.rohan.calmports.agents.AgentJob
+import com.rohan.calmports.agents.AgentRunner
+import com.rohan.calmports.agents.AgentWatch
+import com.rohan.calmports.agents.Agents
+import com.rohan.calmports.agents.AgentsUi
+import com.rohan.calmports.agents.JobLogic
+import com.rohan.calmports.agents.JobSender
+import com.rohan.calmports.agents.JobState
+import com.rohan.calmports.agents.JobStore
+import com.rohan.calmports.agents.Outcome
+import com.rohan.calmports.agents.Readiness
+import com.rohan.calmports.memo.MemoActions
+import com.rohan.calmports.memo.MemoAsk
+import com.rohan.calmports.memo.MemoContent
+import com.rohan.calmports.memo.MemoHold
+import com.rohan.calmports.memo.MemoParser
+import com.rohan.calmports.memo.MemoStage
+import com.rohan.calmports.memo.MemoState
+import com.rohan.calmports.memo.Part
+import com.rohan.calmports.memo.Place
+import com.rohan.calmports.memo.PlacePick
 import com.rohan.calmports.setup.HomeAppsContent
 import com.rohan.calmports.setup.InboxAppsContent
 import com.rohan.calmports.setup.SettingsContent
@@ -151,6 +174,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        JobStore.load(this)
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
@@ -602,181 +626,260 @@ class MainActivity : ComponentActivity() {
             if (fresh != null) weather = fresh
         }
 
-        // Hold-to-speak Memo: SpeechRecognizer inline on Home, auto-sorted by MemoRouter (Inbox fallback).
+        // Memo: hold to record, tap to type, check the pieces, then Go.
+        val memo = remember { MemoState() }
+        val hold = remember { MemoHold(this@MainActivity) }
+        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { hold.cancel() } }
+        val jobs by JobStore.jobs.collectAsState()
+        val agentNotes by AgentWatch.notes.collectAsState()
+        val screenAccess by CalmService.connected.collectAsState()
+        val readiness = remember(refresh, screenAccess, memo.open) { JobStore.readiness(this@MainActivity) }
+        val ready = readiness.filterValues { it == Readiness.Ready }.keys
         var memoStatus by remember { mutableStateOf<String?>(null) }
-        var memoClearTick by remember { mutableIntStateOf(0) }
-        var memoListening by remember { mutableStateOf(false) }
-        var memoRecognizer by remember { mutableStateOf<android.speech.SpeechRecognizer?>(null) }
-        LaunchedEffect(memoClearTick) {
-            if (memoClearTick > 0) {
-                delay(4_000)
-                if (!memoListening) memoStatus = null
-            }
-        }
-        androidx.compose.runtime.DisposableEffect(Unit) {
-            onDispose {
-                runCatching { memoRecognizer?.destroy() }
-                memoRecognizer = null
-            }
-        }
-        fun routeSpokenMemo(spoken: String) {
-            val todayStr = TodoFormat.today()
-            val dest = com.rohan.calmports.home.MemoRouter.route(spoken, todayStr)
-            if (dest == null) {
+        fun say(words: String) { memoStatus = words }
+        LaunchedEffect(memoStatus) {
+            if (memoStatus != null) {
+                delay(6_000)
                 memoStatus = null
-                return
-            }
-            if (dest is com.rohan.calmports.home.MemoDest.Assistant) {
-                memoStatus = if (AssistantHandoff.send(this@MainActivity, dest.command)) {
-                    dest.confirmation()
-                } else {
-                    "No Google app found to ask."
-                }
-                memoClearTick++
-                return
-            }
-            memoStatus = "Sorting\u2026"
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        when (dest) {
-                            is com.rohan.calmports.home.MemoDest.Todo -> vault.addTodoLineResult(dest.line())
-                            is com.rohan.calmports.home.MemoDest.Read ->
-                                if (vault.addToRead(dest.text)) SaveResult.Saved else SaveResult.IoError()
-                            is com.rohan.calmports.home.MemoDest.Inbox -> vault.addCaptureResult(
-                                text = dest.text,
-                                why = if (dest.needsSort) "voice memo (to sort)" else "",
-                                source = "calm-ports-voice",
-                            )
-                            is com.rohan.calmports.home.MemoDest.Assistant -> SaveResult.Saved
-                        }
-                    }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
-                }
-                memoStatus = when (res) {
-                    SaveResult.Saved -> when (dest) {
-                        is com.rohan.calmports.home.MemoDest.Todo ->
-                            "Added to-do: ${com.rohan.calmports.home.MemoRouter.shortPreview(dest.title)}" +
-                                listOf(TodoFormat.dayLabel(dest.due, todayStr), dest.at).filter { it.isNotEmpty() }.joinToString(" ").let {
-                                    if (it.isNotEmpty()) " \u00B7 $it" else ""
-                                }
-                        is com.rohan.calmports.home.MemoDest.Read ->
-                            "Added to To read: ${com.rohan.calmports.home.MemoRouter.shortPreview(dest.text)}"
-                        is com.rohan.calmports.home.MemoDest.Inbox ->
-                            if (dest.needsSort) "Inbox to sort: ${com.rohan.calmports.home.MemoRouter.shortPreview(dest.text)}"
-                            else "Saved note: ${com.rohan.calmports.home.MemoRouter.shortPreview(dest.text)}"
-                        is com.rohan.calmports.home.MemoDest.Assistant -> dest.confirmation()
-                    }
-                    SaveResult.NoVault -> "Choose your Kula folder in Setup."
-                    SaveResult.PermissionLost -> "Kula folder permission was lost."
-                    SaveResult.Conflict -> "Conflict saving to Kula. Try again."
-                    is SaveResult.IoError -> "Could not save to Kula."
-                }
-                if (res == SaveResult.Saved) refresh++
-                memoClearTick++
             }
         }
-        val memoFallbackLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            memoListening = false
-            val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!heard.isNullOrBlank()) routeSpokenMemo(heard)
-            else { memoStatus = null }
+        LaunchedEffect(goHome) { hold.cancel(); memo.close() }
+
+        // Sending takes over the screen, so it only starts while you are here, a few seconds after you ask.
+        val queued = jobs.filter { it.state == JobState.Queued }.map { it.id }
+        val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+        val here = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+        LaunchedEffect(queued, here, memo.open) {
+            if (queued.isEmpty() || !here || memo.open) return@LaunchedEffect
+            delay(5_000)
+            JobSender.start(applicationContext)
         }
-        val memoMicPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                memoStatus = "Hold Memo and speak"
-                memoClearTick++
-            } else {
-                memoStatus = "Mic permission denied."
-                memoClearTick++
-            }
+
+        fun fixAgent(agent: Agent) {
+            val place = Agents.onPhone(this)[agent]
+            val go = when (readiness[agent]) {
+                Readiness.Missing -> agent.packageName?.let { Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$it")) }
+                    ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=${agent.label}&c=apps"))
+                Readiness.NoAccess -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                else -> place?.let { packageManager.getLaunchIntentForPackage(it.packageName) }
+            } ?: return
+            if (readiness[agent] == Readiness.SignedOut) JobStore.signedOut(this, agent, false)
+            if (runCatching { startActivity(go) }.isFailure) say("Couldn't open that.")
         }
-        fun startMemoHold() {
-            val micOk = androidx.core.content.ContextCompat.checkSelfPermission(
-                this@MainActivity, android.Manifest.permission.RECORD_AUDIO,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!micOk) {
-                runCatching { memoMicPermission.launch(android.Manifest.permission.RECORD_AUDIO) }
-                return
+
+        fun saveTo(place: Place, text: String, unsure: Boolean): SaveResult = runCatching {
+            when (place) {
+                Place.Todo -> vault.addTodoLineResult(MemoParser.todo(text, TodoFormat.today()).line())
+                Place.Read -> vault.addToReadResult(MemoParser.message(text))
+                else -> vault.addCaptureResult(text, why = if (unsure) "memo (to sort)" else "", source = "calm-ports-memo")
             }
-            if (!runCatching { android.speech.SpeechRecognizer.isRecognitionAvailable(this@MainActivity) }.getOrDefault(false)) {
-                val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak memo")
-                if (runCatching { memoFallbackLauncher.launch(i) }.isFailure) {
-                    memoStatus = "No speech recogniser on this phone."
-                    memoClearTick++
-                }
-                return
-            }
-            runCatching { memoRecognizer?.destroy() }
-            val sr = runCatching { android.speech.SpeechRecognizer.createSpeechRecognizer(this@MainActivity) }.getOrNull()
-            if (sr == null) {
-                memoStatus = "Could not start voice memo."
-                memoClearTick++
-                return
-            }
-            memoRecognizer = sr
-            memoListening = true
-            memoStatus = "Listening\u2026 release to sort"
-            sr.setRecognitionListener(object : android.speech.RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { memoListening = false }
-                override fun onError(error: Int) {
-                    memoListening = false
-                    runCatching { sr.destroy() }
-                    if (memoRecognizer === sr) memoRecognizer = null
-                    memoStatus = if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                        "Didn't catch that."
-                    } else {
-                        "Voice error ($error)."
-                    }
-                    memoClearTick++
-                }
-                override fun onResults(results: Bundle?) {
-                    memoListening = false
-                    runCatching { sr.destroy() }
-                    if (memoRecognizer === sr) memoRecognizer = null
-                    val heard = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!heard.isNullOrBlank()) routeSpokenMemo(heard)
-                    else {
-                        memoStatus = "Didn't catch that."
-                        memoClearTick++
-                    }
-                }
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val partial = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!partial.isNullOrBlank() && memoListening) {
-                        memoStatus = com.rohan.calmports.home.MemoRouter.shortPreview(partial)
-                    }
-                }
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            runCatching { sr.startListening(intent) }.onFailure {
-                memoListening = false
-                runCatching { sr.destroy() }
-                memoRecognizer = null
-                memoStatus = "Could not listen."
-                memoClearTick++
-            }
+        }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+
+        fun openEvent(text: String): Boolean {
+            val t = MemoParser.todo(text, TodoFormat.today())
+            val start = runCatching {
+                LocalDate.parse(t.due).atTime(java.time.LocalTime.parse(t.at.ifEmpty { "12:00" })).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrDefault(0)
+            return CalendarApp.newEvent(this, t.title, startMs = start)
         }
-        fun endMemoHold() {
-            if (memoListening) {
-                memoListening = false
-                memoStatus = "Sorting\u2026"
-                runCatching { memoRecognizer?.stopListening() }
+
+        /** Saves what can be saved here and queues the rest. Anything that fails is kept in the Inbox with its words. */
+        fun sendOff(all: List<Part>) {
+            var parts = all
+            while (true) { val blank = parts.indexOfFirst { it.text.isBlank() }; if (blank < 0) break; parts = MemoParser.without(parts, blank) }
+            hold.cancel()
+            memo.close()
+            JobStore.saveDraft(this, "")
+            if (parts.isEmpty()) return
+            val now = System.currentTimeMillis()
+            val why = { a: Agent -> (readiness[a] ?: Readiness.Missing).words + "." }
+            val made = JobLogic.fromParts(parts, ready, why, JobStore.newId(), now)
+            val follow = parts.filter { it.chat != null }.associateBy { it.chat }
+            JobStore.update { old ->
+                made + old.map { j ->
+                    val p = follow[j.id] ?: return@map j
+                    j.copy(
+                        message = MemoParser.message(p.text), follow = true,
+                        state = if (j.place.agent in ready) JobState.Queued else JobState.Stuck,
+                        info = if (j.place.agent in ready) "" else j.place.agent?.let(why).orEmpty(),
+                    )
+                }
+            }
+            val events = parts.filter { it.place == Place.Calendar }
+            if (events.size == 1 && parts.size == 1 && openEvent(events[0].text)) return
+            events.forEach { p ->
+                val t = MemoParser.todo(p.text, TodoFormat.today())
+                JobStore.update { listOf(AgentJob(JobStore.newId(), Place.Calendar, t.title, p.text, JobState.Yours, createdAt = now)) + it }
+            }
+            lifecycleScope.launch {
+                var saved = 0
+                var kept = 0
+                parts.filter { it.place in setOf(Place.Todo, Place.Read, Place.Kula) }.forEach { p ->
+                    val r = withContext(Dispatchers.IO) { saveTo(p.place, p.text, p.unsure) }
+                    if (r == SaveResult.Saved) saved++ else {
+                        kept++
+                        JobStore.update { listOf(AgentJob(JobStore.newId(), p.place, MemoParser.title(p.text), p.text, JobState.Stuck, info = saveNotice(r, saved = ""), createdAt = now)) + it }
+                    }
+                }
+                val sending = made.count { it.state == JobState.Queued } + follow.size
+                val waiting = made.count { it.state == JobState.Stuck } + kept + events.size
+                say(
+                    listOfNotNull(
+                        if (saved > 0) "Saved $saved" else null,
+                        if (sending > 0) "sending $sending" else null,
+                        if (waiting > 0) "$waiting in your Inbox" else null,
+                    ).joinToString(", ").replaceFirstChar { it.uppercase() },
+                )
+                refresh++
             }
         }
 
+        fun review(text: String) {
+            val parts = MemoParser.parse(text, ready, TodoFormat.today(), jobs)
+            if (parts.isEmpty()) memo.close() else memo.check(parts)
+        }
+
+        fun heard(text: String, problem: String) {
+            if (text.isEmpty()) {
+                memo.close()
+                say(problem)
+                return
+            }
+            val google = com.rohan.calmports.home.MemoRouter.route(text, TodoFormat.today()) as? com.rohan.calmports.home.MemoDest.Assistant
+            if (google != null) {
+                memo.close()
+                say(if (AssistantHandoff.send(this, google.command)) google.confirmation() else "No Google app found to ask.")
+                return
+            }
+            JobStore.saveDraft(this, text)
+            review(text)
+        }
+
+        val memoFallback = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!text.isNullOrBlank()) heard(text, "")
+        }
+        val memoMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            say(if (granted) "Hold Memo and speak" else "Allow the microphone to record, or tap Memo to type.")
+        }
+        /** False if it can't listen right now, after asking for whatever is missing. */
+        fun canListen(): Boolean {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                runCatching { memoMic.launch(android.Manifest.permission.RECORD_AUDIO) }
+                return false
+            }
+            if (runCatching { android.speech.SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)) return true
+            val ask = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            if (runCatching { memoFallback.launch(ask) }.isFailure) say("This phone can't listen. Tap Memo to type.")
+            return false
+        }
+
+        fun typedParts() = MemoParser.parse(memo.text, ready, TodoFormat.today(), jobs)
+        val memoActions = object : MemoActions {
+            override fun typed(text: String) { if (memo.ask == null) JobStore.saveDraft(this@MainActivity, text) }
+            override fun discard() {
+                hold.cancel()
+                if (memo.ask == null) JobStore.saveDraft(this@MainActivity, "")
+                memo.close()
+            }
+            override fun next() {
+                val text = memo.text.trim()
+                val ask = memo.ask
+                val to = memo.to
+                if (text.isEmpty()) return
+                if (ask != null) {
+                    memo.close()
+                    ask.onSend(text)
+                } else if (to != null) {
+                    sendOff(listOf(Part(text, to, named = true)))
+                } else {
+                    val parts = typedParts()
+                    if (MemoParser.sure(parts, ready)) sendOff(parts) else memo.check(parts)
+                }
+            }
+            override fun go() = sendOff(memo.parts)
+            override fun fix(agent: Agent) = fixAgent(agent)
+            override fun holdStart() {
+                if (!canListen()) return
+                hold.start { text, problem ->
+                    val changed = MemoParser.switch(text, memo.parts, ready)
+                    if (changed != null) memo.parts = changed
+                    memo.tip = if (changed != null) "Changed." else problem.ifEmpty { "Try \u201Cgive the second one to Claude\u201D." }
+                }
+            }
+            override fun holdEnd() = hold.release()
+        }
+
+        fun requeue(job: AgentJob, change: (AgentJob) -> AgentJob = { it }) =
+            JobStore.edit(job.id) { change(it).copy(state = JobState.Queued, info = "") }
+        val agentActions = object : AgentActions {
+            override fun open(job: AgentJob) {
+                if (AgentWatch.open(this@MainActivity, job.noteKey)) return
+                val app = job.place.agent?.let { Agents.onPhone(this@MainActivity)[it] } ?: return
+                packageManager.getLaunchIntentForPackage(app.packageName)?.let { runCatching { startActivity(it) } }
+            }
+            override fun reply(job: AgentJob) = memo.ask(
+                MemoAsk("Reply to ${job.place.label}", "About ${job.title}") { text ->
+                    // Some notifications can be answered without opening the app at all.
+                    if (AgentWatch.canReply(job.noteKey) && AgentWatch.reply(job.noteKey, text)) {
+                        JobStore.edit(job.id) { it.copy(state = JobState.Sent, message = text, anchor = text, sentAt = System.currentTimeMillis(), info = "") }
+                    } else {
+                        requeue(job) { it.copy(message = text, follow = true) }
+                    }
+                },
+            )
+            override fun done(job: AgentJob) = JobStore.update { JobLogic.finish(it, job.id) }
+            override fun send(job: AgentJob) {
+                when (job.place) {
+                    Place.Calendar -> if (openEvent(job.message)) done(job) else say("No calendar app found.")
+                    Place.Todo, Place.Read, Place.Kula -> lifecycleScope.launch {
+                        val r = withContext(Dispatchers.IO) { saveTo(job.place, job.message, false) }
+                        if (r == SaveResult.Saved) done(job) else JobStore.edit(job.id) { it.copy(info = saveNotice(r, saved = "")) }
+                    }
+                    // A chat that couldn't be found again starts over as a new one.
+                    else -> requeue(job) { if (it.info.startsWith(Outcome.WrongChat.words)) it.copy(follow = false) else it }
+                }
+            }
+            override fun move(job: AgentJob) {
+                memo.pick = PlacePick(title = "Switch to", not = job.place.agent) { to, _ ->
+                    val change = { it: AgentJob -> it.copy(place = to, follow = false, anchor = "", noteKey = "", info = "") }
+                    // One that is still waiting for another job keeps waiting.
+                    if (job.state == JobState.Waiting) JobStore.edit(job.id, change) else requeue(job, change)
+                }
+            }
+            override fun passOn(job: AgentJob) {
+                memo.pick = PlacePick(title = "Pass on to", not = job.place.agent) { to, _ ->
+                    memo.ask(
+                        MemoAsk("What should ${to.label} do?", "Say what to do, and paste ${job.place.label}'s answer here") { text ->
+                            val id = JobStore.newId()
+                            JobStore.update { listOf(AgentJob(id, to, MemoParser.title(text), text, JobState.Queued, createdAt = id)) + it }
+                        },
+                    )
+                }
+            }
+            override fun wasSent(job: AgentJob) = JobStore.edit(job.id) { it.copy(state = JobState.Sent, info = "") }
+            override fun drop(job: AgentJob) = JobStore.update { JobLogic.drop(it, job.id) }
+            override fun stop() {
+                AgentRunner.cancel()
+                JobSender.hold("Stopped before it was sent.")
+            }
+            override fun fix(agent: Agent) = fixAgent(agent)
+            override fun clearDone() = JobStore.update { all -> all.filter { it.state != JobState.Done } }
+        }
+        val listening = remember(refresh) { packageName in androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(this) }
+        val agentsUi = AgentsUi(
+            jobs = jobs,
+            readiness = readiness,
+            said = remember(jobs, agentNotes) { jobs.filter { it.noteKey.isNotEmpty() }.associate { it.id to AgentWatch.words(it.noteKey) } },
+            notifications = listening,
+        )
+
         HorizontalPager(state = pager) { page ->
             when (page) {
-                INBOX -> InboxScreen(refresh, onToRead = { push(Page.ToRead) }) { item -> openFromInbox(item, byPackage) }
+                INBOX -> InboxScreen(refresh, onToRead = { push(Page.ToRead) }, agentsUi, agentActions) { item -> openFromInbox(item, byPackage) }
                 CALENDAR -> CalendarPage(vault, now.toLocalDate(), data)
                 else -> {
                     val conversations by MessageInbox.list.collectAsState()
@@ -789,7 +892,7 @@ class MainActivity : ComponentActivity() {
                     val (sorting, cleared) = remember(refresh, pager.settledPage) { inboxPrefs.sorting() to inboxPrefs.clearedCalls() }
                     val waiting = InboxLogic.waiting(
                         InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = cleared), sorting, nowMs,
-                    )
+                    ) + JobLogic.waitingForYou(jobs)
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
                     val weatherText = com.rohan.calmports.home.WeatherFormat.homeLabel(
                         weather, weatherGranted, weatherLoading, com.rohan.calmports.home.WeatherReader.problem,
@@ -804,7 +907,8 @@ class MainActivity : ComponentActivity() {
                             unread = unread,
                             needsSetup = !done.containsAll(ESSENTIAL),
                             weather = weatherText,
-                            memoStatus = memoStatus,
+                            memoStatus = if (queued.isNotEmpty()) (if (queued.size == 1) "Sending 1 job in a moment" else "Sending ${queued.size} jobs in a moment") else memoStatus,
+                            memoAction = if (queued.isNotEmpty()) "Stop" else null,
                         ),
                         object : HomeActions {
                             override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
@@ -842,8 +946,14 @@ class MainActivity : ComponentActivity() {
                                     startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_VOICE, voice))
                                 }
                             }
-                            override fun memoHoldStart() = startMemoHold()
-                            override fun memoHoldEnd() = endMemoHold()
+                            override fun memo() = memo.type(JobStore.draft(this@MainActivity))
+                            override fun memoAction() = agentActions.stop()
+                            override fun memoHoldStart() {
+                                if (!canListen()) return
+                                memo.stage = MemoStage.Recording
+                                hold.start(::heard)
+                            }
+                            override fun memoHoldEnd() = hold.release()
                             override fun newTodo() {
                                 runCatching {
                                     startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_MODE, CaptureActivity.MODE_TODO))
@@ -869,6 +979,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        MemoContent(
+            memo, hold.words, hold.level, hold.active, readiness, jobs,
+            nextLabel = if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready)) "Send" else "Next",
+            memoActions,
+        )
     }
 
     @Composable

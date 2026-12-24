@@ -42,6 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import com.rohan.calmports.agents.AgentActions
+import com.rohan.calmports.agents.AgentsUi
+import com.rohan.calmports.agents.JobLogic
+import com.rohan.calmports.agents.agentJobs
 import com.rohan.calmports.calendar.CalendarApp
 import com.rohan.calmports.notify.MessageInbox
 import com.rohan.calmports.notify.MessageListener
@@ -86,6 +90,10 @@ data class InboxUi(
     val needsAccess: Boolean = false,
     val appLabels: Map<String, String> = emptyMap(),
     val now: Long = System.currentTimeMillis(),
+    val agents: AgentsUi = AgentsUi(),
+    /** The Agents filter is on. */
+    val showAgents: Boolean = false,
+    val expandedJob: Long? = null,
 )
 
 interface InboxActions {
@@ -106,6 +114,8 @@ interface InboxActions {
     fun addToCalendar(thread: InboxThread) {}
     fun toRead() {}
     fun allowAccess() {}
+    fun showAgents(on: Boolean) {}
+    fun expandJob(id: Long?) {}
 }
 
 /**
@@ -113,7 +123,7 @@ interface InboxActions {
  * [tick] changes whenever the app comes back to the front.
  */
 @Composable
-fun InboxScreen(tick: Int, onToRead: () -> Unit, onOpen: (InboxItem) -> Unit) {
+fun InboxScreen(tick: Int, onToRead: () -> Unit, agents: AgentsUi, agentActions: AgentActions, onOpen: (InboxItem) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { InboxPrefs(context) }
     val vault = remember { Vault(context.applicationContext) }
@@ -125,6 +135,8 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, onOpen: (InboxItem) -> Unit) {
     var cleared by remember { mutableStateOf(prefs.clearedCalls()) }
     var group by rememberSaveable { mutableStateOf(Group.All) }
     var expanded by remember { mutableStateOf<String?>(null) }
+    var showAgents by rememberSaveable { mutableStateOf(false) }
+    var expandedJob by remember { mutableStateOf<Long?>(null) }
     var unfolded by remember { mutableStateOf(emptySet<Section>()) }
     var notice by remember { mutableStateOf("") }
     var calls by remember { mutableStateOf<List<InboxItem>>(emptyList()) }
@@ -156,13 +168,18 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, onOpen: (InboxItem) -> Unit) {
         needsAccess = remember(tick) { context.packageName !in NotificationManagerCompat.getEnabledListenerPackages(context) },
         appLabels = all.map { it.packageName }.distinct().associateWith { appLabel(context, it) },
         now = now,
+        agents = agents.copy(now = now),
+        showAgents = showAgents,
+        expandedJob = expandedJob,
     )
 
     fun saveFlags(v: List<InboxItem>) { flagged = v; prefs.saveFlagged(v) }
     fun unflag(thread: InboxThread) = saveFlags(flagged.filter { f -> thread.items.none { it.key == f.key } })
 
     InboxContent(ui, object : InboxActions {
-        override fun group(g: Group) { group = g }
+        override fun group(g: Group) { group = g; showAgents = false }
+        override fun showAgents(on: Boolean) { showAgents = on; notice = "" }
+        override fun expandJob(id: Long?) { expandedJob = id }
         override fun expand(id: String?) { expanded = id; notice = "" }
         override fun unfold(section: Section) { unfolded = if (section in unfolded) unfolded - section else unfolded + section }
         override fun flag(thread: InboxThread) {
@@ -225,7 +242,7 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, onOpen: (InboxItem) -> Unit) {
         override fun allowAccess() {
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
-    })
+    }, agentActions)
 }
 
 private fun appLabel(context: Context, packageName: String): String = runCatching {
@@ -252,22 +269,23 @@ fun timeLabel(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): Strin
     return then.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
 }
 
-private val CardBg = Color(0xFF0E0E0E)
+internal val CardBg = Color(0xFF0E0E0E)
 private val ButtonBg = Color(0xFF171717)
-private val BorderSubtle = Color(0xFF2B2B2B)
+internal val BorderSubtle = Color(0xFF2B2B2B)
 private val MessageBody = Type.Detail.copy(fontSize = 16.sp, lineHeight = 22.sp, color = Calm.Text)
 
 @Composable
-fun InboxContent(ui: InboxUi, actions: InboxActions) {
+fun InboxContent(ui: InboxUi, actions: InboxActions, agentActions: AgentActions = object : AgentActions {}) {
     val sections = ui.threads.groupBy { it.section }
+    val waitingJobs = JobLogic.waitingForYou(ui.agents.jobs)
     Screen {
         Header("Inbox") { Action("To read", actions::toRead, color = Calm.Quiet) }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Group.values().forEach { g ->
-                val selected = g == ui.group
+                val selected = g == ui.group && !ui.showAgents
                 PillButton(
                     label = g.name,
                     style = if (selected) BtnStyle.Secondary else BtnStyle.Ghost,
@@ -276,6 +294,13 @@ fun InboxContent(ui: InboxUi, actions: InboxActions) {
                     onClick = { actions.group(g) },
                 )
             }
+            PillButton(
+                label = if (waitingJobs > 0) "Agents $waitingJobs" else "Agents",
+                style = if (ui.showAgents) BtnStyle.Secondary else BtnStyle.Ghost,
+                selected = ui.showAgents,
+                compact = true,
+                onClick = { actions.showAgents(true) },
+            )
         }
         Spacer(Modifier.height(6.dp))
         Rule()
@@ -283,6 +308,14 @@ fun InboxContent(ui: InboxUi, actions: InboxActions) {
         LazyColumn(Modifier.fillMaxSize()) {
             if (ui.needsAccess) item(key = "access") {
                 ListRow("Allow notification access", detail = "Needed to list messages and mail", onClick = actions::allowAccess)
+            }
+            if (ui.showAgents) {
+                agentJobs(ui.agents, ui.expandedJob, actions::expandJob, agentActions)
+                return@LazyColumn
+            }
+            if (waitingJobs > 0 && ui.group == Group.All) item(key = "agents-need-you") {
+                ListRow(if (waitingJobs == 1) "1 agent job needs you" else "$waitingJobs agent jobs need you", trailing = "Show", onClick = { actions.showAgents(true) })
+                Rule()
             }
             if (ui.voicemail) item(key = "voicemail") { Note("You have a voicemail.") }
             if (ui.threads.isEmpty() && !ui.needsAccess) item(key = "empty") { ListRow("Nothing waiting.", color = Calm.Quiet) }
@@ -316,10 +349,10 @@ fun InboxContent(ui: InboxUi, actions: InboxActions) {
     }
 }
 
-private enum class BtnStyle { Primary, Secondary, Ghost, Chip }
+internal enum class BtnStyle { Primary, Secondary, Ghost, Chip }
 
 @Composable
-private fun PillButton(
+internal fun PillButton(
     label: String,
     style: BtnStyle,
     onClick: () -> Unit,
