@@ -36,92 +36,151 @@ import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.SectionLabel
 import com.rohan.calmports.ui.Space
 
+/** What the Settings page shows. A null count is not known yet, so nothing is shown for it. */
+data class SettingsUi(
+    val setup: SetupSummary = SetupSummary("Permissions and home screen"),
+    val calmCount: Int? = null,
+    val pinnedCount: Int? = null,
+    val hiddenCount: Int? = null,
+    val inboxCount: Int? = null,
+    val mode: String? = null,
+    val kulaConnected: Boolean = false,
+    val driveCount: Int = 0,
+)
+
+interface SettingsActions {
+    fun back() {}
+    fun setup() {}
+    fun calmApps() {}
+    fun pinnedApps() {}
+    fun hiddenApps() {}
+    fun inboxApps() {}
+    fun modes() {}
+    fun disconnectKula() {}
+    fun drives() {}
+    fun aiApps() {}
+    fun gestures() {}
+}
+
+data class SetupSummary(val detail: String, val trailing: String? = null)
+
+/** Setup in one line: what is broken first, then what is still off, then nothing to do. */
+fun setupSummary(done: Set<Step>, trouble: Set<Step>): SetupSummary {
+    val missing = Step.values().filter { it in ESSENTIAL && it !in done }
+    return when {
+        trouble.isNotEmpty() -> SetupSummary("Not working: " + Step.values().filter { it in trouble }.joinToString { it.short }, "Check")
+        missing.isNotEmpty() -> SetupSummary("Still off: " + missing.joinToString { it.short }, "Check")
+        else -> SetupSummary("Permissions and home screen", "On")
+    }
+}
+
+private val Step.short get() = title.removeSuffix(" (optional)")
+
+private fun count(n: Int?) = when (n) {
+    null -> null
+    0 -> "None"
+    else -> "$n"
+}
+
+/** Grouped by what you came to change. Each row says how it is set now, on the right. */
 @Composable
-fun SettingsContent(
-    swipeOn: Boolean,
-    accessibilityOn: Boolean,
-    onBack: () -> Unit,
-    onSetup: () -> Unit,
-    onHomeApps: () -> Unit,
-    onInboxApps: () -> Unit,
-    onModes: () -> Unit,
-    onCalmApps: () -> Unit,
-    onSwipe: () -> Unit,
-    pixelHomeOn: Boolean = false,
-    defaultIsCalm: Boolean = false,
-    onPixelHome: () -> Unit = {},
-    overlaySearchOn: Boolean = false,
-    widgetBound: Boolean = false,
-    onOverlaySearch: () -> Unit = {},
-    onBindWidget: () -> Unit = {},
-    kulaConnected: Boolean = false,
-    onDisconnectKula: () -> Unit = {},
-    driveCount: Int = 0,
-    onDriveAccounts: () -> Unit = {},
-    hiddenCount: Int = 0,
-    onHiddenApps: () -> Unit = {},
-    onAgentTest: () -> Unit = {},
-) {
+fun SettingsContent(ui: SettingsUi, actions: SettingsActions) {
+    var kulaOpen by remember { mutableStateOf(false) }
     Screen {
-        Header("Settings", onBack = onBack)
+        Header("Settings", onBack = actions::back)
         Rule()
         LazyColumn(Modifier.fillMaxSize()) {
+            item { ListRow("Setup", detail = ui.setup.detail, trailing = ui.setup.trailing, onClick = actions::setup) }
             item {
-                ListRow("Setup", detail = "Permissions and home screen", onClick = onSetup)
-                ListRow("Calm apps", detail = "Which apps open as plain text", onClick = onCalmApps)
-                ListRow("Pinned apps", detail = "Top of app drawer", onClick = onHomeApps)
+                SectionLabel("Apps")
+                ListRow("Calm apps", trailing = count(ui.calmCount), onClick = actions::calmApps)
+                ListRow("Pinned apps", trailing = count(ui.pinnedCount), onClick = actions::pinnedApps)
+                ListRow("Hidden apps", trailing = count(ui.hiddenCount), onClick = actions::hiddenApps)
+            }
+            item {
+                SectionLabel("Every day")
+                ListRow("Inbox apps", trailing = count(ui.inboxCount), onClick = actions::inboxApps)
+                ListRow("Modes", trailing = ui.mode ?: "No mode now", onClick = actions::modes)
+            }
+            item {
+                SectionLabel("Connected")
                 ListRow(
-                    "Hidden apps",
-                    detail = if (hiddenCount == 0) "None hidden" else "$hiddenCount hidden from drawer",
-                    onClick = onHiddenApps,
+                    "Kula folder",
+                    trailing = if (ui.kulaConnected) "On" else "Off",
+                    onClick = { if (ui.kulaConnected) kulaOpen = !kulaOpen else actions.setup() },
                 )
-                ListRow("Inbox apps", detail = "Whose notifications are listed", onClick = onInboxApps)
-                ListRow(
-                    "Google Drives",
-                    detail = when (driveCount) {
-                        0 -> "Local sync or optional OAuth"
-                        1 -> "1 drive added"
-                        else -> "$driveCount drives added"
-                    },
-                    onClick = onDriveAccounts,
-                )
-                ListRow("Agent test", detail = "What works with your AI apps", onClick = onAgentTest)
-                ListRow("Modes", detail = "Pauses, limits, grayscale", onClick = onModes)
-                if (kulaConnected) {
-                    ListRow("Disconnect Kula folder", detail = "Choose another in Setup", onClick = onDisconnectKula)
+                // Behind a second tap, so a stray one can't cut Kula off.
+                if (kulaOpen && ui.kulaConnected) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                        Action("Change in Setup", actions::setup, color = Calm.Quiet)
+                        Action("Disconnect", { kulaOpen = false; actions.disconnectKula() }, color = Calm.Quiet)
+                    }
                 }
+                ListRow("Google Drives", trailing = count(ui.driveCount), onClick = actions::drives)
+                ListRow("AI apps", trailing = "Test", onClick = actions::aiApps)
+            }
+            item {
+                SectionLabel("Phone")
+                ListRow("Swipes and search", detail = "Pixel gestures, swipe up, Google search", onClick = actions::gestures)
+            }
+        }
+    }
+}
+
+/** How Calm ports sits over the Pixel home screen and Google search. */
+@Composable
+fun GesturesContent(
+    accessibilityOn: Boolean,
+    swipeOn: Boolean,
+    pixelHomeOn: Boolean,
+    defaultIsCalm: Boolean,
+    overlaySearchOn: Boolean,
+    widgetBound: Boolean,
+    onBack: () -> Unit,
+    onSetup: () -> Unit,
+    onSwipe: () -> Unit,
+    onPixelHome: () -> Unit,
+    onOverlaySearch: () -> Unit,
+    onBindWidget: () -> Unit,
+) {
+    Screen {
+        Header("Swipes and search", onBack = onBack)
+        Rule()
+        LazyColumn(Modifier.fillMaxSize()) {
+            if (!accessibilityOn) {
+                item { ListRow("Turn on Accessibility", detail = "The three switches below need it", trailing = "Setup", onClick = onSetup) }
+            }
+            item {
+                SectionLabel("Home screen")
                 CheckRow(
-                    "Keep Pixel gestures (window-in-window)",
+                    "Keep Pixel gestures",
                     pixelHomeOn,
                     onPixelHome,
                     enabled = accessibilityOn,
-                    detail = when {
-                        !accessibilityOn -> "Needs Accessibility switched on"
-                        defaultIsCalm -> "Turn on to switch Home back to Pixel Launcher"
-                        else -> "Pixel handles swipes & PiP; Calm ports opens on its home screen"
-                    },
+                    detail = if (defaultIsCalm) "Turn on to switch Home back to Pixel Launcher"
+                    else "Pixel handles swipes and picture-in-picture. Calm ports opens on its home screen",
                 )
                 CheckRow(
-                    "Swipe up on the Pixel home screen opens search",
+                    "Swipe up for calm search",
                     swipeOn,
                     onSwipe,
                     enabled = accessibilityOn,
-                    detail = if (accessibilityOn) "Opens calm search instead of the Pixel drawer" else "Needs Accessibility switched on",
+                    detail = "On the Pixel home screen, instead of its app drawer",
                 )
+            }
+            item {
+                SectionLabel("Google search")
                 CheckRow(
-                    "Overlay Google / Pixel search",
+                    "Calm look over Google search",
                     overlaySearchOn,
                     onOverlaySearch,
                     enabled = accessibilityOn,
-                    detail = when {
-                        !accessibilityOn -> "Needs Accessibility switched on"
-                        widgetBound -> "Calm look when handing off to Google app & Pixel drawer"
-                        else -> "Calm look over Google app search & Pixel drawer"
-                    },
+                    detail = "Covers the Google app's search and the Pixel drawer",
                 )
                 ListRow(
                     "Google Search widget",
-                    detail = if (widgetBound) "Bound \u00B7 tap to re-bind" else "Not bound \u00B7 optional, for Google widget entry",
+                    detail = if (widgetBound) "Tap to connect it again" else "Optional. Opens Google through its widget",
+                    trailing = if (widgetBound) "On" else "Off",
                     onClick = onBindWidget,
                 )
             }

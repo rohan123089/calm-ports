@@ -122,7 +122,10 @@ import com.rohan.calmports.memo.Place
 import com.rohan.calmports.memo.PlacePick
 import com.rohan.calmports.setup.HomeAppsContent
 import com.rohan.calmports.setup.InboxAppsContent
+import com.rohan.calmports.setup.GesturesContent
+import com.rohan.calmports.setup.SettingsActions
 import com.rohan.calmports.setup.SettingsContent
+import com.rohan.calmports.setup.SettingsUi
 import com.rohan.calmports.setup.SetupScreen
 import com.rohan.calmports.setup.doneSteps
 import com.rohan.calmports.ui.CalmTheme
@@ -139,7 +142,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, Gestures }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -367,11 +370,49 @@ class MainActivity : ComponentActivity() {
             Page.Setup -> SetupScreen(refresh, changed = { refresh++ }, onDone = ::pop)
             Page.Settings -> {
                 val connected by CalmService.connected.collectAsState()
+                val hears by MessageListener.connected.collectAsState()
+                val setup = remember(refresh, connected, hears) {
+                    com.rohan.calmports.setup.setupSummary(com.rohan.calmports.setup.doneSteps(this), com.rohan.calmports.setup.stepTrouble(this).keys)
+                }
+                // Looked at again every few seconds, so the name changes when a window starts or ends.
+                var mode by remember(refresh) { mutableStateOf(ModeEngine.currentMode(this)?.name) }
+                LaunchedEffect(refresh) { while (true) { delay(5_000); mode = ModeEngine.currentMode(this@MainActivity)?.name } }
+                val inboxApps = remember(refresh) { InboxPrefs(this).sources() }
+                // Only apps still on the phone are counted, the same ones each page lists.
+                fun known(packages: Collection<String>) = if (apps.isEmpty()) null else packages.count { it in byPackage }
+                SettingsContent(
+                    SettingsUi(
+                        setup = setup,
+                        calmCount = known(calm.filter { !Safety.blocked(it) }),
+                        pinnedCount = known(favorites),
+                        hiddenCount = known(hidden),
+                        inboxCount = known(inboxApps),
+                        mode = mode,
+                        kulaConnected = remember(refresh) { vault.hasVault() },
+                        driveCount = remember(refresh) {
+                            com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
+                        },
+                    ),
+                    object : SettingsActions {
+                        override fun back() = pop()
+                        override fun setup() = push(Page.Setup)
+                        override fun calmApps() = push(Page.CalmApps)
+                        override fun pinnedApps() = push(Page.HomeApps)
+                        override fun hiddenApps() = push(Page.HiddenApps)
+                        override fun inboxApps() = push(Page.InboxApps)
+                        override fun modes() = push(Page.Modes)
+                        override fun disconnectKula() { vault.disconnect(); refresh++ }
+                        override fun drives() = push(Page.DriveAccounts)
+                        override fun aiApps() = startActivity(Intent(this@MainActivity, com.rohan.calmports.agents.AgentTestActivity::class.java))
+                        override fun gestures() = push(Page.Gestures)
+                    },
+                )
+            }
+            Page.Gestures -> {
+                val connected by CalmService.connected.collectAsState()
                 val swipe = remember(refresh) { CalmService.swipeEnabled(this) }
                 val pixelHome = remember(refresh) { CalmService.pixelHomeEnabled(this) }
                 val overlaySearch = remember(refresh) { CalmService.overlaySearchEnabled(this) }
-                val widgetBound = remember(refresh) { SearchWidgetHost.isBound(this) }
-                val defaultIsCalm = remember(refresh) { HomeMode.isDefault(this) }
                 val bindWidget = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                     val id = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)
                         ?: pendingWidgetId
@@ -384,26 +425,22 @@ class MainActivity : ComponentActivity() {
                     pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
                     refresh++
                 }
-                SettingsContent(
-                    swipeOn = swipe,
+                GesturesContent(
                     accessibilityOn = connected,
+                    swipeOn = swipe,
+                    pixelHomeOn = pixelHome,
+                    defaultIsCalm = remember(refresh) { HomeMode.isDefault(this) },
+                    overlaySearchOn = overlaySearch,
+                    widgetBound = remember(refresh) { SearchWidgetHost.isBound(this) },
                     onBack = ::pop,
                     onSetup = { push(Page.Setup) },
-                    onHomeApps = { push(Page.HomeApps) },
-                    onInboxApps = { push(Page.InboxApps) },
-                    onModes = { push(Page.Modes) },
-                    onCalmApps = { push(Page.CalmApps) },
                     onSwipe = { CalmService.setSwipe(this, !swipe); refresh++ },
-                    pixelHomeOn = pixelHome,
-                    defaultIsCalm = defaultIsCalm,
                     onPixelHome = {
                         val next = !pixelHome
                         if (next && HomeMode.isOn(this)) HomeMode.set(this, false)
                         CalmService.setPixelHome(this, next)
                         refresh++
                     },
-                    overlaySearchOn = overlaySearch,
-                    widgetBound = widgetBound,
                     onOverlaySearch = { CalmService.setOverlaySearch(this, !overlaySearch); refresh++ },
                     onBindWidget = {
                         val provider = SearchWidgetHost.findGoogleSearchProvider(this)
@@ -421,15 +458,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    kulaConnected = remember(refresh) { vault.hasVault() },
-                    onDisconnectKula = { vault.disconnect(); refresh++ },
-                    driveCount = remember(refresh) {
-                        com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
-                    },
-                    onDriveAccounts = { push(Page.DriveAccounts) },
-                    hiddenCount = hidden.size,
-                    onHiddenApps = { push(Page.HiddenApps) },
-                    onAgentTest = { startActivity(Intent(this, com.rohan.calmports.agents.AgentTestActivity::class.java)) },
                 )
             }
             Page.DriveAccounts -> {
@@ -1332,6 +1360,7 @@ class MainActivity : ComponentActivity() {
                 "page:modes" to { push(Page.Modes) },
                 "page:settings" to { push(Page.Settings) },
                 "page:setup" to { push(Page.Setup) },
+                "page:gestures" to { push(Page.Gestures) },
                 "page:calm-apps" to { push(Page.CalmApps) },
                 "page:home-apps" to { push(Page.HomeApps) },
                 "page:hidden-apps" to { push(Page.HiddenApps) },
@@ -1348,6 +1377,7 @@ class MainActivity : ComponentActivity() {
                 SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Pauses, limits, grayscale"),
                 SearchEntry("page:settings", SearchKind.Shortcut, "Settings", "Setup, search, calm apps"),
                 SearchEntry("page:setup", SearchKind.Shortcut, "Setup", "Permissions and home screen"),
+                SearchEntry("page:gestures", SearchKind.Shortcut, "Swipes and search", "Pixel gestures, swipe up, Google search"),
                 SearchEntry("page:calm-apps", SearchKind.Shortcut, "Calm apps", "Choose apps that open as plain text"),
                 SearchEntry("page:home-apps", SearchKind.Shortcut, "Pinned apps", "Top of app drawer"),
                 SearchEntry("page:hidden-apps", SearchKind.Shortcut, "Hidden apps", "Hide apps from the drawer"),
