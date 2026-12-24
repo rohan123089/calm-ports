@@ -26,6 +26,8 @@ data class HomeData(
     /** Every open to-do with a day, however far off, for the day and week views. */
     val todos: List<AgendaItem> = emptyList(),
     val undated: List<AgendaItem> = emptyList(),
+    /** Makes each reading its own, so views that look further ahead read again too. */
+    val readAt: Long = 0,
 ) {
     companion object {
         fun load(ctx: Context, vault: Vault): HomeData {
@@ -59,6 +61,7 @@ data class HomeData(
                 calendarFailed = events == null,
                 todos = Agenda.fromTodoNotesWithSource(notes, today, days = 3650),
                 undated = Agenda.undated(notes),
+                readAt = System.currentTimeMillis(),
                 calls = CallReader.missed(ctx),
             )
         }

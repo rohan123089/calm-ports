@@ -1192,7 +1192,8 @@ class MainActivity : ComponentActivity() {
                 saveGrid()
             }
         }
-        LaunchedEffect(today) { if (grid.h > 0) grid.place(today.toEpochDay(), hour) }
+        val newDay = remember(today) { grid.shownToday != 0L && grid.shownToday != today.toEpochDay() }
+        LaunchedEffect(today) { if (newDay && grid.h > 0) grid.place(today.toEpochDay(), hour) }
         val stretch by remember { androidx.compose.runtime.derivedStateOf { grid.stretch } }
         val listed = grid.mode == CalendarGridState.LIST
         LaunchedEffect(stretch, data, listed) {
