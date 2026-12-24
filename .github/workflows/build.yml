@@ -11,10 +11,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        android: [old, newest]
+        android: [newest]
+        version: ["", 629ada1, c2a9b59, 8dc412f]
+        include:
+          - android: old
+            version: ""
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: matrix.version != ''
+        run: cp scripts/phone-check.sh /tmp/ && git checkout -q ${{ matrix.version }} && cp /tmp/phone-check.sh scripts/
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,7 +50,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: false
-          script: bash scripts/phone-check.sh
+          script: OLD=${{ matrix.version == '629ada1' && '1' || matrix.version == 'c2a9b59' && '1' || '' }} bash scripts/phone-check.sh
   build:
     runs-on: ubuntu-latest
     permissions:
