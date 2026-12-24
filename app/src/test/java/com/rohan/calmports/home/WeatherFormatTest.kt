@@ -35,4 +35,11 @@ class WeatherFormatTest {
         assertEquals("Thunderstorm", WeatherFormat.condition(95))
         assertNull(WeatherFormat.parse("{}", fahrenheit = false))
     }
+
+    @Test fun saysWhyThereIsNoWeather() {
+        assertEquals("Turn on weather", WeatherFormat.homeLabel(null, granted = false, loading = false))
+        assertEquals("Getting weather", WeatherFormat.homeLabel(null, granted = true, loading = true))
+        assertEquals("No weather, tap to retry", WeatherFormat.homeLabel(null, granted = true, loading = false))
+        assertEquals("57\u00B0 \u00B7 Clear", WeatherFormat.homeLabel(Weather(57, "Clear", "F"), granted = true, loading = false))
+    }
 }

@@ -63,7 +63,7 @@ data class HomeUi(
     val waiting: Int = 0,
     val unread: Int = 0,
     val needsSetup: Boolean = false,
-    /** Calm text weather beside the clock, e.g. `57° · Partly cloudy`, or `"Weather"` if permission not yet granted. */
+    /** Calm text weather beside the clock, e.g. `57° · Partly cloudy`, or what to do when there is none. */
     val weather: String? = null,
     /** Quiet status line shown above the bottom bar while hold-to-speak Memo listens or confirms sorting. */
     val memoStatus: String? = null,
@@ -212,7 +212,6 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Action(if (ui.waiting > 0) "Inbox ${ui.waiting}" else "Inbox", actions::inbox)
-            Action("Calendar", actions::calendar, align = Alignment.Center)
             Action("Apps", actions::apps, align = Alignment.CenterEnd)
         }
     }

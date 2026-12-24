@@ -566,8 +566,17 @@ class MainActivity : ComponentActivity() {
         var weatherGranted by remember { mutableStateOf(com.rohan.calmports.home.WeatherReader.hasPermission(this@MainActivity)) }
         var weatherForce by remember { mutableStateOf(false) }
         var weatherTick by remember { mutableIntStateOf(0) }
+        var weatherLoading by remember { mutableStateOf(false) }
         val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             weatherGranted = granted
+            // After it has been refused, Android stops asking, so go to where it can be switched on.
+            val refusedBefore = homePrefs().getBoolean("weather_refused", false)
+            if (!granted && refusedBefore && !shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }
+            homePrefs().edit().putBoolean("weather_refused", !granted).apply()
             if (granted) {
                 weatherForce = true
                 weatherTick++
@@ -580,10 +589,15 @@ class MainActivity : ComponentActivity() {
             if (!weatherGranted) return@LaunchedEffect
             val forceNow = weatherForce
             if (forceNow) weatherForce = false
-            val fresh = withContext(Dispatchers.IO) {
-                runCatching {
-                    com.rohan.calmports.home.WeatherReader.fetchIfStale(applicationContext, force = forceNow)
-                }.getOrNull()
+            weatherLoading = true
+            val fresh = try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.rohan.calmports.home.WeatherReader.fetchIfStale(applicationContext, force = forceNow)
+                    }.getOrNull()
+                }
+            } finally {
+                weatherLoading = false
             }
             if (fresh != null) weather = fresh
         }
@@ -777,7 +791,7 @@ class MainActivity : ComponentActivity() {
                         InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = cleared), sorting, nowMs,
                     )
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
-                    val weatherText = weather?.display() ?: "Weather"
+                    val weatherText = com.rohan.calmports.home.WeatherFormat.homeLabel(weather, weatherGranted, weatherLoading)
                     HomeContent(
                         HomeUi(
                             now = now,
@@ -795,7 +809,7 @@ class MainActivity : ComponentActivity() {
                             override fun weather() {
                                 if (!weatherGranted) {
                                     runCatching { locationPermission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION) }
-                                } else if (!com.rohan.calmports.home.WeatherApp.open(this@MainActivity)) {
+                                } else if (weather == null || !com.rohan.calmports.home.WeatherApp.open(this@MainActivity)) {
                                     weatherForce = true
                                     weatherTick++
                                 }

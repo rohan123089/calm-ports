@@ -62,6 +62,14 @@ object WeatherFormat {
         return Weather(temp = temp, condition = condition(code), unit = if (fahrenheit) "F" else "C")
     }
 
+    /** What Home shows: the weather, or plainly why there is none. */
+    fun homeLabel(weather: Weather?, granted: Boolean, loading: Boolean): String = when {
+        weather != null -> weather.display()
+        !granted -> "Turn on weather"
+        loading -> "Getting weather"
+        else -> "No weather, tap to retry"
+    }
+
     /** Maps WMO weather interpretation codes to short calm words. */
     fun condition(code: Int): String = when (code) {
         0 -> "Clear"
@@ -91,7 +99,7 @@ object WeatherReader {
     private const val KEY_UPDATED_MS = "updated_ms"
     private const val KEY_ATTEMPT_MS = "attempt_ms"
     private const val TIMEOUT_MS = 5000
-    private const val LOCATION_TIMEOUT_MS = 4000L
+    private const val LOCATION_TIMEOUT_MS = 12_000L
     private const val FAIL_COOLDOWN_MS = 60L * 1000L
     const val DEFAULT_MAX_AGE_MS = 30L * 60L * 1000L
 
