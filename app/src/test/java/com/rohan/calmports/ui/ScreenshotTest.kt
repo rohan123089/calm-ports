@@ -189,7 +189,7 @@ class ScreenshotTest {
         )
     }
 
-    @Test fun calendar() = shoot("calendar") { CalendarContent(CalendarUi(today, groups), object : CalendarActions {}) }
+    @Test fun calendar() = shoot("calendar") { CalendarContent(CalendarUi(today, groups), object : CalendarActions {}, com.rohan.calmports.calendar.CalendarGridState()) }
 
     private fun ms(day: Int, hour: Int, minute: Int = 0) = today.withDayOfMonth(day).atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     private val busy = listOf(

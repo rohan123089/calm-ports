@@ -1243,6 +1243,7 @@ class MainActivity : ComponentActivity() {
                 override fun reschedule(todo: AgendaItem, newDue: String) =
                     editTodo(data, todo, { vault.rescheduleTodo(todo.sourceRel, it, todo.rawTaskText, newDue) }) { notice = it }
             },
+            grid,
         )
     }
 

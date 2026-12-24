@@ -143,7 +143,7 @@ private val VIEWS = listOf(CalendarGridState.LIST to "List", 1 to "Day", 3 to "3
 fun CalendarContent(
     ui: CalendarUi,
     actions: CalendarActions,
-    grid: CalendarGridState = remember { CalendarGridState() },
+    grid: CalendarGridState,
 ) {
     val scope = rememberCoroutineScope()
     val listed = grid.mode == CalendarGridState.LIST

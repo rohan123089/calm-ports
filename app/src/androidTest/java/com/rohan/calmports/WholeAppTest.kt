@@ -156,6 +156,7 @@ class WholeAppTest {
         for (view in listOf("Week", "3 days", "Day", "Week")) {
             tap(view)
             see(grid, view)
+            wait("events in $view") { has(grid and !hasContentDescription(" 0 items", substring = true)) }
             val g = compose.onNode(grid)
             repeat(3) { g.performTouchInput { swipe(Offset(width * .85f, height * .6f), Offset(width * .25f, height * .6f), 120) } }
             repeat(4) { g.performTouchInput { swipe(Offset(width * .25f, height * .6f), Offset(width * .85f, height * .6f), 120) } }
@@ -178,6 +179,7 @@ class WholeAppTest {
         calendar()
         tap("Week")
         see(grid, "the week")
+        wait("events in the week") { has(grid and !hasContentDescription(" 0 items", substring = true)) }
         wait("the view to be saved") { ctx.getSharedPreferences("calm_calendar", 0).getInt("mode", 0) == 7 }
         compose.onRoot().performTouchInput { swipe(Offset(width * .3f, 260f), Offset(width * .95f, 260f), 150) }
         see("Memo")
