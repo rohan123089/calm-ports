@@ -636,11 +636,14 @@ class MainActivity : ComponentActivity() {
         val readiness = remember(refresh, screenAccess, memo.open) { JobStore.readiness(this@MainActivity) }
         val ready = readiness.filterValues { it == Readiness.Ready }.keys
         var memoStatus by remember { mutableStateOf<String?>(null) }
-        fun say(words: String) { memoStatus = words }
+        /** Words just discarded, while Undo is showing. */
+        var discarded by remember { mutableStateOf("") }
+        fun say(words: String) { memoStatus = words; discarded = "" }
         LaunchedEffect(memoStatus) {
             if (memoStatus != null) {
                 delay(6_000)
                 memoStatus = null
+                discarded = ""
             }
         }
         LaunchedEffect(goHome) { hold.cancel(); memo.close() }
@@ -782,8 +785,17 @@ class MainActivity : ComponentActivity() {
             override fun typed(text: String) { if (memo.ask == null) JobStore.saveDraft(this@MainActivity, text) }
             override fun discard() {
                 hold.cancel()
+                val words = when {
+                    memo.ask != null -> ""
+                    memo.stage == MemoStage.Check -> memo.parts.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+                    else -> memo.text.trim()
+                }
                 if (memo.ask == null) JobStore.saveDraft(this@MainActivity, "")
                 memo.close()
+                if (words.isNotEmpty()) {
+                    say("Discarded")
+                    discarded = words
+                }
             }
             override fun next() {
                 val text = memo.text.trim()
@@ -908,7 +920,7 @@ class MainActivity : ComponentActivity() {
                             needsSetup = !done.containsAll(ESSENTIAL),
                             weather = weatherText,
                             memoStatus = if (queued.isNotEmpty()) (if (queued.size == 1) "Sending 1 job in a moment" else "Sending ${queued.size} jobs in a moment") else memoStatus,
-                            memoAction = if (queued.isNotEmpty()) "Stop" else null,
+                            memoAction = if (queued.isNotEmpty()) "Stop" else if (discarded.isNotEmpty()) "Undo" else null,
                         ),
                         object : HomeActions {
                             override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
@@ -947,7 +959,14 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             override fun memo() = memo.type(JobStore.draft(this@MainActivity))
-                            override fun memoAction() = agentActions.stop()
+                            override fun memoAction() {
+                                if (queued.isNotEmpty()) return agentActions.stop()
+                                val words = discarded.ifEmpty { return }
+                                memoStatus = null
+                                discarded = ""
+                                JobStore.saveDraft(this@MainActivity, words)
+                                memo.type(words)
+                            }
                             override fun memoHoldStart() {
                                 if (!canListen()) return
                                 memo.stage = MemoStage.Recording

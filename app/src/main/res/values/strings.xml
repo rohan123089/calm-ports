@@ -2,7 +2,7 @@
     <string name="app_name">Calm ports</string>
     <string name="service_label">Calm ports</string>
     <string name="service_summary">Shows chosen apps as a plain, quiet list.</string>
-    <string name="service_description">While a calm app is open, reads its screen so Calm ports can show the same content as plain text and send your taps back to it. It reads only that app, only while it is open. If you run an agent test, it also opens that AI app, looks for its message box and, if you chose Send, sends one test line. Message text, Kula notes/OCR, local Drive folders, and optional voice memos (saved locally in Kula Inbox/Audio/) stay on your phone; internet is used only for optional Home weather (Open-Meteo, rounded approximate location) optional Google Drive OAuth search, and an optional Claude Code test request. Switch it off here and the apps open as normal.</string>
+    <string name="service_description">While a calm app is open, reads its screen so Calm ports can show the same content as plain text and send your taps back to it. It reads only that app, only while it is open. When you send a memo to an AI app, or run an agent test, it opens that app, types your words into its message box and taps Send. Message text, Kula notes/OCR, local Drive folders, and optional voice memos (saved locally in Kula Inbox/Audio/) stay on your phone; internet is used only for optional Home weather (Open-Meteo, rounded approximate location) optional Google Drive OAuth search, and an optional Claude Code test request. Switch it off here and the apps open as normal.</string>
     <string name="listener_label">Calm ports: who messaged</string>
     <string name="capture_label">Capture to Kula</string>
     <string name="speak_label">Speak to Kula</string>
