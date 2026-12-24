@@ -15,6 +15,11 @@ done
 D=$(( NOW / 86400 * 86400000 ))
 adb shell "content insert --uri content://com.android.calendar/events --bind calendar_id:i:$ID --bind title:s:Allday --bind dtstart:l:$D --bind dtend:l:$((D + 259200000)) --bind allDay:i:1 --bind eventTimezone:s:UTC"
 adb shell "run-as $P sh -c 'mkdir -p shared_prefs; echo \"<?xml version=\\\"1.0\\\" encoding=\\\"utf-8\\\" standalone=\\\"yes\\\" ?><map><boolean name=\\\"setup_done\\\" value=\\\"true\\\" /></map>\" > shared_prefs/calm_home.xml'"
+adb shell settings put secure enabled_accessibility_services $P/com.rohan.calmports.service.CalmService
+adb shell settings put secure accessibility_enabled 1
+adb shell cmd notification allow_listener $P/com.rohan.calmports.notify.MessageListener
+adb shell appops set $P GET_USAGE_STATS allow
+adb shell getprop ro.build.version.release
 adb logcat -c
 shot() { sleep "${2:-3}"; adb exec-out screencap -p > /tmp/s.png; python3 -c "
 from PIL import Image; Image.open('/tmp/s.png').convert('RGB').resize((432,int(432*Image.open('/tmp/s.png').height/Image.open('/tmp/s.png').width))).save('/tmp/s.jpg',quality=70)" 2>/dev/null || cp /tmp/s.png /tmp/s.jpg
@@ -35,7 +40,9 @@ tap "Today"; tap "Day"; shot day
 tap "3 days"; shot threedays
 tap "Calendar settings"; shot settings
 adb shell input keyevent BACK; shot back
-adb logcat -d -b crash | sed 's/^/CRASH /' | head -80
+adb shell cmd package set-home-activity $P/$A; adb shell input keyevent HOME; shot ashome
+adb shell cmd notification post -S messaging --conversation Ana --message "Ana:hi, are you free?" t1 hello; shot notified 4
+adb logcat -d -b crash | grep -E 'FATAL|Process:|Exception|Error|Caused|com.rohan' | cut -c1-330 | sed 's/^/CRASH /' | head -60
 adb logcat -d | grep -E "ANR in|FATAL|VerifyError" | head
 if adb logcat -d -b crash | grep -q "calmports"; then echo "The app crashed"; exit 1; fi
 if adb shell pidof $P >/dev/null; then echo "Still running"; else echo "Not running"; exit 1; fi
