@@ -37,8 +37,9 @@ import androidx.compose.ui.unit.dp
 
 /** A full screen: black, clear of the status bar, navigation bar and keyboard. */
 @Composable
-fun Screen(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().background(Calm.Black).safeDrawingPadding().then(modifier), content = content)
+fun Screen(modifier: Modifier = Modifier, edges: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    // [edges] reaches under the system bars too, for swipes that start at the very edge.
+    Column(Modifier.fillMaxSize().background(Calm.Black).then(edges).safeDrawingPadding().then(modifier), content = content)
 }
 
 /** The same header everywhere: optional Back, the title, then up to a couple of actions. */

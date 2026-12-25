@@ -115,7 +115,7 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
     val current by rememberUpdatedState(actions)
     Screen(
         // Inbox and Apps are only a swipe away, so a screen reader gets them as actions.
-        Modifier.semantics {
+        edges = Modifier.semantics {
             customActions = listOf(
                 CustomAccessibilityAction(if (ui.waiting > 0) "Open inbox, ${ui.waiting} waiting" else "Open inbox") { actions.inbox(); true },
                 CustomAccessibilityAction("Open apps") { actions.apps(); true },

@@ -208,7 +208,11 @@ class WholeAppTest {
     @Test fun homeHasNoInboxOrAppsButton() {
         assertFalse(has(hasText("Apps")) || has(hasText("Inbox")))
         compose.onRoot().performTouchInput { swipeUp() }
-        see(hasSetTextAction(), "Search after swiping up")
+        see(hasSetTextAction(), "Search after swiping up from the bottom edge")
+        back()
+        see("Memo")
+        compose.onAllNodes(hasText("Camera")).onFirst().performTouchInput { swipe(center, Offset(centerX, centerY - 500f), 200) }
+        see(hasSetTextAction(), "Search after swiping up from a tile")
         back()
         see("Memo")
         compose.onRoot().performTouchInput { swipeRight() }
