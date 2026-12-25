@@ -29,11 +29,13 @@ import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -191,27 +193,51 @@ class WholeAppTest {
         see(grid, "the week after restarting")
     }
 
+    /** Swipes up for Apps, then goes through Settings, as there is no button for it on the calendar. */
+    private fun calendarSettings(then: () -> Unit) {
+        compose.onRoot().performTouchInput { swipeUp() }
+        tap("Settings")
+        see("Pinned apps")
+        tap("Calendar")
+        see("Mine")
+        then()
+        repeat(3) { back() }
+        see("Memo")
+    }
+
+    @Test fun homeHasNoInboxOrAppsButton() {
+        assertFalse(has(hasText("Apps")) || has(hasText("Inbox")))
+        compose.onRoot().performTouchInput { swipeUp() }
+        see(hasSetTextAction(), "Search after swiping up")
+        back()
+        see("Memo")
+        compose.onRoot().performTouchInput { swipeRight() }
+        see("Inbox")
+        back()
+        see("Memo")
+        calendar()
+        assertFalse(has(hasText("Calendar settings", substring = true)))
+    }
+
     @Test fun calendarSettingsHideAndShow() {
         calendar()
         see("Long stay 0")
-        tap("Calendar settings")
-        see("Mine")
-        tap("Mine")
         back()
+        calendarSettings { tap("Mine") }
+        calendar()
         wait("the calendar to be hidden") { !has(hasText("Long stay 0")) }
-        tap("Calendar settings")
-        tap("Mine")
-        tap("Peacock")
         back()
+        calendarSettings { tap("Mine"); tap("Peacock") }
+        calendar()
         wait("the color to be hidden") { !has(hasText("Long stay 0")) }
-        tap("Calendar settings", part = true)
-        tap("Peacock")
         back()
+        calendarSettings { tap("Peacock") }
+        calendar()
         scrollTo("Lecture")
     }
 
     @Test fun searchFindsAndOpens() {
-        tap("Apps")
+        compose.onRoot().performTouchInput { swipeUp() }
         val box = hasSetTextAction()
         see(box, "the search box")
         for (words in listOf("lec", "{", "[", "todo call mum tomorrow at 5pm", "(2+3)*4", "\\", "note *")) {

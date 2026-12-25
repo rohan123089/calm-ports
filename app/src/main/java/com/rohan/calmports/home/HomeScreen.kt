@@ -40,6 +40,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,7 +114,13 @@ private enum class TileIcon { Note, Todo, Event, Timer, Call, Message, Camera, M
 fun HomeContent(ui: HomeUi, actions: HomeActions) {
     val current by rememberUpdatedState(actions)
     Screen(
-        Modifier.pointerInput(Unit) {
+        // Inbox and Apps are only a swipe away, so a screen reader gets them as actions.
+        Modifier.semantics {
+            customActions = listOf(
+                CustomAccessibilityAction(if (ui.waiting > 0) "Open inbox, ${ui.waiting} waiting" else "Open inbox") { actions.inbox(); true },
+                CustomAccessibilityAction("Open apps") { actions.apps(); true },
+            )
+        }.pointerInput(Unit) {
             var total = 0f
             var fired = false
             detectVerticalDragGestures(
@@ -208,7 +217,7 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
         }
         Rule()
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.Side),
+            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Action("Capture", { actions.capture(false) }, color = Calm.Quiet, onLongClick = { actions.capture(true) })
@@ -217,14 +226,6 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                 actions::toRead,
                 color = if (ui.unread > 0) Calm.Text else Calm.Quiet,
             )
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Action(if (ui.waiting > 0) "Inbox ${ui.waiting}" else "Inbox", actions::inbox)
-            Action("Apps", actions::apps, align = Alignment.CenterEnd)
         }
     }
 }

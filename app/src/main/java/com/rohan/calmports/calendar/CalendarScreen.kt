@@ -92,7 +92,6 @@ interface CalendarActions {
     /** Times are 0 when none was picked. */
     fun newEvent(startMs: Long = 0, endMs: Long = 0) {}
     fun openApp(day: LocalDate? = null) {}
-    fun settings() {}
     fun viewChanged() {}
     fun allowCalendar() {}
     fun connectKula() {}
@@ -180,7 +179,6 @@ fun CalendarContent(
         Rule()
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.SpaceBetween) {
             Action("Open calendar app", { actions.openApp(if (listed) null else LocalDate.ofEpochDay(grid.middle)) }, color = Calm.Quiet, style = Type.Detail)
-            Action(if (ui.hidden.isEmpty()) "Calendar settings" else "Calendar settings, ${ui.hidden.size} hidden", actions::settings, color = Calm.Quiet, style = Type.Detail)
         }
     }
 }
@@ -267,7 +265,7 @@ private fun AgendaList(ui: CalendarUi, actions: CalendarActions) {
             if (groups.isEmpty() && !ui.failed) item(key = "empty") {
                 ListRow(
                     if (ui.loading) "Loading" else if (!ui.calendarGranted) "Your events aren't shown yet."
-                    else if (ui.groups.isNotEmpty()) "Everything here is hidden. Calendar settings shows it again." else "Nothing in the next two weeks.",
+                    else if (ui.groups.isNotEmpty()) "Everything here is hidden. Show it again in Settings, under Calendar." else "Nothing in the next two weeks.",
                     color = Calm.Quiet,
                 )
             }

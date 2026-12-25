@@ -1064,7 +1064,7 @@ class MainActivity : ComponentActivity() {
         HorizontalPager(state = pager) { page ->
             when (page) {
                 INBOX -> InboxScreen(refresh, onToRead = { push(Page.ToRead) }, agentsUi, agentActions) { item -> openFromInbox(item, byPackage) }
-                CALENDAR -> CalendarPage(vault, now, data, push)
+                CALENDAR -> CalendarPage(vault, now, data)
                 else -> {
                     val conversations by MessageInbox.list.collectAsState()
                     val inboxPrefs = remember { InboxPrefs(this@MainActivity) }
@@ -1180,7 +1180,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun CalendarPage(vault: Vault, now: LocalDateTime, data: HomeData?, push: (Page) -> Unit) {
+    private fun CalendarPage(vault: Vault, now: LocalDateTime, data: HomeData?) {
         val today = now.toLocalDate()
         val grid = calendarGrid
         val hour = now.hour + now.minute / 60f
@@ -1235,7 +1235,6 @@ class MainActivity : ComponentActivity() {
                     val at = day?.atTime(now.toLocalTime())?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: System.currentTimeMillis()
                     notice = if (CalendarApp.open(this@MainActivity, at)) "" else "No calendar app found."
                 }
-                override fun settings() = push(Page.CalendarSettings)
                 override fun viewChanged() = saveGrid()
                 override fun allowCalendar() { runCatching { permission.launch(android.Manifest.permission.READ_CALENDAR) } }
                 override fun connectKula() { runCatching { folder.launch(null) } }
