@@ -99,6 +99,8 @@ interface HomeActions {
     fun newEvent() {}
     fun timer() {}
     fun call() {}
+    /** Opens the phone's own messages app. The Inbox has its own button. */
+    fun messages() {}
     fun camera() {}
 }
 
@@ -274,7 +276,7 @@ private fun ShortcutGrid(roomy: Boolean, actions: HomeActions) {
     )
     val row2 = listOf(
         Triple("Call", TileIcon.Call) { actions.call() },
-        Triple("Message", TileIcon.Message) { actions.inbox() },
+        Triple("Message", TileIcon.Message) { actions.messages() },
         Triple("Camera", TileIcon.Camera) { actions.camera() },
         Triple("Memo", TileIcon.Memo) { actions.memo() },
     )

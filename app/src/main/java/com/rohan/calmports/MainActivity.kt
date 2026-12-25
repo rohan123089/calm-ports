@@ -1164,6 +1164,7 @@ class MainActivity : ComponentActivity() {
                             override fun call() {
                                 dial(this@MainActivity, "")
                             }
+                            override fun messages() = openMessages(byPackage)
                             override fun camera() {
                                 runCatching { startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
                             }
@@ -1813,6 +1814,14 @@ class MainActivity : ComponentActivity() {
         }
         val app = byPackage[item.packageName] ?: return
         open(app, openAt = item.sbnKeys.takeIf { it.isNotEmpty() }?.let { keys -> { MessageListener.open(keys) } })
+    }
+
+    /** Opens the default messages app, or whichever one the phone offers. */
+    private fun openMessages(byPackage: Map<String, PortedApp>) {
+        val app = runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull()?.let { byPackage[it] }
+        if (app != null) return open(app)
+        runCatching { startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)) }
+            .onFailure { android.widget.Toast.makeText(this, "No messages app found.", android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     /** Opens an app, after the current mode has had its say. */
