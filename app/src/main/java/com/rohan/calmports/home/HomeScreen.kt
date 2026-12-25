@@ -99,7 +99,7 @@ interface HomeActions {
     fun newEvent() {}
     fun timer() {}
     fun call() {}
-    /** Opens the phone's own messages app. The Inbox has its own button. */
+    /** Opens the phone's own messages app. The Inbox is a swipe away. */
     fun messages() {}
     fun camera() {}
 }
