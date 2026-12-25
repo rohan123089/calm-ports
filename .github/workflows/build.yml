@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, home-swipes]
+    branches: [main]
   pull_request:
 
 jobs:
