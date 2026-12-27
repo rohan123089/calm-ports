@@ -2,7 +2,7 @@ package com.rohan.calmports.modes
 
 import android.content.Context
 import com.rohan.calmports.ports.Safety
-import java.time.LocalTime
+import java.time.LocalDateTime
 
 /** What the rest of the app calls. Never hides calls, messages, Settings or safety-critical apps. */
 object ModeEngine {
@@ -31,14 +31,14 @@ object ModeEngine {
     fun currentMode(ctx: Context): Mode? {
         val store = ModeStore(ctx)
         return Modes.activeMode(
-            Modes.minuteOfDay(LocalTime.now()), store.modes(), store.schedule(), store.override(),
+            LocalDateTime.now(), store.modes(), store.schedule(), store.pick()?.modeId,
         )
     }
 
     fun isAppVisible(ctx: Context, pkg: String): Boolean {
         if (exempt(pkg)) return true
         val mode = currentMode(ctx) ?: return true
-        return mode.packages.isEmpty() || pkg in mode.packages
+        return mode.shows(pkg)
     }
 
     /** Seconds of pause before opening [pkg] (0 = none), already lengthened for repeat opens. */
@@ -89,7 +89,7 @@ object ModeEngine {
      */
     fun stopsApps(ctx: Context): Boolean {
         val store = ModeStore(ctx)
-        if (store.override() == null && store.schedule().windows.isEmpty()) return false
+        if (store.pick() == null && store.schedule().windows.isEmpty()) return false
         return store.modes().any { it.stopsApps }
     }
 }

@@ -64,6 +64,7 @@ class WholeAppTest {
         ctx.getSharedPreferences("calm_home", 0).edit().putBoolean("setup_done", true).commit()
         ctx.getSharedPreferences("calm_calendar", 0).edit().clear().commit()
         ctx.getSharedPreferences("calm_days", 0).edit().clear().commit()
+        ctx.getSharedPreferences("calm_modes", 0).edit().clear().commit()
         java.io.File(ctx.filesDir, "days").deleteRecursively()
         app = ActivityScenario.launch(MainActivity::class.java)
         see("Memo")
@@ -199,7 +200,7 @@ class WholeAppTest {
     private fun calendarSettings(then: () -> Unit) {
         compose.onRoot().performTouchInput { swipeUp() }
         tap("Settings")
-        see("Pinned apps")
+        see("Swipes and search")
         tap("Calendar")
         see("Mine")
         then()
@@ -283,13 +284,48 @@ class WholeAppTest {
     @Test fun everySettingsPageOpens() {
         app.close()
         app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
-        for (page in listOf("Setup", "Calm apps", "Pinned apps", "Hidden apps", "Calendar", "Inbox apps", "Google Drives", "Modes", "Your days", "Swipes and search")) {
-            see("Pinned apps")
+        for (page in listOf("Setup", "Modes", "Apps", "Calendar", "Your days", "Connections", "Swipes and search")) {
+            see("Swipes and search")
             scrollTo(page)
             tap(page)
             compose.waitForIdle()
             back()
         }
-        see("Pinned apps")
+        see("Swipes and search")
+    }
+
+    @Test fun modeTurnsOnForAWhileAndStaysOnHome() {
+        val saved = ctx.getSharedPreferences("calm_modes", 0)
+        tap("No mode")
+        see("WHAT EACH ONE DOES")
+        tap("Study")
+        wait("an end time to be saved") { saved.getInt("override", 0) == 1 && saved.getLong("override_until", 0) > System.currentTimeMillis() }
+        tap("Until I stop")
+        wait("no end time") { !saved.contains("override_until") }
+        tap("30 min")
+        wait("an end time again") { saved.contains("override_until") }
+        back()
+        see("Study")
+        // Its time runs out while you are elsewhere.
+        saved.edit().putLong("override_until", 1).commit()
+        app.recreate()
+        see("No mode")
+    }
+
+    @Test fun aModeIsMadeAndDeleted() {
+        val saved = ctx.getSharedPreferences("calm_modes", 0)
+        tap("No mode")
+        tap("New mode")
+        see("STARTS BY ITSELF")
+        tap("Add a time")
+        wait("the time to be saved") { saved.getString("schedule", "").orEmpty().contains("\"mode\":3") }
+        scrollTo("Gray screen")
+        tap("Gray screen")
+        wait("gray to be saved") { saved.getString("modes", "").orEmpty().split("\"gray\":true").size == 3 }   // Wind-down is gray already
+        scrollTo("Delete this mode")
+        tap("Delete this mode")
+        tap("Tap again to delete", part = true)
+        see("WHAT EACH ONE DOES")
+        wait("it to be gone") { !saved.getString("modes", "").orEmpty().contains("New mode") && !saved.getString("schedule", "").orEmpty().contains("\"mode\":3") }
     }
 }

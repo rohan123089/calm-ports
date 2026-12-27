@@ -36,6 +36,7 @@ class CalmService : AccessibilityService() {
         instance = this
         _connected.value = true
         listen(false)
+        main.post(modeTick)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
@@ -49,6 +50,7 @@ class CalmService : AccessibilityService() {
     }
 
     private fun disconnect() {
+        main.removeCallbacks(modeTick)
         cancelPendingHome()
         AgentRunner.cancel()
         session?.end()
@@ -211,6 +213,21 @@ class CalmService : AccessibilityService() {
     private val keyboards by lazy {
         getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             ?.enabledInputMethodList.orEmpty().map { it.packageName }.toSet()
+    }
+
+    private var gray: Boolean? = null
+
+    /** A mode can start or end while you are in another app, so the gray screen is checked each minute the phone is awake. */
+    private val modeTick = object : Runnable {
+        override fun run() {
+            main.removeCallbacks(this)
+            val now = ModeEngine.currentMode(this@CalmService)?.grayscale == true
+            if (now != gray) {
+                gray = now
+                ModeEngine.applyGrayscale(this@CalmService)
+            }
+            main.postDelayed(this, MODE_TICK_MS)
+        }
     }
 
     /** True if the app that just came to the front was stopped. */
@@ -412,6 +429,7 @@ class CalmService : AccessibilityService() {
         private const val PREFS = "calm_service"
         private const val HOME_SETTLE_DELAY_MS = 220L
         private const val HOME_QUIET_MS = 700L
+        private const val MODE_TICK_MS = 60_000L
         private const val SEARCH_QUIET_MS = 600L
 
         fun swipeEnabled(context: Context): Boolean =
@@ -444,7 +462,10 @@ class CalmService : AccessibilityService() {
 
         /** Call after modes change, so the service starts or stops watching for blocked apps. */
         fun refreshModes() {
-            instance?.refresh()
+            instance?.let {
+                it.refresh()
+                it.main.post(it.modeTick)
+            }
         }
 
         @Volatile var instance: CalmService? = null

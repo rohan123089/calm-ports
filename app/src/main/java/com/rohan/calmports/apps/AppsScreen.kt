@@ -470,7 +470,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             }
             if (ui.query.isBlank()) item(key = "footer-hint") {
                 Rule()
-                Note("Long-press an app to pin or hide it. Calm apps are chosen in Settings.")
+                Note("Long-press an app to pin or hide it. The rest is in Settings, under Apps.")
             }
         }
     }

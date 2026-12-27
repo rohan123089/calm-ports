@@ -1,8 +1,11 @@
 package com.rohan.calmports.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +28,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +89,22 @@ fun Action(
         contentAlignment = align,
     ) {
         Text(label, style = style, color = if (enabled) color else Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** One of a few options side by side: filled when it is the one in use. [says] is read aloud instead of a short [label]. */
+@Composable
+fun Choice(label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, says: String? = null) {
+    val fill by animateColorAsState(if (on) Calm.Text else Calm.Black, tween(160), label = "choice fill")
+    val ink by animateColorAsState(if (on) Calm.Black else Calm.Text, tween(160), label = "choice ink")
+    Box(
+        modifier.heightIn(min = Space.Touch).widthIn(min = 40.dp).background(fill)
+            .border(1.dp, if (on) Calm.Text else Calm.Quiet)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { selected = on; if (says != null) contentDescription = says },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = Type.Detail, color = ink, maxLines = 1, modifier = Modifier.padding(horizontal = if (says == null) 14.dp else 0.dp))
     }
 }
 

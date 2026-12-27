@@ -13,7 +13,7 @@ import com.rohan.calmports.agents.Outcome
 import com.rohan.calmports.agents.RunResult
 import com.rohan.calmports.apps.AppsActions
 import com.rohan.calmports.apps.AppsContent
-import com.rohan.calmports.apps.AppsUi
+import com.rohan.calmports.apps.AppSettingsUi
 import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarContent
 import com.rohan.calmports.calendar.CalendarUi
@@ -38,7 +38,14 @@ import com.rohan.calmports.inbox.InboxItem
 import com.rohan.calmports.inbox.InboxLogic
 import com.rohan.calmports.inbox.InboxUi
 import com.rohan.calmports.inbox.Sorting
+import com.rohan.calmports.modes.Mode
+import com.rohan.calmports.modes.ModePage
+import com.rohan.calmports.modes.Modes
+import com.rohan.calmports.modes.ModesContent
 import com.rohan.calmports.modes.ModesScreen
+import com.rohan.calmports.modes.Pick
+import com.rohan.calmports.modes.Schedule
+import com.rohan.calmports.modes.TimeWindow
 import com.rohan.calmports.notify.Signal
 import com.rohan.calmports.notify.SourceKind
 import com.rohan.calmports.ports.FeedLimit
@@ -50,7 +57,10 @@ import com.rohan.calmports.reader.interpret.ListRegion
 import com.rohan.calmports.reader.interpret.ScreenModel
 import com.rohan.calmports.reader.interpret.TextBlock
 import com.rohan.calmports.reader.interpret.Tone
-import com.rohan.calmports.setup.CalmAppsContent
+import com.rohan.calmports.setup.AppSwitch
+import com.rohan.calmports.setup.AppsSettingsContent
+import com.rohan.calmports.setup.AppSettingsUi
+import com.rohan.calmports.setup.ConnectionsContent
 import com.rohan.calmports.setup.CalmOffContent
 import com.rohan.calmports.setup.GesturesContent
 import com.rohan.calmports.setup.SettingsActions
@@ -166,7 +176,7 @@ class ScreenshotTest {
 
     @Test fun apps() = shoot("apps") {
         AppsContent(
-            AppsUi(
+            AppSettingsUi(
                 apps,
                 calm = setOf("whatsapp", "youtube"),
                 favorites = listOf("phone", "messages", "whatsapp", "gmail", "outlook", "camera"),
@@ -177,12 +187,12 @@ class ScreenshotTest {
     }
 
     @Test fun appsSearch() = shoot("apps-search") {
-        AppsContent(AppsUi(apps, query = "cam"), object : AppsActions {}, autoFocus = false)
+        AppsContent(AppSettingsUi(apps, query = "cam"), object : AppsActions {}, autoFocus = false)
     }
 
     @Test fun appsSearchSuggestions() = shoot("apps-search-suggestions") {
         AppsContent(
-            AppsUi(
+            AppSettingsUi(
                 apps, query = "ortho", ghost = "static hypotension",
                 suggestions = listOf(
                     com.rohan.calmports.home.Suggestion("orthostatic hypotension", recent = true),
@@ -215,7 +225,7 @@ class ScreenshotTest {
             ),
         )
         AppsContent(
-            AppsUi(apps, query = "dentist", localResults = hits),
+            AppSettingsUi(apps, query = "dentist", localResults = hits),
             object : AppsActions {},
             autoFocus = false,
         )
@@ -288,13 +298,13 @@ class ScreenshotTest {
 
     @Test fun settings() = shoot("settings") {
         SettingsContent(
-            SettingsUi(setupSummary(setOf(Step.Notifications, Step.Accessibility, Step.Calendar, Step.Kula), emptySet()), 4, 6, 0, 5, "Work", true, 2),
+            SettingsUi(setupSummary(setOf(Step.Notifications, Step.Accessibility, Step.Calendar, Step.Kula), emptySet()), "Study", true),
             object : SettingsActions {},
         )
     }
 
     @Test fun settingsNew() = shoot("settings-new") {
-        SettingsContent(SettingsUi(setupSummary(setOf(Step.Calendar), emptySet()), 0, 6, 0, 3), object : SettingsActions {})
+        SettingsContent(SettingsUi(setupSummary(setOf(Step.Calendar), emptySet())), object : SettingsActions {})
     }
 
     @Test fun gestures() = shoot("gestures") { GesturesContent(true, true, true, false, false, false, {}, {}, {}, {}, {}, {}) }
@@ -303,7 +313,31 @@ class ScreenshotTest {
 
     @Test fun calmOff() = shoot("calm-off") { CalmOffContent("WhatsApp", switchedOn = false, {}, {}, {}, {}) }
 
-    @Test fun calmApps() = shoot("calm-apps") { CalmAppsContent(apps, setOf("whatsapp"), onBack = {}) {} }
+    @Test fun appSettings() = shoot("app-settings") {
+        AppsSettingsContent(
+            AppSettingsUi(apps, mapOf(AppSwitch.Pinned to setOf("camera", "phone"), AppSwitch.Inbox to setOf("whatsapp"), AppSwitch.Calm to setOf("whatsapp"), AppSwitch.Hidden to setOf("youtube"))),
+            startOpen = "whatsapp",
+        )
+    }
+
+    @Test fun connections() = shoot("connections") { ConnectionsContent(true, 2, {}, {}, {}, {}, {}) }
+
+    private val study = Mode(1, "Study", blockPackages = setOf("youtube"), delayPackages = setOf("whatsapp", "chrome"), delaySeconds = 10, capMinutes = 120)
+    private val windDown = Mode(2, "Wind-down", grayscale = true, hidePackages = setOf("gmail", "outlook"))
+    private val studyTimes = listOf(TimeWindow(540, 720, 1, Modes.WEEKDAYS))
+    private val names = apps.associate { it.packageName to it.label }
+    private fun ms(at: LocalDateTime) = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    @Test fun modesPicked() {
+        val now = LocalDateTime.of(2026, 12, 21, 18, 0)
+        shoot("modes-picked") { ModesContent(listOf(study, windDown), Schedule(studyTimes), Pick(1, ms(now.plusHours(1))), now, names) }
+    }
+
+    @Test fun modesScheduled() = shoot("modes-scheduled") {
+        ModesContent(listOf(study, windDown), Schedule(studyTimes), null, LocalDateTime.of(2026, 12, 21, 10, 0), names, accessibilityOff = true)
+    }
+
+    @Test fun modePage() = shoot("mode-page") { ModePage(study, studyTimes, apps) }
 
     @Test fun modes() = shoot("modes") { ModesScreen(onClose = {}) }
 
