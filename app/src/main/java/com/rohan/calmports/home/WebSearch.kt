@@ -11,8 +11,7 @@ import java.net.URLEncoder
 
 /**
  * What search hands off beyond local results: Google app search, Google Drive search, voice, and
- * Lens. Each is handed to Google's own apps, so Calm ports still needs no internet or microphone
- * permission.
+ * Lens. Each is handed to Google's own apps. Suggestions while typing are in [GoogleSuggest].
  */
 object WebSearch {
     const val GOOGLE = "com.google.android.googlequicksearchbox"

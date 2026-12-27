@@ -17,6 +17,13 @@ import com.rohan.calmports.apps.AppsUi
 import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarContent
 import com.rohan.calmports.calendar.CalendarUi
+import com.rohan.calmports.days.Answer
+import com.rohan.calmports.days.Day
+import com.rohan.calmports.days.DayCard
+import com.rohan.calmports.days.DaysActions
+import com.rohan.calmports.days.DaysContent
+import com.rohan.calmports.days.DaysUi
+import com.rohan.calmports.days.Use
 import com.rohan.calmports.home.AgendaGroup
 import com.rohan.calmports.home.AgendaItem
 import com.rohan.calmports.home.Dot
@@ -98,6 +105,30 @@ class ScreenshotTest {
 
     @Test fun home() = shoot("home") { HomeContent(home, object : HomeActions {}) }
 
+    private fun homeDay(card: DayCard): @Composable () -> Unit = { HomeContent(home.copy(day = card), object : HomeActions {}) }
+    private val ask = DayCard.Ask("Micro exam is in 4 days. Work on it?", "Free until 15:00")
+    @Test fun homeDayOffer() = shoot("home-day-offer", homeDay(DayCard.Offer))
+    @Test fun homeDayAsk() = shoot("home-day-ask", homeDay(ask))
+    @Test fun homeDayHeld() = shoot("home-day-held", homeDay(DayCard.Held("Micro exam")))
+    @Test fun homeDayEvening() = shoot("home-day-evening", homeDay(DayCard.Evening("2026-12-21", false)))
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun homeDaySmallPhone() = shoot("home-day-small", homeDay(ask))
+    @Test fun yourDays() = shoot("your-days") {
+        fun use(app: String, minutes: Long) = Use(app, 0, minutes * 60_000)
+        DaysContent(
+            DaysUi(
+                on = true,
+                days = listOf(
+                    Day("2026-12-21", listOf(use("Chrome", 72), use("YouTube", 41), use("WhatsApp", 18)), done = listOf("a", "b"), guess = "Micro exam", guessKey = "k", answer = Answer.Yes, evening = "Two hours of micro, then fixing the launcher"),
+                    Day("2026-12-20", listOf(use("YouTube", 95)), guess = "Send the form", guessKey = "k", answer = Answer.Else, instead = "Dinner with friends", eveningSkipped = true),
+                ),
+            ),
+            object : DaysActions {},
+            startOpen = setOf("2026-12-21"),
+        )
+    }
+
     @Test fun agentTest() = shoot("agent-test") {
         AgentTestContent(
             AgentTestUi(
@@ -149,6 +180,21 @@ class ScreenshotTest {
         AppsContent(AppsUi(apps, query = "cam"), object : AppsActions {}, autoFocus = false)
     }
 
+    @Test fun appsSearchSuggestions() = shoot("apps-search-suggestions") {
+        AppsContent(
+            AppsUi(
+                apps, query = "ortho", ghost = "static hypotension",
+                suggestions = listOf(
+                    com.rohan.calmports.home.Suggestion("orthostatic hypotension", recent = true),
+                    com.rohan.calmports.home.Suggestion("orthopedic surgeon"),
+                    com.rohan.calmports.home.Suggestion("orthodontist near me"),
+                ),
+            ),
+            object : AppsActions {},
+            autoFocus = false,
+        )
+    }
+
     @Test fun appsSearchUniversal() = shoot("apps-search-universal") {
         val hits = listOf(
             com.rohan.calmports.home.SearchResult(
@@ -194,7 +240,49 @@ class ScreenshotTest {
         )
     }
 
-    @Test fun calendar() = shoot("calendar") { CalendarContent(CalendarUi(today, groups), object : CalendarActions {}) }
+    @Test fun calendar() = shoot("calendar") { CalendarContent(CalendarUi(today, groups), object : CalendarActions {}, com.rohan.calmports.calendar.CalendarGridState()) }
+
+    private fun ms(day: Int, hour: Int, minute: Int = 0) = today.withDayOfMonth(day).atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private val busy = listOf(
+        com.rohan.calmports.home.CalEvent("Lecture: renal physiology", ms(21, 9), ms(21, 10), false, "School", 1, "Hall B", 0xFF039BE5.toInt()),
+        com.rohan.calmports.home.CalEvent("Standup", ms(21, 15), ms(21, 15, 30), false, "School", 2, "Room 2", 0xFF33B679.toInt()),
+        com.rohan.calmports.home.CalEvent("Jazz Piano Hour", ms(23, 15), ms(23, 16), false, "Trip", 3, "419 Decatur St", 0xFF8E24AA.toInt()),
+        com.rohan.calmports.home.CalEvent("Dinner", ms(23, 15, 30), ms(23, 17), false, "Trip", 4, "", 0xFFF4511E.toInt()),
+        com.rohan.calmports.home.CalEvent("Stay at #2 French Quarter", java.time.Instant.parse("2026-12-22T00:00:00Z").toEpochMilli(), java.time.Instant.parse("2026-12-27T00:00:00Z").toEpochMilli(), true, "Trip", 5, "", 0xFF7CB342.toInt()),
+    )
+    private fun view(days: Int) = @Composable {
+        CalendarContent(CalendarUi(today, groups, now = today.atTime(14, 32), events = busy, todos = listOf(call)), object : CalendarActions {}, androidx.compose.runtime.remember { com.rohan.calmports.calendar.CalendarGridState(days) })
+    }
+    @Test fun calendarWeek() = shoot("calendar-week", view(7))
+    @Test fun calendarDay() = shoot("calendar-day", view(1))
+    @Test fun calendarThreeDays() = shoot("calendar-3-days", view(3))
+
+    @Test fun event() = shoot("event") {
+        val item = AgendaItem("2026-12-23", "15:00", "Jazz Piano Hour", Kind.Event, location = "419 Decatur St", eventId = 3, startMs = ms(23, 15), endMs = ms(23, 16), color = 0xFF8E24AA.toInt())
+        com.rohan.calmports.calendar.EventContent(
+            com.rohan.calmports.calendar.EventUi(
+                item, today,
+                com.rohan.calmports.calendar.EventDetails(
+                    item, com.rohan.calmports.calendar.EventSource("Outlook", "x", true), "Calendar", "me@example.org", notes = "Doors at 14:30.",
+                    links = listOf(com.rohan.calmports.calendar.EventLink("Open Eventbrite", "https://eventbrite.com/1")),
+                ),
+            ),
+            object : com.rohan.calmports.calendar.EventActions {},
+        )
+    }
+
+    @Test fun calendarSettings() = shoot("calendar-settings") {
+        com.rohan.calmports.calendar.CalendarSettingsContent(
+            com.rohan.calmports.calendar.CalendarSettingsUi(
+                calendars = listOf(
+                    com.rohan.calmports.calendar.PhoneCalendar(1, "me@gmail.com", "me@gmail.com", "Google Calendar", 0xFF039BE5.toInt(), true),
+                    com.rohan.calmports.calendar.PhoneCalendar(2, "Holidays", "me@gmail.com", "Google Calendar", 0xFF0B8043.toInt(), false),
+                ),
+                outlookInstalled = true, colors = listOf(com.rohan.calmports.calendar.ColorUse(0xFF039BE5.toInt(), "Standup, Lecture")),
+            ),
+            object : com.rohan.calmports.calendar.CalendarSettingsActions {},
+        )
+    }
 
     @Test fun setup() = shoot("setup") { SetupContent(setOf(Step.Calendar, Step.Kula), onDone = {}) {} }
 

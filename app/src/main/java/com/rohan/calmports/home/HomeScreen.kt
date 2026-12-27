@@ -40,9 +40,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rohan.calmports.days.DayActions
+import com.rohan.calmports.days.DayCard
+import com.rohan.calmports.days.DayCardView
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.ListRow
@@ -71,6 +77,8 @@ data class HomeUi(
     val memoStatus: String? = null,
     /** A word to tap beside [memoStatus], such as Stop. */
     val memoAction: String? = null,
+    /** The card about your day: a suggestion, or the evening question. */
+    val day: DayCard? = null,
 )
 
 interface HomeActions {
@@ -79,6 +87,8 @@ interface HomeActions {
     fun weatherRefresh() {}
     fun notifications() {}
     fun calendar() {}
+    /** Shows one event or to-do. */
+    fun show(item: AgendaItem) {}
     fun inbox() {}
     fun toRead() {}
     fun apps() {}
@@ -94,6 +104,8 @@ interface HomeActions {
     fun newEvent() {}
     fun timer() {}
     fun call() {}
+    /** Opens the phone's own messages app. The Inbox is a swipe away. */
+    fun messages() {}
     fun camera() {}
 }
 
@@ -106,10 +118,16 @@ private enum class TileIcon { Note, Todo, Event, Timer, Call, Message, Camera, M
 
 /** One screen, nothing to scroll: clock, weather, agenda, quick tiles, and bottom bar. */
 @Composable
-fun HomeContent(ui: HomeUi, actions: HomeActions) {
+fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = object : DayActions {}) {
     val current by rememberUpdatedState(actions)
     Screen(
-        Modifier.pointerInput(Unit) {
+        // Inbox and Apps are only a swipe away, so a screen reader gets them as actions.
+        edges = Modifier.semantics {
+            customActions = listOf(
+                CustomAccessibilityAction(if (ui.waiting > 0) "Open inbox, ${ui.waiting} waiting" else "Open inbox") { actions.inbox(); true },
+                CustomAccessibilityAction("Open apps") { actions.apps(); true },
+            )
+        }.pointerInput(Unit) {
             var total = 0f
             var fired = false
             detectVerticalDragGestures(
@@ -164,6 +182,8 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                     ListRow("Finish setup", trailing = "Set up", color = Calm.Text, onClick = actions::setup)
                     Rule()
                 }
+                // Setup comes before offering anything new, but never hides what you already switched on.
+                DayCardView(ui.day.takeUnless { ui.needsSetup && it == DayCard.Offer }, dayActions)
                 if (next.isNotEmpty()) {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = if (roomy) 6.dp else 2.dp),
@@ -172,7 +192,7 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                         next.forEachIndexed { idx, (label, item) ->
                             val whenText = if (label == "Today") item.time.ifEmpty { "Today" } else label
                             val rest = if (idx == next.lastIndex && more > 0) "  +$more today" else ""
-                            AgendaCard(item.title, whenText + rest, item.kind == Kind.Todo, onClick = actions::calendar)
+                            AgendaCard(item.title, whenText + rest, item.kind == Kind.Todo, onClick = { actions.show(item) })
                         }
                     }
                 }
@@ -206,7 +226,7 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
         }
         Rule()
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.Side),
+            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Action("Capture", { actions.capture(false) }, color = Calm.Quiet, onLongClick = { actions.capture(true) })
@@ -215,14 +235,6 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                 actions::toRead,
                 color = if (ui.unread > 0) Calm.Text else Calm.Quiet,
             )
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Action(if (ui.waiting > 0) "Inbox ${ui.waiting}" else "Inbox", actions::inbox)
-            Action("Apps", actions::apps, align = Alignment.CenterEnd)
         }
     }
 }
@@ -271,7 +283,7 @@ private fun ShortcutGrid(roomy: Boolean, actions: HomeActions) {
     )
     val row2 = listOf(
         Triple("Call", TileIcon.Call) { actions.call() },
-        Triple("Message", TileIcon.Message) { actions.inbox() },
+        Triple("Message", TileIcon.Message) { actions.messages() },
         Triple("Camera", TileIcon.Camera) { actions.camera() },
         Triple("Memo", TileIcon.Memo) { actions.memo() },
     )
@@ -301,6 +313,34 @@ private fun TileRow(items: List<Triple<String, TileIcon, () -> Unit>>, compact: 
     }
 }
 
+/** A quick touch is a tap. A longer one runs [start], and [end] when you let go. */
+internal fun Modifier.tapOrHold(key: Any, tap: () -> Unit, start: () -> Unit, end: () -> Unit): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var cancelled = false
+        var releasedQuickly = false
+        val res = withTimeoutOrNull(180L) {
+            val up = waitForUpOrCancellation()
+            if (up == null) cancelled = true else releasedQuickly = true
+        }
+        if (releasedQuickly) {
+            tap()
+        } else if (res == null && !cancelled) {
+            start()
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    // While recording, moving your thumb must not open Apps or change page.
+                    event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) break
+                }
+            } finally {
+                end()
+            }
+        }
+    }
+}
+
 @Composable
 private fun ShortcutTile(
     label: String,
@@ -316,32 +356,7 @@ private fun ShortcutTile(
     val currentHoldStart by rememberUpdatedState(onHoldStart)
     val currentHoldEnd by rememberUpdatedState(onHoldEnd)
     val gestureMod = if (onHoldStart != null && onHoldEnd != null) {
-        Modifier.pointerInput(icon) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                var cancelled = false
-                var releasedQuickly = false
-                val res = withTimeoutOrNull(180L) {
-                    val up = waitForUpOrCancellation()
-                    if (up == null) cancelled = true else releasedQuickly = true
-                }
-                if (releasedQuickly) {
-                    currentClick()
-                } else if (res == null && !cancelled) {
-                    currentHoldStart?.invoke()
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            // While recording, moving your thumb must not open Apps or change page.
-                            event.changes.forEach { it.consume() }
-                            if (event.changes.none { it.pressed }) break
-                        }
-                    } finally {
-                        currentHoldEnd?.invoke()
-                    }
-                }
-            }
-        }
+        Modifier.tapOrHold(icon, { currentClick() }, { currentHoldStart?.invoke() }, { currentHoldEnd?.invoke() })
     } else {
         Modifier.clickable(onClick = onClick)
     }

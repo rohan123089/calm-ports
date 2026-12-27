@@ -69,9 +69,11 @@ object TodoFormat {
 
     fun parseTaskText(text: String): ParsedTask {
         val t = text
-        val due = Regex("""$DUE\s*(\d{4}-\d{2}-\d{2})""").find(t)?.groupValues?.getOrNull(1)
+        val written = Regex("""$DUE\s*(\d{4}-\d{2}-\d{2})""").find(t)?.groupValues?.getOrNull(1)
             ?: Regex("""\[due::\s*(\d{4}-\d{2}-\d{2})\s*]""").find(t)?.groupValues?.getOrNull(1)
             ?: ""
+        // A day that doesn't exist, such as 30 February, counts as no day.
+        val due = written.takeIf { runCatching { LocalDate.parse(it) }.isSuccess }.orEmpty()
         val list = LIST_FIELD.find(t)?.groupValues?.getOrNull(1).orEmpty().trim()
         val tags = Regex("""(?:^|\s)#([\p{L}\p{N}_/-]+)""", RegexOption.IGNORE_CASE)
             .findAll(t).map { it.groupValues[1] }.toList()

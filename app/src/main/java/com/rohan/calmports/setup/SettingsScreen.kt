@@ -46,6 +46,7 @@ data class SettingsUi(
     val mode: String? = null,
     val kulaConnected: Boolean = false,
     val driveCount: Int = 0,
+    val daysOn: Boolean = false,
 )
 
 interface SettingsActions {
@@ -56,6 +57,8 @@ interface SettingsActions {
     fun hiddenApps() {}
     fun inboxApps() {}
     fun modes() {}
+    fun calendar() {}
+    fun days() {}
     fun disconnectKula() {}
     fun drives() {}
     fun aiApps() {}
@@ -100,6 +103,8 @@ fun SettingsContent(ui: SettingsUi, actions: SettingsActions) {
             item {
                 SectionLabel("Every day")
                 ListRow("Inbox apps", trailing = count(ui.inboxCount), onClick = actions::inboxApps)
+                ListRow("Calendar", onClick = actions::calendar)
+                ListRow("Your days", detail = "Time in each app, day by day", trailing = if (ui.daysOn) "On" else "Off", onClick = actions::days)
                 ListRow("Modes", trailing = ui.mode ?: "No mode now", onClick = actions::modes)
             }
             item {
@@ -142,6 +147,8 @@ fun GesturesContent(
     onPixelHome: () -> Unit,
     onOverlaySearch: () -> Unit,
     onBindWidget: () -> Unit,
+    googleSuggestOn: Boolean = true,
+    onGoogleSuggest: () -> Unit = {},
 ) {
     Screen {
         Header("Swipes and search", onBack = onBack)
@@ -176,6 +183,12 @@ fun GesturesContent(
                     onOverlaySearch,
                     enabled = accessibilityOn,
                     detail = "Covers the Google app's search and the Pixel drawer",
+                )
+                CheckRow(
+                    "Google suggestions while you type",
+                    googleSuggestOn,
+                    onGoogleSuggest,
+                    detail = "Sends what you type in Search to Google, except to-dos, notes and numbers",
                 )
                 ListRow(
                     "Google Search widget",

@@ -28,7 +28,7 @@ class MessageListener : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
         _connected.value = true
-        sync()
+        runCatching { sync() }
     }
 
     override fun onListenerDisconnected() {
@@ -77,8 +77,9 @@ class MessageListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        AgentWatch.posted(applicationContext, sbn)
-        take(sbn)
+        // Other apps write these, so an odd one must never bring the launcher down.
+        runCatching { AgentWatch.posted(applicationContext, sbn) }
+        runCatching { take(sbn) }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -211,7 +212,7 @@ class MessageListener : NotificationListenerService() {
         fun syncOrRebind(context: Context) {
             val listener = instance
             if (listener != null) {
-                listener.sync()
+                runCatching { listener.sync() }
             } else if (context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)) {
                 runCatching { requestRebind(ComponentName(context, MessageListener::class.java)) }
             }

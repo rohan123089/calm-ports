@@ -15,6 +15,14 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,10 +54,36 @@ import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarApp
 import com.rohan.calmports.calendar.CalendarContent
 import com.rohan.calmports.calendar.CalendarReader
+import com.rohan.calmports.calendar.CalendarGridState
+import com.rohan.calmports.calendar.CalendarList
+import com.rohan.calmports.calendar.CalendarPrefs
+import com.rohan.calmports.calendar.CalendarSettingsActions
+import com.rohan.calmports.calendar.CalendarSettingsContent
+import com.rohan.calmports.calendar.CalendarSettingsUi
 import com.rohan.calmports.calendar.CalendarUi
+import com.rohan.calmports.calendar.ColorUse
+import com.rohan.calmports.calendar.EventActions
+import com.rohan.calmports.calendar.EventContent
+import com.rohan.calmports.calendar.EventDetails
+import com.rohan.calmports.calendar.EventReader
+import com.rohan.calmports.calendar.EventUi
+import com.rohan.calmports.calendar.PhoneCalendar
+import com.rohan.calmports.days.Answer
+import com.rohan.calmports.days.Day
+import com.rohan.calmports.days.DayActions
+import com.rohan.calmports.days.DayCard
+import com.rohan.calmports.days.DayKeeper
+import com.rohan.calmports.days.DayLog
+import com.rohan.calmports.days.DaySaver
+import com.rohan.calmports.days.DaysActions
+import com.rohan.calmports.days.DaysContent
+import com.rohan.calmports.days.DaysUi
+import com.rohan.calmports.days.Sources
 import com.rohan.calmports.home.ActionParser
 import com.rohan.calmports.home.Agenda
 import com.rohan.calmports.home.AgendaItem
+import com.rohan.calmports.home.CalEvent
+import com.rohan.calmports.home.Kind
 import com.rohan.calmports.home.AssistantHandoff
 import com.rohan.calmports.home.ContactFormat
 import com.rohan.calmports.home.ContactsReader
@@ -59,13 +93,19 @@ import com.rohan.calmports.home.HomeData
 import com.rohan.calmports.home.HomeUi
 import com.rohan.calmports.home.QuickAction
 import com.rohan.calmports.home.QuickCalc
+import com.rohan.calmports.home.GoogleSuggest
+import com.rohan.calmports.home.PersonQuery
 import com.rohan.calmports.home.SearchEntry
 import com.rohan.calmports.home.SearchKind
+import com.rohan.calmports.home.SearchMemory
+import com.rohan.calmports.home.SearchMemoryStore
 import com.rohan.calmports.home.SearchResult
 import com.rohan.calmports.home.SearchWidgetHost
 import com.rohan.calmports.home.SmartQuery
+import com.rohan.calmports.home.Suggest
 import com.rohan.calmports.home.SystemSettingsSearch
 import com.rohan.calmports.home.UniversalSearch
+import com.rohan.calmports.home.UsageReader
 import com.rohan.calmports.home.WebSearch
 import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.inbox.InboxItem
@@ -139,10 +179,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, Gestures }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, CalendarSettings, Days, Gestures }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -173,11 +214,19 @@ class MainActivity : ComponentActivity() {
     /** A calm app that was asked for while the service that makes it calm was not running. */
     private class CalmOff(val app: PortedApp, val openAt: (() -> Boolean)?)
 
+    /** The event or to-do shown on top of whatever you were looking at. */
+    private var shownItem by mutableStateOf<AgendaItem?>(null)
+    private val calendarPrefs by lazy { CalendarPrefs(applicationContext) }
+    /** Kept here so the calendar is where you left it after opening another page. */
+    private val calendarGrid by lazy { CalendarGridState(calendarPrefs.mode, calendarPrefs.hourDp) }
+    private var gridEvents by mutableStateOf<List<CalEvent>?>(null)
+    private var gridFailed by mutableStateOf(false)
     private var calmOff by mutableStateOf<CalmOff?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         JobStore.load(this)
+        if (DayKeeper.on(this)) DaySaver.schedule(this)
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
@@ -244,6 +293,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         pages.clear()
+        shownItem = null
         gate = null
         calmOff = null
         fromSwipe = false
@@ -392,6 +442,7 @@ class MainActivity : ComponentActivity() {
                         driveCount = remember(refresh) {
                             com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
                         },
+                        daysOn = remember(refresh) { DayKeeper.on(this) },
                     ),
                     object : SettingsActions {
                         override fun back() = pop()
@@ -401,6 +452,8 @@ class MainActivity : ComponentActivity() {
                         override fun hiddenApps() = push(Page.HiddenApps)
                         override fun inboxApps() = push(Page.InboxApps)
                         override fun modes() = push(Page.Modes)
+                        override fun calendar() = push(Page.CalendarSettings)
+                        override fun days() = push(Page.Days)
                         override fun disconnectKula() { vault.disconnect(); refresh++ }
                         override fun drives() = push(Page.DriveAccounts)
                         override fun aiApps() = startActivity(Intent(this@MainActivity, com.rohan.calmports.agents.AgentTestActivity::class.java))
@@ -458,6 +511,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
+                    googleSuggestOn = remember(refresh) { SearchMemoryStore.googleOn(this) },
+                    onGoogleSuggest = { SearchMemoryStore.setGoogle(this, !SearchMemoryStore.googleOn(this)); refresh++ },
                 )
             }
             Page.DriveAccounts -> {
@@ -572,7 +627,9 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             }
+            Page.CalendarSettings -> CalendarSettingsPage(vault, ::pop)
             Page.Modes -> ModesScreen(onClose = ::pop)
+            Page.Days -> DaysPage(apps, ::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
             Page.KulaInbox -> KulaInboxScreen(vault, onClose = ::pop)
             Page.HomeApps -> HomeAppsContent(
@@ -615,6 +672,158 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        ShownItem(vault, data, calendarTick)
+    }
+
+    /** An event or to-do, over whatever page it was opened from, so going back puts you right where you were. */
+    @Composable
+    private fun ShownItem(vault: Vault, data: HomeData?, calendarTick: Int) {
+        val item = shownItem
+        var last by remember { mutableStateOf<AgendaItem?>(null) }
+        if (item != null && last != item) last = item
+        val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        LaunchedEffect(item) { if (item != null) focus.clearFocus() }
+        AnimatedVisibility(
+            item != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(260)) { it / 12 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 12 },
+        ) {
+            val showing = last ?: return@AnimatedVisibility
+            BackHandler { shownItem = null }
+            var notice by remember(showing) { mutableStateOf("") }
+            var read by remember(showing) { mutableStateOf<Result<EventDetails?>?>(null) }
+            if (showing.kind == Kind.Event) LaunchedEffect(showing, refresh, calendarTick) {
+                read = withContext(Dispatchers.IO) { EventReader.read(applicationContext, showing) }
+            }
+            fun open(intent: Intent, problem: String) { notice = if (runCatching { startActivity(intent) }.isSuccess) "" else problem }
+            val details = read?.getOrNull()
+            androidx.compose.foundation.layout.Box(Modifier.pointerInput(Unit) {}) {
+                EventContent(
+                    EventUi(showing, LocalDate.now(), details, gone = read?.isSuccess == true && details == null, failed = read?.isFailure == true, notice = notice),
+                    object : EventActions {
+                        override fun back() { shownItem = null }
+                        override fun openSource() {
+                            val source = details?.source ?: return
+                            if (source.showsEvent && CalendarApp.openEvent(this@MainActivity, details.item, source.app)) return
+                            val app = source.app?.let { packageManager.getLaunchIntentForPackage(it) }
+                            if (app == null) notice = "${source.name} couldn't be opened." else open(app, "${source.name} couldn't be opened.")
+                        }
+                        override fun openInCalendar() {
+                            if (!CalendarApp.openEvent(this@MainActivity, details?.item ?: showing)) notice = "No calendar app could open that."
+                        }
+                        override fun openLink(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "Nothing could open that link.")
+                        override fun openMap(place: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(place))), "No maps app found.")
+                        override fun tick() = editTodo(data, showing, { vault.tickTodo(showing.sourceRel, it, showing.rawTaskText) }, ::saved)
+                        override fun reschedule(newDue: String) =
+                            editTodo(data, showing, { vault.rescheduleTodo(showing.sourceRel, it, showing.rawTaskText, newDue) }, ::saved)
+                        private fun saved(problem: String) { if (problem.isEmpty()) shownItem = null else notice = problem }
+                        override fun openNote() {
+                            lifecycleScope.launch {
+                                val uri = withContext(Dispatchers.IO) { runCatching { vault.fileUri(showing.sourceRel) }.getOrNull() }
+                                val opened = uri != null && listOf("text/markdown", "text/plain").any { type ->
+                                    runCatching {
+                                        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                                    }.isSuccess
+                                }
+                                notice = if (opened) "" else "Nothing on this phone could open that note."
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    /** Writes only if the note is still as it was when the list was read. [done] gets what went wrong, or nothing. */
+    private fun editTodo(data: HomeData?, todo: AgendaItem, write: (SafeEdit.Snapshot) -> SaveResult, done: (String) -> Unit) {
+        val snapshot = data?.todoSnapshots?.get(todo.sourceRel)
+        lifecycleScope.launch {
+            val result = if (snapshot == null) SaveResult.Conflict else withContext(Dispatchers.IO) {
+                runCatching { write(snapshot) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+            }
+            done(saveNotice(result, saved = ""))
+            refresh++
+        }
+    }
+
+    @Composable
+    private fun DaysPage(apps: List<PortedApp>, pop: () -> Unit) {
+        val scope = rememberCoroutineScope()
+        var tick by remember { mutableIntStateOf(0) }
+        var on by remember { mutableStateOf(DayKeeper.on(this)) }
+        var days by remember { mutableStateOf<List<Day>?>(null) }
+        var from by remember { mutableStateOf<Sources?>(null) }
+        val names = remember(apps) { apps.associate { it.packageName to it.label } }
+        val label = { app: String -> if (app == DayLog.PRIVATE) "Private apps" else names[app] ?: app }
+        LaunchedEffect(refresh, tick) {
+            days = withContext(Dispatchers.IO) {
+                runCatching { DayKeeper.save(applicationContext) }
+                runCatching { DayKeeper.all(applicationContext) }.getOrDefault(emptyList())
+            }
+            from = withContext(Dispatchers.IO) { runCatching { DayKeeper.sources(applicationContext) }.getOrNull() }
+            on = DayKeeper.on(this@MainActivity)
+        }
+        fun change(work: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { runCatching(work) }; tick++ } }
+        val calendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
+        DaysContent(
+            DaysUi(
+                on, days, label = label, from = from,
+                usageGranted = remember(refresh) { UsageReader.granted(this) },
+                calendarGranted = remember(refresh) { CalendarReader.granted(this) },
+            ),
+            object : DaysActions {
+                override fun back() = pop()
+                override fun toggle() = change { if (DayKeeper.on(applicationContext)) DayKeeper.pause(applicationContext) else DayKeeper.start(applicationContext) }
+                override fun allowUsage() { runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } }
+                override fun allowCalendar() { runCatching { calendar.launch(android.Manifest.permission.READ_CALENDAR) } }
+                override fun share() {
+                    // The newest month, cut to what another app can be handed at once.
+                    val text = DayLog.report(days.orEmpty().take(31), ZoneId.systemDefault(), label).takeLast(200_000)
+                    runCatching {
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share your days"))
+                    }
+                }
+                override fun delete() = change { DayKeeper.deleteAll(applicationContext) }
+            },
+        )
+    }
+
+    @Composable
+    private fun CalendarSettingsPage(vault: Vault, pop: () -> Unit) {
+        var tick by remember { mutableIntStateOf(0) }
+        var hidden by remember { mutableStateOf(calendarPrefs.hidden) }
+        var ui by remember { mutableStateOf(CalendarSettingsUi(granted = CalendarReader.granted(this), calendars = null)) }
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
+        val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) { vault.remember(uri); refresh++ }
+        }
+        LaunchedEffect(tick, refresh) {
+            ui = withContext(Dispatchers.IO) {
+                val list = CalendarList.read(applicationContext)
+                val events = CalendarReader.events(applicationContext, LocalDate.now().minusDays(28), 84, ZoneId.systemDefault())
+                CalendarSettingsUi(
+                    granted = CalendarReader.granted(applicationContext), calendars = list ?: emptyList(), failed = list == null,
+                    outlookInstalled = CalendarList.outlook(applicationContext) != null,
+                    kulaConnected = vault.vaultStatus() == VaultStatus.Connected,
+                    colors = events.groupBy { it.color }.toList().sortedByDescending { it.second.size }
+                        .map { (color, of) -> ColorUse(color, of.map { it.title }.distinct().take(2).joinToString(", ")) },
+                )
+            }
+        }
+        CalendarSettingsContent(
+            ui.copy(hidden = hidden),
+            object : CalendarSettingsActions {
+                override fun back() = pop()
+                override fun allow() { runCatching { permission.launch(android.Manifest.permission.READ_CALENDAR) } }
+                override fun connectKula() { runCatching { folder.launch(null) } }
+                override fun toggle(calendar: PhoneCalendar) { calendarPrefs.show(calendar.id, !calendar.shown); tick++ }
+                override fun openOutlook() { runCatching { startActivity(CalendarList.outlook(this@MainActivity)) } }
+                override fun addAccount() {
+                    runCatching { startActivity(Intent(Settings.ACTION_ADD_ACCOUNT).putExtra(Settings.EXTRA_ACCOUNT_TYPES, arrayOf("com.google"))) }
+                }
+                override fun hide(colors: Set<Int>) { calendarPrefs.hidden = colors; hidden = colors }
+            },
+        )
     }
 
     /** Inbox, Home and Calendar, side by side. */
@@ -704,6 +913,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(goHome) { hold.cancel(); memo.close() }
+        // Leaving Search just as its keyboard is opening can let the keyboard arrive late and stay over Home.
+        LaunchedEffect(Unit) {
+            val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            val keyboard = androidx.core.view.WindowInsetsCompat.Type.ime()
+            repeat(20) {
+                val up = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(keyboard) == true
+                if (up && pager.currentPage == HOME && !memo.open && shownItem == null) bars.hide(keyboard)
+                delay(150)
+            }
+        }
 
         // Sending takes over the screen, so it only starts while you are here, a few seconds after you ask.
         val queued = jobs.filter { it.state == JobState.Queued }.map { it.id }
@@ -815,11 +1034,36 @@ class MainActivity : ComponentActivity() {
             review(text)
         }
 
+        // Your day: one suggestion, one question in the evening.
+        var dayCard by remember { mutableStateOf<DayCard?>(null) }
+        var dayTick by remember { mutableIntStateOf(0) }
+        /** The day being talked about while the phone's own listening screen is open. */
+        var eveningAbout by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(data) {
+            val d = data ?: return@LaunchedEffect
+            withContext(Dispatchers.IO) { runCatching { DayKeeper.save(applicationContext, d.done) } }
+            dayTick++
+        }
+        LaunchedEffect(data, dayTick, now.toLocalDate(), now.hour, now.minute) {
+            val d = data ?: return@LaunchedEffect
+            dayCard = withContext(Dispatchers.IO) { runCatching { DayKeeper.card(applicationContext, d, LocalDateTime.now()) }.getOrNull() }
+        }
+        fun keepDay(work: () -> Unit) {
+            lifecycleScope.launch {
+                if (withContext(Dispatchers.IO) { runCatching(work) }.isFailure) say("Couldn't save that.")
+                dayTick++
+            }
+        }
+
         val memoFallback = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!text.isNullOrBlank()) heard(text, "")
+            val day = eveningAbout
+            eveningAbout = null
+            if (text.isNullOrBlank()) return@rememberLauncherForActivityResult
+            if (day != null) keepDay { DayKeeper.evening(applicationContext, day, text) } else heard(text, "")
         }
         val memoMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            eveningAbout = null
             say(if (granted) "Hold Memo and speak" else "Allow the microphone to record, or tap Memo to type.")
         }
         /** False if it can't listen right now, after asking for whatever is missing. */
@@ -880,6 +1124,38 @@ class MainActivity : ComponentActivity() {
                 }
             }
             override fun holdEnd() = hold.release()
+        }
+
+        val dayActions = object : DayActions {
+            override fun start() = keepDay {
+                DayKeeper.start(applicationContext)
+                DayKeeper.save(applicationContext, data?.done)
+            }
+            override fun noThanks() = keepDay { DayKeeper.hideOffer(applicationContext) }
+            override fun open() = push(Page.Days)
+            override fun answer(answer: Answer) {
+                keepDay { DayKeeper.answer(applicationContext, answer) }
+                if (answer == Answer.Else) memo.ask(
+                    MemoAsk("What instead?", "A few words, or Discard to leave it", "Save") { text -> keepDay { DayKeeper.instead(applicationContext, text) } },
+                )
+            }
+            override fun eveningType(date: String) = memo.ask(
+                MemoAsk(if (date == LocalDate.now().toString()) "What did today go to?" else "What did yesterday go to?", "Anything counts, rest too", "Save") { text ->
+                    keepDay { DayKeeper.evening(applicationContext, date, text) }
+                },
+            )
+            override fun eveningSkip(date: String) = keepDay { DayKeeper.evening(applicationContext, date, "") }
+            override fun eveningHoldStart(date: String) {
+                eveningAbout = date
+                if (!canListen()) return
+                eveningAbout = null
+                memo.stage = MemoStage.Recording
+                hold.start { text, problem ->
+                    memo.close()
+                    if (text.isEmpty()) say(problem) else keepDay { DayKeeper.evening(applicationContext, date, text.replace('\n', ' ')) }
+                }
+            }
+            override fun eveningHoldEnd() = hold.release()
         }
 
         fun requeue(job: AgentJob, change: (AgentJob) -> AgentJob = { it }) =
@@ -949,7 +1225,7 @@ class MainActivity : ComponentActivity() {
         HorizontalPager(state = pager) { page ->
             when (page) {
                 INBOX -> InboxScreen(refresh, onToRead = { push(Page.ToRead) }, agentsUi, agentActions) { item -> openFromInbox(item, byPackage) }
-                CALENDAR -> CalendarPage(vault, now.toLocalDate(), data)
+                CALENDAR -> CalendarPage(vault, now, data)
                 else -> {
                     val conversations by MessageInbox.list.collectAsState()
                     val inboxPrefs = remember { InboxPrefs(this@MainActivity) }
@@ -979,6 +1255,7 @@ class MainActivity : ComponentActivity() {
                             weather = weatherText,
                             memoStatus = if (queued.isNotEmpty()) (if (queued.size == 1) "Sending 1 job in a moment" else "Sending ${queued.size} jobs in a moment") else memoStatus,
                             memoAction = if (queued.isNotEmpty()) "Stop" else if (discarded.isNotEmpty()) "Undo" else null,
+                            day = dayCard,
                         ),
                         object : HomeActions {
                             override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
@@ -1006,6 +1283,7 @@ class MainActivity : ComponentActivity() {
                                 if (!opened) swipeTo(INBOX)
                             }
                             override fun calendar() = swipeTo(CALENDAR)
+                            override fun show(item: AgendaItem) { shownItem = item }
                             override fun inbox() = swipeTo(INBOX)
                             override fun toRead() = push(Page.ToRead)
                             override fun apps() = push(Page.Apps)
@@ -1026,6 +1304,7 @@ class MainActivity : ComponentActivity() {
                                 memo.type(words)
                             }
                             override fun memoHoldStart() {
+                                eveningAbout = null
                                 if (!canListen()) return
                                 memo.stage = MemoStage.Recording
                                 hold.start(::heard)
@@ -1048,23 +1327,49 @@ class MainActivity : ComponentActivity() {
                             override fun call() {
                                 dial(this@MainActivity, "")
                             }
+                            override fun messages() = openMessages(byPackage)
                             override fun camera() {
                                 runCatching { startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
                             }
                         },
+                        dayActions,
                     )
                 }
             }
         }
         MemoContent(
             memo, hold.words, hold.level, hold.active, readiness, jobs,
-            nextLabel = if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready)) "Send" else "Next",
+            nextLabel = memo.ask?.button ?: if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready)) "Send" else "Next",
             memoActions,
         )
     }
 
     @Composable
-    private fun CalendarPage(vault: Vault, today: LocalDate, data: HomeData?) {
+    private fun CalendarPage(vault: Vault, now: LocalDateTime, data: HomeData?) {
+        val today = now.toLocalDate()
+        val grid = calendarGrid
+        val hour = now.hour + now.minute / 60f
+        // Left alone for a while, or a new day: back to today.
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            if (System.currentTimeMillis() - grid.leftAt > CalendarGridState.STALE_MS && grid.h > 0) grid.place(today.toEpochDay(), hour)
+            onDispose {
+                grid.leftAt = System.currentTimeMillis()
+                saveGrid()
+            }
+        }
+        val newDay = remember(today) { grid.shownToday != 0L && grid.shownToday != today.toEpochDay() }
+        LaunchedEffect(today) { if (newDay && grid.h > 0) grid.place(today.toEpochDay(), hour) }
+        val stretch by remember { androidx.compose.runtime.derivedStateOf { grid.stretch } }
+        val listed = grid.mode == CalendarGridState.LIST
+        LaunchedEffect(stretch, data, listed) {
+            if (listed || data == null) return@LaunchedEffect
+            val from = LocalDate.ofEpochDay(stretch * CalendarGridState.STRETCH - CalendarGridState.MARGIN)
+            val read = withContext(Dispatchers.IO) {
+                CalendarReader.read(applicationContext, from, CalendarGridState.STRETCH + 2 * CalendarGridState.MARGIN, ZoneId.systemDefault())
+            }
+            gridFailed = read == null
+            if (read != null) gridEvents = read
+        }
         var notice by remember { mutableStateOf("") }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -1077,39 +1382,38 @@ class MainActivity : ComponentActivity() {
                 calendarGranted = data?.calendarGranted ?: true,
                 vaultConnected = data?.vaultConnected ?: true,
                 vaultLost = data?.vaultStatus == VaultStatus.PermissionLost,
-                loading = data == null,
-                failed = data?.calendarFailed == true,
+                loading = data == null || !listed && gridEvents == null && !gridFailed,
+                failed = if (listed) data?.calendarFailed == true else gridFailed,
+                now = now,
+                events = gridEvents.orEmpty(),
+                todos = data?.todos.orEmpty(),
+                undated = data?.undated.orEmpty(),
+                hidden = remember(refresh) { calendarPrefs.hidden },
                 notice = notice,
             ),
             object : CalendarActions {
-                override fun open(event: AgendaItem) {
-                    notice = if (CalendarApp.openEvent(this@MainActivity, event)) "" else "No calendar app could open that."
+                override fun open(event: AgendaItem) { shownItem = event }
+                override fun newEvent(startMs: Long, endMs: Long) {
+                    notice = if (CalendarApp.newEvent(this@MainActivity, startMs = startMs, endMs = endMs)) "" else "No calendar app found."
                 }
-                override fun newEvent() {
-                    notice = if (CalendarApp.newEvent(this@MainActivity)) "" else "No calendar app found."
+                override fun openApp(day: LocalDate?) {
+                    val at = day?.atTime(now.toLocalTime())?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: System.currentTimeMillis()
+                    notice = if (CalendarApp.open(this@MainActivity, at)) "" else "No calendar app found."
                 }
-                override fun openApp() {
-                    notice = if (CalendarApp.open(this@MainActivity)) "" else "No calendar app found."
-                }
+                override fun viewChanged() = saveGrid()
                 override fun allowCalendar() { runCatching { permission.launch(android.Manifest.permission.READ_CALENDAR) } }
                 override fun connectKula() { runCatching { folder.launch(null) } }
-                override fun tick(todo: AgendaItem) = edit(todo) { vault.tickTodo(todo.sourceRel, it, todo.rawTaskText) }
+                override fun tick(todo: AgendaItem) = editTodo(data, todo, { vault.tickTodo(todo.sourceRel, it, todo.rawTaskText) }) { notice = it }
                 override fun reschedule(todo: AgendaItem, newDue: String) =
-                    edit(todo) { vault.rescheduleTodo(todo.sourceRel, it, todo.rawTaskText, newDue) }
-
-                /** Writes only if the note is still as it was when the list was read. */
-                private fun edit(todo: AgendaItem, write: (SafeEdit.Snapshot) -> SaveResult) {
-                    val snapshot = data?.todoSnapshots?.get(todo.sourceRel)
-                    lifecycleScope.launch {
-                        val result = if (snapshot == null) SaveResult.Conflict else withContext(Dispatchers.IO) {
-                            runCatching { write(snapshot) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
-                        }
-                        notice = saveNotice(result, saved = "")
-                        refresh++
-                    }
-                }
+                    editTodo(data, todo, { vault.rescheduleTodo(todo.sourceRel, it, todo.rawTaskText, newDue) }) { notice = it }
             },
+            grid,
         )
+    }
+
+    private fun saveGrid() {
+        calendarPrefs.mode = calendarGrid.mode
+        if (calendarGrid.h > 0) calendarPrefs.hourDp = calendarGrid.h / resources.displayMetrics.density
     }
 
     private class TodoTarget(
@@ -1164,7 +1468,7 @@ class MainActivity : ComponentActivity() {
         // Expensive provider/disk reads run only when data may have changed — never on every notification tick.
         LaunchedEffect(refresh) {
             indexing = true
-            val built = withContext(Dispatchers.IO) {
+            val built = withContext(Dispatchers.IO) { runCatching {
                 val entries = ArrayList<SearchEntry>()
                 val eventsById = HashMap<String, AgendaItem>()
                 val todosById = HashMap<String, TodoTarget>()
@@ -1228,6 +1532,8 @@ class MainActivity : ComponentActivity() {
                             eventId = e.eventId,
                             startMs = e.startMs,
                             endMs = e.endMs,
+                            color = e.color,
+                            allDay = e.allDay,
                         )
                         val id = "cal:${e.eventId}:$idx"
                         val detail = listOf(time.ifEmpty { "All day" }, e.location, e.calendar)
@@ -1345,8 +1651,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 DiskSearchIndex(entries, eventsById, todosById, readById, localDriveById, ocrById, expandedDetails, contactPhones)
-            }
-            diskIndex = built
+            }.getOrNull() }
+            // If something odd got in the way, keep what search already knew.
+            if (built != null) diskIndex = built
             indexing = false
         }
 
@@ -1365,6 +1672,7 @@ class MainActivity : ComponentActivity() {
                 "page:home-apps" to { push(Page.HomeApps) },
                 "page:hidden-apps" to { push(Page.HiddenApps) },
                 "page:inbox-apps" to { push(Page.InboxApps) },
+                "page:calendar-settings" to { push(Page.CalendarSettings) },
                 "page:drive-accounts" to { push(Page.DriveAccounts) },
             )
         }
@@ -1372,6 +1680,7 @@ class MainActivity : ComponentActivity() {
             listOf(
                 SearchEntry("page:inbox", SearchKind.Shortcut, "Inbox", "Messages, emails, missed calls"),
                 SearchEntry("page:calendar", SearchKind.Shortcut, "Calendar", "Events and Kula to-dos"),
+                SearchEntry("page:calendar-settings", SearchKind.Shortcut, "Calendar settings", "Google, Outlook and Kula, and what shows"),
                 SearchEntry("page:to-read", SearchKind.Shortcut, "To read", "Saved links, notes, and files"),
                 SearchEntry("page:kula-inbox", SearchKind.Shortcut, "Kula inbox", "Recent quick captures"),
                 SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Pauses, limits, grayscale"),
@@ -1409,7 +1718,32 @@ class MainActivity : ComponentActivity() {
         val allEntries = remember(appEntries, diskIndex.entries, inboxData.first, shortcutEntries, systemEntries) {
             appEntries + diskIndex.entries + inboxData.first + shortcutEntries + systemEntries
         }
-        val rawLocalResults = remember(query, allEntries) { UniversalSearch.search(query, allEntries) }
+        // What you pick often, lately or at this hour comes first, and so does what is on now or today.
+        var memory by remember { mutableStateOf(SearchMemoryStore.load(this)) }
+        fun learn(key: String, label: String) {
+            memory = SearchMemory.record(memory, key, label, query, System.currentTimeMillis(), LocalTime.now().hour)
+            SearchMemoryStore.save(this@MainActivity, memory)
+        }
+        val rawLocalResults = remember(query, allEntries, memory) {
+            val nowMs = System.currentTimeMillis()
+            val hour = LocalTime.now().hour
+            val picked = memory.associateBy { it.key }
+            UniversalSearch.search(query, allEntries, boost = { e ->
+                val learned = picked[SearchMemory.keyOf(e)]?.let { SearchMemory.boost(it, query, nowMs, hour) } ?: 0
+                learned + Suggest.nowBoost(e, diskIndex.eventsById[e.id]?.takeIf { !it.allDay }, nowMs)
+            })
+        }
+        val personQuery = remember(query) { Suggest.person(query) }
+        val people = remember(personQuery, diskIndex.entries, memory) {
+            if (personQuery == null) emptyList()
+            else {
+                val picked = memory.associateBy { it.key }
+                UniversalSearch.search(
+                    personQuery.name, diskIndex.entries.filter { it.kind == SearchKind.Contact }, maxPerKind = 3,
+                    boost = { e -> picked[SearchMemory.keyOf(e)]?.let { SearchMemory.boost(it, "", System.currentTimeMillis(), LocalTime.now().hour) } ?: 0 },
+                ).filter { it.score >= Suggest.STRONG }
+            }
+        }
         val localResults = remember(query, rawLocalResults, diskIndex.ocrById) {
             if (query.isBlank()) rawLocalResults
             else rawLocalResults.map { hit ->
@@ -1465,6 +1799,45 @@ class MainActivity : ComponentActivity() {
             driveSearching = false
         }
 
+        // Google's suggestions. The last ones that still fit stay up until new ones come, so nothing flickers.
+        val googleOn = remember(refresh) { SearchMemoryStore.googleOn(this) }
+        val askGoogle = googleOn && action == null && calcResult == null && openUrl == null && phoneNumber == null &&
+            people.isEmpty() && Suggest.mayAskGoogle(query)
+        var google by remember { mutableStateOf<List<String>>(emptyList()) }
+        val googleSeen = remember { HashMap<String, List<String>>() }
+        LaunchedEffect(query.trim(), askGoogle) {
+            val q = query.trim()
+            if (!askGoogle) { google = emptyList(); return@LaunchedEffect }
+            googleSeen[q]?.let { google = it; return@LaunchedEffect }
+            google = google.filter { it.startsWith(q, ignoreCase = true) }
+            delay(150)
+            val got = withContext(Dispatchers.IO) { GoogleSuggest.fetch(q) } ?: return@LaunchedEffect
+            googleSeen[q] = got
+            google = got
+        }
+        val past = remember(query, memory) {
+            if (action != null) emptyList()
+            else SearchMemory.webMatches(memory, query, System.currentTimeMillis(), LocalTime.now().hour)
+        }
+        val suggestions = remember(query, past, google, localResults) {
+            val yours = localResults.any { it.entry.kind != SearchKind.App && it.score >= Suggest.STRONG }
+            Suggest.rows(
+                query, past, google,
+                skip = localResults.filter { it.entry.kind == SearchKind.App }.mapTo(HashSet()) { it.entry.title },
+                max = if (yours) Suggest.FEW_ROWS else Suggest.MAX_ROWS,
+            )
+        }
+        val ghost = remember(query, localResults, past, google, driveResults, people) {
+            Suggest.ghost(
+                query,
+                localResults.filter { it.entry.kind == SearchKind.App }.map { it.entry.title } +
+                    past.map { it.label } +
+                    localResults.filter { it.entry.kind != SearchKind.App }.map { it.entry.title } +
+                    driveResults.map { it.entry.title } + google,
+                people.map { it.entry.title },
+            )
+        }
+
         val command = when (action) {
             is QuickAction.Todo -> action.describe(TodoFormat.today())
             is QuickAction.Note -> action.describe()
@@ -1496,11 +1869,31 @@ class MainActivity : ComponentActivity() {
                 driveResults = driveResults,
                 driveSearching = driveSearching,
                 driveNeedsReconnect = driveNeedsReconnect,
+                ghost = ghost,
+                suggestions = suggestions,
+                people = people,
+                personVerb = personQuery?.verb,
             ),
             object : AppsActions {
                 override fun back() = pop()
                 override fun query(text: String) { query = text; notice = "" }
-                override fun open(app: PortedApp) = this@MainActivity.open(app)
+                override fun open(app: PortedApp) {
+                    if (query.isNotBlank()) learn("app:${app.packageName}", app.label)
+                    this@MainActivity.open(app)
+                }
+                override fun searchFor(text: String) {
+                    learn(SearchMemory.webKey(text), text)
+                    if (!WebSearch.openInGoogleApp(this@MainActivity, text)) notice = "No Google app or browser found."
+                }
+                override fun forget(text: String) {
+                    memory = SearchMemory.forget(memory, SearchMemory.webKey(text))
+                    SearchMemoryStore.save(this@MainActivity, memory)
+                }
+                override fun person(result: SearchResult) {
+                    learn(SearchMemory.keyOf(result.entry), result.entry.title)
+                    val phone = diskIndex.contactPhones[result.entry.id] ?: result.entry.detail
+                    if (personQuery?.verb == PersonQuery.Verb.Message) messageNumber(phone) else callNumber(phone)
+                }
                 override fun settings() = push(Page.Settings)
                 override fun driveAccounts() = push(Page.DriveAccounts)
                 override fun voice() {
@@ -1532,9 +1925,7 @@ class MainActivity : ComponentActivity() {
                 }
                 override fun web() {
                     // Always search through the Google app (not Chrome).
-                    if (!WebSearch.openInGoogleApp(this@MainActivity, query.trim())) {
-                        notice = "No Google app or browser found."
-                    }
+                    if (query.isNotBlank()) searchFor(query.trim())
                 }
                 override fun drive() {
                     if (!WebSearch.openGoogleDrive(this@MainActivity, query.trim())) {
@@ -1554,6 +1945,7 @@ class MainActivity : ComponentActivity() {
                 }
                 override fun openResult(result: SearchResult) {
                     val entry = result.entry
+                    learn(SearchMemory.keyOf(entry), entry.title)
                     when (entry.kind) {
                         SearchKind.Contact -> {
                             val phone = diskIndex.contactPhones[entry.id] ?: entry.detail
@@ -1561,7 +1953,7 @@ class MainActivity : ComponentActivity() {
                         }
                         SearchKind.Calendar -> {
                             val event = diskIndex.eventsById[entry.id] ?: return
-                            if (!CalendarApp.openEvent(this@MainActivity, event)) notice = "No calendar app could open that."
+                            shownItem = event
                         }
                         SearchKind.Todo -> openPagerTab(CALENDAR)
                         SearchKind.Note -> push(Page.KulaInbox)
@@ -1671,6 +2063,14 @@ class MainActivity : ComponentActivity() {
         }
         val app = byPackage[item.packageName] ?: return
         open(app, openAt = item.sbnKeys.takeIf { it.isNotEmpty() }?.let { keys -> { MessageListener.open(keys) } })
+    }
+
+    /** Opens the default messages app, or whichever one the phone offers. */
+    private fun openMessages(byPackage: Map<String, PortedApp>) {
+        val app = runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull()?.let { byPackage[it] }
+        if (app != null) return open(app)
+        runCatching { startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)) }
+            .onFailure { android.widget.Toast.makeText(this, "No messages app found.", android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     /** Opens an app, after the current mode has had its say. */

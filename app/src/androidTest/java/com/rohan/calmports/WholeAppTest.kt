@@ -1,0 +1,295 @@
+package com.rohan.calmports
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars
+import android.provider.CalendarContract.Events
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+/** Opens the real app and goes through every page, with a calendar full of awkward events. */
+@RunWith(AndroidJUnit4::class)
+class WholeAppTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val ctx: Context = ApplicationProvider.getApplicationContext()
+    private val today: LocalDate = LocalDate.now()
+    private lateinit var app: ActivityScenario<MainActivity>
+
+    private fun at(days: Long, hour: Int, minute: Int = 0) = today.plusDays(days).atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private fun utc(days: Long) = today.plusDays(days).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+    @Before fun start() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.RECORD_AUDIO)
+            .forEach { test.uiAutomation.grantRuntimePermission(ctx.packageName, it) }
+        test.uiAutomation.adoptShellPermissionIdentity(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        try { fill() } finally { test.uiAutomation.dropShellPermissionIdentity() }
+        ctx.getSharedPreferences("calm_home", 0).edit().putBoolean("setup_done", true).commit()
+        ctx.getSharedPreferences("calm_calendar", 0).edit().clear().commit()
+        ctx.getSharedPreferences("calm_days", 0).edit().clear().commit()
+        java.io.File(ctx.filesDir, "days").deleteRecursively()
+        app = ActivityScenario.launch(MainActivity::class.java)
+        see("Memo")
+    }
+
+    @After fun stop() = app.close()
+
+    private fun fill() {
+        val r = ctx.contentResolver
+        r.delete(Calendars.CONTENT_URI, "${Calendars.ACCOUNT_TYPE} = 'LOCAL'", null)
+        val asSync = Calendars.CONTENT_URI.buildUpon().appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+            .appendQueryParameter(Calendars.ACCOUNT_NAME, "Phone").appendQueryParameter(Calendars.ACCOUNT_TYPE, "LOCAL").build()
+        val id = ContentUris.parseId(r.insert(asSync, ContentValues().apply {
+            put(Calendars.ACCOUNT_NAME, "Phone"); put(Calendars.ACCOUNT_TYPE, "LOCAL"); put(Calendars.NAME, "Mine"); put(Calendars.CALENDAR_DISPLAY_NAME, "Mine")
+            put(Calendars.CALENDAR_COLOR, 0xFF9FE1E7.toInt()); put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_OWNER); put(Calendars.OWNER_ACCOUNT, "Phone")
+            put(Calendars.VISIBLE, 1); put(Calendars.SYNC_EVENTS, 1)
+        })!!)
+        fun event(title: String?, from: Long, to: Long?, more: ContentValues.() -> Unit = {}) {
+            r.insert(Events.CONTENT_URI, ContentValues().apply {
+                put(Events.CALENDAR_ID, id); put(Events.TITLE, title); put(Events.DTSTART, from); if (to != null) put(Events.DTEND, to)
+                put(Events.EVENT_TIMEZONE, ZoneId.systemDefault().id); more()
+            })
+        }
+        event("Lecture", at(0, 10), at(0, 11)) {
+            put(Events.EVENT_LOCATION, "Hall B"); put(Events.DESCRIPTION, "<p>Notes &amp; slides</p><a href=\"https://school.instructure.com/a?b=1&amp;c=2\">Canvas</a> {odd} [brackets] \\ $1")
+        }
+        event("Overlap one", at(0, 10, 15), at(0, 12))
+        event("Overlap two", at(0, 10, 30), at(0, 13)) { put(Events.EVENT_LOCATION, "https://us02web.zoom.us/j/1") }
+        event("Past midnight", at(0, 23), at(1, 2))
+        event("No length", at(0, 14), at(0, 14))
+        event("", at(0, 15), at(0, 15, 5))
+        event("🎉 שלום a very long title that goes on and on ".repeat(6), at(1, 9), at(1, 10))
+        event("Two days long", at(-1, 9), at(1, 18))
+        event("Every day", at(-20, 8), null) { put(Events.DURATION, "PT45M"); put(Events.RRULE, "FREQ=DAILY;COUNT=60") }
+        event("Whole day", utc(0), utc(1)) { put(Events.ALL_DAY, 1); put(Events.EVENT_TIMEZONE, "UTC") }
+        repeat(7) { n -> event("Long stay $n", utc(-n.toLong()), utc(30L + n)) { put(Events.ALL_DAY, 1); put(Events.EVENT_TIMEZONE, "UTC") } }
+        repeat(30) { n -> event("Later $n", at(3L + n, 7 + n % 12), at(3L + n, 9 + n % 12)) { put(Events.EVENT_COLOR, 0xFFDC2127.toInt() + n * 997) } }
+    }
+
+    private fun has(m: SemanticsMatcher) = compose.onAllNodes(m).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+    private fun see(words: String, part: Boolean = false) = see(hasText(words, substring = part), words)
+    private fun see(m: SemanticsMatcher, words: String) = wait("\"$words\" to show") { has(m) }
+    private fun wait(what: String, until: () -> Boolean) = try {
+        compose.waitUntil(what, 20_000, until)
+    } catch (e: ComposeTimeoutException) {
+        val shown = compose.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes(atLeastOneRootRequired = false).flatMap { n ->
+            n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        }
+        throw AssertionError("Waited for $what. Saved: ${ctx.getSharedPreferences("calm_calendar", 0).all}. On screen: ${shown.joinToString(" | ").take(900)}", e)
+    }
+    /** Scrolls the calendar list to a line. */
+    private fun scrollTo(words: String) {
+        see(hasScrollToNodeAction(), "a list")
+        wait("\"$words\" in the list") {
+            compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().indices.any { i ->
+                runCatching { compose.onAllNodes(hasScrollToNodeAction())[i].performScrollToNode(hasText(words)) }.isSuccess
+            }
+        }
+    }
+    private fun tap(words: String, part: Boolean = false) { see(words, part); compose.onAllNodes(hasText(words, substring = part)).onFirst().performClick(); compose.waitForIdle() }
+    private fun back() { app.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle() }
+    private val grid = hasContentDescription("Calendar, ", substring = true)
+    private fun calendar() { compose.onRoot().performTouchInput { swipeLeft() }; see("3 days") }
+
+    @Test fun homeMemoAndInbox() {
+        tap("Memo")
+        see("Discard")
+        compose.onNode(hasSetTextAction()).performTextInput("Ask Claude to plan the page. Remind me to buy milk tomorrow at 5pm. Book a table {odd} [x]")
+        tap("Next")
+        compose.waitForIdle()
+        back()
+        compose.waitForIdle()
+        app.recreate()
+        see("Memo")
+        compose.onRoot().performTouchInput { swipeRight() }
+        see("To read")
+        compose.onRoot().performTouchInput { swipeLeft() }
+        see("Memo")
+    }
+
+    @Test fun everyEventOpens() {
+        calendar()
+        listOf("Lecture", "Overlap one", "Overlap two", "Past midnight", "No length", "(no title)", "Every day", "Whole day", "Two days long").forEach {
+            scrollTo(it)
+            tap(it)
+            see("FROM")
+            back()
+            see("3 days")
+        }
+    }
+
+    @Test fun calendarViewsTakeAnyTouch() {
+        calendar()
+        for (view in listOf("Week", "3 days", "Day", "Week")) {
+            tap(view)
+            see(grid, view)
+            wait("events in $view") { has(grid and !hasContentDescription(" 0 items", substring = true)) }
+            val g = compose.onNode(grid)
+            repeat(3) { g.performTouchInput { swipe(Offset(width * .85f, height * .6f), Offset(width * .25f, height * .6f), 120) } }
+            repeat(4) { g.performTouchInput { swipe(Offset(width * .25f, height * .6f), Offset(width * .85f, height * .6f), 120) } }
+            g.performTouchInput { swipe(Offset(centerX, height * .8f), Offset(centerX, height * .3f), 90) }
+            g.performTouchInput { swipe(Offset(centerX, height * .4f), Offset(centerX, height * .95f), 90) }
+            g.performTouchInput { pinch(Offset(centerX, centerY - 50), Offset(centerX, centerY - 400), Offset(centerX, centerY + 50), Offset(centerX, centerY + 400), 200) }
+            g.performTouchInput { pinch(Offset(centerX, centerY - 400), Offset(centerX, centerY - 10), Offset(centerX, centerY + 400), Offset(centerX, centerY + 10), 200) }
+            g.performTouchInput { pinch(Offset(centerX - 60, centerY), Offset(centerX - 400, centerY), Offset(centerX + 60, centerY), Offset(centerX + 400, centerY), 200) }
+            g.performTouchInput { pinch(Offset(centerX - 400, centerY), Offset(centerX - 20, centerY), Offset(centerX + 400, centerY), Offset(centerX + 20, centerY), 200) }
+            g.performTouchInput { click(Offset(width * .9f, height * .9f)); advanceEventTime(60); click(Offset(width * .9f, height * .9f)) }
+            compose.waitForIdle()
+            if (has(hasText("Back"))) back()   // the tap opened an event
+            tap("Today")
+        }
+        tap("List")
+        scrollTo("Lecture")
+    }
+
+    @Test fun calendarRemembersItsView() {
+        calendar()
+        tap("Week")
+        see(grid, "the week")
+        wait("events in the week") { has(grid and !hasContentDescription(" 0 items", substring = true)) }
+        wait("the view to be saved") { ctx.getSharedPreferences("calm_calendar", 0).getInt("mode", 0) == 7 }
+        compose.onRoot().performTouchInput { swipe(Offset(width * .3f, 260f), Offset(width * .95f, 260f), 150) }
+        see("Memo")
+        calendar()
+        see(grid, "the week again")
+        app.recreate()
+        see("Memo")
+        calendar()
+        see(grid, "the week after restarting")
+    }
+
+    /** Swipes up for Apps, then goes through Settings, as there is no button for it on the calendar. */
+    private fun calendarSettings(then: () -> Unit) {
+        compose.onRoot().performTouchInput { swipeUp() }
+        tap("Settings")
+        see("Pinned apps")
+        tap("Calendar")
+        see("Mine")
+        then()
+        repeat(3) { back() }
+        see("Memo")
+    }
+
+    @Test fun homeHasNoInboxOrAppsButton() {
+        assertFalse(has(hasText("Apps")) || has(hasText("Inbox")))
+        compose.onRoot().performTouchInput { swipeUp() }
+        see(hasSetTextAction(), "Search after swiping up from the bottom edge")
+        back()
+        see("Memo")
+        compose.onAllNodes(hasText("Camera")).onFirst().performTouchInput { swipe(center, Offset(centerX, centerY - 500f), 200) }
+        see(hasSetTextAction(), "Search after swiping up from a tile")
+        back()
+        see("Memo")
+        compose.onRoot().performTouchInput { swipeRight() }
+        see("Inbox")
+        back()
+        see("Memo")
+        calendar()
+        assertFalse(has(hasText("Calendar settings", substring = true)))
+    }
+
+    @Test fun calendarSettingsHideAndShow() {
+        calendar()
+        see("Long stay 0")
+        back()
+        calendarSettings { tap("Mine") }
+        calendar()
+        wait("the calendar to be hidden") { !has(hasText("Long stay 0")) }
+        back()
+        calendarSettings { tap("Mine"); tap("Peacock") }
+        calendar()
+        wait("the color to be hidden") { !has(hasText("Long stay 0")) }
+        back()
+        calendarSettings { tap("Peacock") }
+        calendar()
+        scrollTo("Lecture")
+    }
+
+    @Test fun searchFindsAndOpens() {
+        compose.onRoot().performTouchInput { swipeUp() }
+        val box = hasSetTextAction()
+        see(box, "the search box")
+        for (words in listOf("lec", "{", "[", "todo call mum tomorrow at 5pm", "(2+3)*4", "\\", "note *")) {
+            compose.onNode(box).performTextInput(words)
+            compose.waitForIdle()
+            tap("Clear")
+        }
+        compose.onNode(box).performTextInput("Lecture")
+        see("Hall B", part = true)
+    }
+
+    @Test fun daysStartSaveAndDelete() {
+        fun openDays() {
+            app.close()
+            app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
+            tap("Your days")
+        }
+        openDays()
+        see("No days saved.")
+        tap("Save my days")
+        wait("saving to start") { ctx.getSharedPreferences("calm_days", 0).getBoolean("on", false) }
+        val file = java.io.File(ctx.filesDir, "days/$today.txt")
+        wait("today to be saved") { file.exists() && file.readText().contains("Lecture") }
+        repeat(2) { back() }
+        see("Memo")
+        openDays()
+        see("Share")
+        tap("Save my days")
+        wait("saving to stop") { !ctx.getSharedPreferences("calm_days", 0).getBoolean("on", true) }
+        scrollTo("Delete everything")
+        tap("Delete everything")
+        tap("Tap again to delete every day")
+        see("No days saved.")
+        assertFalse(file.exists())
+    }
+
+    @Test fun everySettingsPageOpens() {
+        app.close()
+        app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
+        for (page in listOf("Setup", "Calm apps", "Pinned apps", "Hidden apps", "Calendar", "Inbox apps", "Google Drives", "Modes", "Your days", "Swipes and search")) {
+            see("Pinned apps")
+            scrollTo(page)
+            tap(page)
+            compose.waitForIdle()
+            back()
+        }
+        see("Pinned apps")
+    }
+}

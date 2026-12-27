@@ -39,7 +39,7 @@ enum class WeatherProblem { LocationOff, NoLocation, NoAnswer }
 /** Pure formatting and parsing helpers for Open-Meteo responses (no API key, no account). */
 object WeatherFormat {
     private val FAHRENHEIT_COUNTRIES = setOf("US", "LR", "MM", "BS", "BZ", "KY", "PW", "PR", "GU", "VI", "AS", "MP")
-    private val CURRENT_BLOCK = Regex(""""current"\s*:\s*\{([^}]*)}""")
+    private val CURRENT_BLOCK = Regex(""""current"\s*:\s*\{([^}]*)\}""")
     private val TEMP_FIELD = Regex(""""temperature_2m"\s*:\s*(-?\d+(?:\.\d+)?)""")
     private val CODE_FIELD = Regex(""""weather_code"\s*:\s*(\d+)""")
 

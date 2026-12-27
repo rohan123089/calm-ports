@@ -30,6 +30,13 @@ object CalendarReader {
             android.content.ContentUris.appendId(it, to)
         }.build()
         val out = mutableListOf<CalEvent>()
+        val prefs = CalendarPrefs(ctx)
+        val off = prefs.off.joinToString(",")
+        val on = prefs.on.joinToString(",")
+        // What the calendar app shows, except where Calendar settings says otherwise.
+        val chosen = "((${CalendarContract.Instances.VISIBLE} = 1" +
+            (if (off.isEmpty()) "" else " AND ${CalendarContract.Instances.CALENDAR_ID} NOT IN ($off)") + ")" +
+            (if (on.isEmpty()) "" else " OR ${CalendarContract.Instances.CALENDAR_ID} IN ($on)") + ")"
         return runCatching {
             val found = ctx.contentResolver.query(
                 uri,
@@ -41,9 +48,10 @@ object CalendarReader {
                     CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
                     CalendarContract.Instances.EVENT_ID,
                     CalendarContract.Instances.EVENT_LOCATION,
+                    CalendarContract.Instances.DISPLAY_COLOR,
                 ),
                 // Leaves out events you said no to and ones that were called off, as calendar apps do.
-                "${CalendarContract.Instances.VISIBLE} = 1" +
+                chosen +
                     " AND (${CalendarContract.Instances.SELF_ATTENDEE_STATUS} IS NULL OR ${CalendarContract.Instances.SELF_ATTENDEE_STATUS} != ${CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED})" +
                     " AND (${CalendarContract.Instances.STATUS} IS NULL OR ${CalendarContract.Instances.STATUS} != ${CalendarContract.Events.STATUS_CANCELED})",
                 null,
@@ -54,7 +62,7 @@ object CalendarReader {
                     val title = c.getString(0)?.trim().orEmpty().ifEmpty { "(no title)" }
                     out += CalEvent(
                         title, c.getLong(1), c.getLong(2), c.getInt(3) == 1, c.getString(4).orEmpty(),
-                        eventId = c.getLong(5), location = c.getString(6)?.trim().orEmpty(),
+                        eventId = c.getLong(5), location = c.getString(6)?.trim().orEmpty(), color = CalendarColors.of(c.getInt(7)),
                     )
                 }
             }
