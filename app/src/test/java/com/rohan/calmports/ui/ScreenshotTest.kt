@@ -144,6 +144,21 @@ class ScreenshotTest {
         AppsContent(AppsUi(apps, query = "cam"), object : AppsActions {}, autoFocus = false)
     }
 
+    @Test fun appsSearchSuggestions() = shoot("apps-search-suggestions") {
+        AppsContent(
+            AppsUi(
+                apps, query = "ortho", ghost = "static hypotension",
+                suggestions = listOf(
+                    com.rohan.calmports.home.Suggestion("orthostatic hypotension", recent = true),
+                    com.rohan.calmports.home.Suggestion("orthopedic surgeon"),
+                    com.rohan.calmports.home.Suggestion("orthodontist near me"),
+                ),
+            ),
+            object : AppsActions {},
+            autoFocus = false,
+        )
+    }
+
     @Test fun appsSearchUniversal() = shoot("apps-search-universal") {
         val hits = listOf(
             com.rohan.calmports.home.SearchResult(

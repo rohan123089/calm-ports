@@ -49,6 +49,8 @@ object UniversalSearch {
         entries: List<SearchEntry>,
         maxTotal: Int = MAX_TOTAL,
         maxPerKind: Int = MAX_PER_KIND,
+        /** Points for what you usually pick, or what matters now. An exact name still wins. */
+        boost: (SearchEntry) -> Int = { 0 },
     ): List<SearchResult> {
         val trimmed = query.trim().replace(MULTI_SPACE, " ").lowercase(Locale.ROOT)
         if (trimmed.isEmpty()) return emptyList()
@@ -58,7 +60,11 @@ object UniversalSearch {
         val scored = ArrayList<SearchResult>()
         for (entry in entries) {
             val score = scoreEntry(trimmed, terms, entry)
-            if (score > 0) scored.add(SearchResult(entry, score))
+            if (score > 0) scored.add(SearchResult(entry, boosted(score, boost(entry))))
+        }
+        // Nothing fits: allow for a slip of the finger ("calender", "whatsap").
+        if (scored.isEmpty()) {
+            for (entry in entries) if (almost(terms, entry)) scored.add(SearchResult(entry, boosted(TYPO, boost(entry))))
         }
 
         scored.sortWith(
@@ -78,6 +84,33 @@ object UniversalSearch {
         }
         return out
     }
+
+    private fun boosted(score: Int, extra: Int): Int =
+        if (score == 100) 100 + extra.coerceAtLeast(0) else (score + extra).coerceIn(1, 99)
+
+    /** Every word is one slip away from the start of a word in the title. Short words are too easy to mistake. */
+    private fun almost(terms: List<String>, entry: SearchEntry): Boolean {
+        val words = entry.title.lowercase(Locale.ROOT).split(WORD_SPLIT).filter { it.isNotEmpty() }
+        return terms.any { it.length >= 4 } && terms.all { t ->
+            words.any { w -> w.startsWith(t) || (t.length >= 4 && w.isNotEmpty() && w[0] == t[0] && oneSlip(t, w)) }
+        }
+    }
+
+    /** True if one letter missed, added, changed or swapped turns [typed] into the start of [word]. */
+    internal fun oneSlip(typed: String, word: String): Boolean {
+        var i = 0
+        while (i < typed.length && i < word.length && typed[i] == word[i]) i++
+        if (i == typed.length) return true
+        if (i == word.length) return typed.length == word.length + 1
+        val rest = typed.substring(i + 1)
+        return word.startsWith(rest, i + 1) || // changed
+            word.startsWith(rest, i) || // added
+            word.startsWith(typed.substring(i), i + 1) || // missed
+            (i + 1 < typed.length && i + 1 < word.length && typed[i] == word[i + 1] && typed[i + 1] == word[i] &&
+                word.startsWith(typed.substring(i + 2), i + 2)) // swapped
+    }
+
+    private const val TYPO = 30
 
     private fun scoreEntry(full: String, terms: List<String>, entry: SearchEntry): Int {
         val title = entry.title.lowercase(Locale.ROOT)
