@@ -296,8 +296,9 @@ class WholeAppTest {
     @Test fun everySettingsPageOpens() {
         app.close()
         app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
-        for (page in listOf("Setup", "Calm apps", "Pinned apps", "Hidden apps", "Calendar", "Inbox apps", "Google Drives", "Modes", "Your days")) {
+        for (page in listOf("Setup", "Calm apps", "Pinned apps", "Hidden apps", "Calendar", "Inbox apps", "Google Drives", "Modes", "Your days", "Swipes and search")) {
             see("Pinned apps")
+            scrollTo(page)
             tap(page)
             compose.waitForIdle()
             back()
