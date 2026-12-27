@@ -29,6 +29,16 @@ object ReadList {
     private val MARK = Regex("\\s+#(" + Links.marks.joinToString("|") + ")(?![\\w-])")
     private val URL = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 
+    /** An address written the way people type it: `www.example.com`, or `nytimes.com/2026/…`. */
+    private val TYPED = Regex("(?<![\\w@./:-])(?:www\\.[\\w-]+\\.[^\\s<>\"]+|(?:[\\w-]+\\.)+(?:com|org|net|edu|gov|news|be)/[^\\s<>\"]+)", RegexOption.IGNORE_CASE)
+
+    private fun links(text: String) = URL.findAll(text).toList().ifEmpty { TYPED.findAll(text).toList() }
+
+    /** The first link in some words, ready to open, or "". */
+    fun linkIn(text: String): String = links(text).firstOrNull()?.value?.let(::whole).orEmpty()
+
+    private fun whole(found: String) = Links.unwrap(found.trimEnd('.', ',', ';').let { if (it.contains("://")) it else "https://$it" })
+
     fun parse(note: String?): List<ReadEntry> = note.orEmpty().lines().mapNotNull { line ->
         val m = LINE.matchEntire(line.trimEnd()) ?: return@mapNotNull null
         val done = m.groupValues[1] != " "
@@ -63,8 +73,9 @@ object ReadList {
      * as the page title. Returns null when there is nothing to save.
      */
     fun lineFor(text: String, subject: String = "", today: String): String? {
-        val url = URL.find(text)?.value?.trimEnd('.', ',', ';')
-        val words = oneLine(if (url == null) text else text.replace(url, " "))
+        val found = links(text).firstOrNull()?.value
+        val url = found?.let(::whole)
+        val words = oneLine(if (found == null) text else text.replace(found, " "))
         val title = label(subject.ifBlank { words })
         val body = when {
             url != null -> {
@@ -78,13 +89,28 @@ object ReadList {
         return "- [ ] $body ➕ $today"
     }
 
+    /** One line for each link when several came in one message, each named by the words next to it. */
+    fun linesFor(text: String, subject: String = "", today: String): List<String> {
+        val found = links(text).distinctBy { Links.key(whole(it.value)) }
+        if (found.size < 2) return listOfNotNull(lineFor(text, subject, today))
+        fun near(s: String, last: Boolean) = s.lines().map { it.trim().trim('-', '*', '•', ':', '|').trim() }.filter { it.isNotEmpty() }
+            .let { if (last) it.lastOrNull() else it.firstOrNull() }.orEmpty()
+        // "Title: link" or "link Title", decided by how the message starts.
+        val before = text.substring(0, found[0].range.first).isNotBlank()
+        return found.mapIndexedNotNull { i, m ->
+            val name = if (before) near(text.substring(if (i == 0) 0 else found[i - 1].range.last + 1, m.range.first), true)
+            else near(text.substring(m.range.last + 1, found.getOrNull(i + 1)?.range?.first ?: text.length), false)
+            lineFor(m.value, name, today)
+        }
+    }
+
     fun fileLine(rel: String, name: String, today: String) = "- [ ] [[$rel|${label(name).replace('|', '-')}]] ➕ $today"
 
     /** Adds a line at the end; an unread entry with the same link is not added twice. */
     fun add(note: String?, line: String): String {
         if (note == null) return "$HEADER$line\n"
         val url = parse(line).firstOrNull()?.url.orEmpty()
-        if (url.isNotEmpty() && parse(note).any { !it.done && it.url == url }) return note
+        if (url.isNotEmpty() && parse(note).any { !it.done && it.url.isNotEmpty() && Links.key(it.url) == Links.key(url) }) return note
         return (if (note.isEmpty() || note.endsWith("\n")) note else "$note\n") + line + "\n"
     }
 

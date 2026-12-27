@@ -4,12 +4,14 @@ package com.rohan.calmports.read
 enum class LinkGroup(val tag: String, val label: String) {
     Recipe("recipe", "Recipes"),
     Place("place", "Places"),
+    Article("article", "Articles"),
     Study("study", "Study"),
     Idea("idea", "Ideas"),
     Liked("liked", "Just liked");
 
     companion object {
-        fun of(tag: String) = entries.firstOrNull { it.tag == tag }
+        /** Satchel labels a post it read `places`; that is the same group. */
+        fun of(tag: String) = entries.firstOrNull { it.tag == if (tag == "places") "place" else tag }
     }
 }
 
@@ -26,16 +28,16 @@ data class SavedLink(
     val cards: List<String> = emptyList(),
 ) {
     val chosen: LinkGroup? get() = LinkGroup.of(mark)
-    val group: LinkGroup? get() = chosen ?: Links.guess(words)
+    val group: LinkGroup? get() = chosen ?: Links.guess(words, url)
     val named: Boolean get() = !Links.isBare(title, url)
-    val name: String get() = if (named) title else Links.plainName(url)
+    val name: String get() = if (named) title else Links.slugName(url).ifEmpty { Links.plainName(url) }
 }
 
 /** Everything about links that needs no phone: what they are called, what they are about, how to show them. */
 object Links {
     /** Marks a link the user has finished with. Nothing is deleted. */
     const val LET_GO = "let-go"
-    val marks: List<String> = LinkGroup.entries.map { it.tag } + LET_GO
+    val marks: List<String> = LinkGroup.entries.map { it.tag } + "places" + LET_GO
 
     private val I = RegexOption.IGNORE_CASE
     private val HOST = Regex("^https?://([^/?#:]+)", I)
@@ -45,12 +47,27 @@ object Links {
 
     fun host(url: String) = HOST.find(url)?.groupValues?.get(1)?.lowercase()?.removePrefix("www.").orEmpty()
 
+    private val TRACKING = Regex("[?&](?:utm_[a-z]+|fbclid|gclid|igsh|igshid|si|smid|smtyp|mc_cid|mc_eid|ref_src|cmpid)=[^&#]*", I)
+    private val WRAPPED = Regex("^https?://(?:(?:www\\.)?google\\.[a-z.]+/url|lm?\\.(?:instagram|facebook)\\.com/(?:l\\.php)?)\\?(?:[^#]*&)?(?:q|url|u)=(https?[^&#]+)", I)
+    private val AMP = Regex("^https?://(?:www\\.)?google\\.[a-z.]+/amp/s/", I)
+
+    /** The real address inside one that Google, Instagram or Facebook wrapped around it. */
+    fun unwrap(url: String): String {
+        if (AMP.containsMatchIn(url)) return AMP.replaceFirst(url, "https://")
+        val inside = WRAPPED.find(url)?.groupValues?.get(1) ?: return url
+        val plain = runCatching { java.net.URLDecoder.decode(inside, "UTF-8") }.getOrDefault("")
+        return if (Regex("^https?://[^\\s<>\"]+$", I).matches(plain)) plain else url
+    }
+
     /** The same post shared twice carries different tracking codes; this is the same for both. */
-    fun key(url: String): String {
+    fun key(address: String): String {
+        val url = unwrap(address)
         INSTAGRAM.find(url)?.let { return "instagram:" + it.groupValues[2] }
         YOUTUBE.find(url)?.let { return "youtube:" + it.groupValues[1] }
         TIKTOK.find(url)?.let { return "tiktok:" + it.groupValues[1] }
-        return url.trimEnd('/')
+        // The first parameter's "?" goes with it, so the next one takes its place.
+        val clean = TRACKING.replace(url, "").let { if ('?' !in it && '&' in it) it.replaceFirst('&', '?') else it }
+        return clean.replace(Regex("^https?://(www\\.)?", I), "").trimEnd('/')
     }
 
     /** True when the "title" is only the address again. */
@@ -67,6 +84,7 @@ object Links {
             h.endsWith("instagram.com") -> "Instagram link"
             h.endsWith("tiktok.com") -> "TikTok video"
             h.endsWith("youtube.com") || h == "youtu.be" -> "YouTube video"
+            h == "x.com" || h == "twitter.com" -> "Post on X"
             h.isEmpty() -> "Link"
             else -> "Page on $h"
         }
@@ -75,6 +93,47 @@ object Links {
     private val RECIPE = Regex("\\b(recipes?|ingredients?|tbsp|tsp|tablespoons?|teaspoons?|preheat|marinade|marinate|air ?fryer|cook(ing)? (this|dinner)|meal prep|biryani|curry)\\b", I)
     private val PLACE = Regex("\\b(restaurants?|cafes?|coffee shops?|bakery|itinerary|places? to (eat|go|visit|stay)|things to do|hidden gems?|must visit|rooftop|hotels?|travel guide)\\b|📍", I)
     private val STUDY = Regex("\\b(usmle|comlex|level [12]|step [12]|boards|anki|pathoma|sketchy|first aid|osmosis|pathophys\\w*|pharmacology|anatomy|physiology|clinical|diagnos[ei]s|differential|med ?school|medical student|omm|rounds)\\b", I)
+
+    private val MAPS = Regex("^https?://(?:maps\\.app\\.goo\\.gl|goo\\.gl/maps|maps\\.google\\.|(?:www\\.)?google\\.[a-z.]+/maps)", I)
+    private val MEDICAL = listOf(
+        "nih.gov", "nejm.org", "jamanetwork.com", "thelancet.com", "bmj.com", "doi.org", "uptodate.com", "medscape.com", "amboss.com",
+        "statpearls.com", "osmosis.org", "aafp.org", "sciencedirect.com", "frontiersin.org", "cochranelibrary.com",
+    )
+    private val NEWS = listOf(
+        "nytimes.com", "washingtonpost.com", "wsj.com", "theatlantic.com", "newyorker.com", "economist.com", "ft.com", "bloomberg.com",
+        "reuters.com", "apnews.com", "bbc.com", "bbc.co.uk", "theguardian.com", "npr.org", "cnn.com", "chicagotribune.com", "suntimes.com",
+        "blockclubchicago.org", "statnews.com", "propublica.org", "politico.com", "axios.com", "vox.com", "wired.com", "time.com",
+        "apple.news", "news.google.com", "substack.com", "medium.com",
+    )
+    /** Sites whose addresses look like articles but aren't. */
+    private val SOCIAL = listOf("reddit.com", "linkedin.com", "x.com", "twitter.com", "pinterest.com", "tiktok.com", "youtube.com", "youtu.be")
+    private val DATED = Regex("/(?:19|20)\\d\\d/(?:\\d\\d?|[a-z]{3})/", I)
+
+    private fun on(url: String, sites: List<String>) = host(url).let { h -> sites.any { h == it || h.endsWith(".$it") } }
+
+    private fun path(url: String) = url.replace(HOST, "").substringBefore('?').substringBefore('#')
+
+    /** Most news addresses carry the headline: `/2026/12/27/health/flu-season-is-early.html`. "" when this one doesn't. */
+    fun slugName(url: String): String {
+        if (closed(url)) return ""
+        val part = path(url).split('/').filter { it.isNotEmpty() && '%' !in it }.maxByOrNull { s -> s.count { it == '-' || it == '_' } }.orEmpty()
+        val words = part.replace(Regex("\\.(html?|php|aspx?)$", I), "").split('-', '_').filter { it.isNotEmpty() }
+            .dropLastWhile { w -> w.any(Char::isDigit) && (w.length > 4 || w.all(Char::isDigit) && w.length > 2 && w.toIntOrNull() !in 1900..2100) }
+        return if (words.size < 3 || words.none { w -> w.length > 3 && w.all(Char::isLetter) }) "" else words.joinToString(" ").take(120).replaceFirstChar { it.uppercase() }
+    }
+
+    /** What the words say, then what the site is. An article needs no sorting: it is something to read. */
+    fun guess(words: String, url: String): LinkGroup? {
+        if (closed(url)) return guess(words)
+        if (MAPS.containsMatchIn(url)) return LinkGroup.Place
+        guess("$words ${path(url).replace(Regex("[-_/.]+"), " ")}")?.let { return it }
+        return when {
+            on(url, MEDICAL) -> LinkGroup.Study
+            on(url, SOCIAL) -> null
+            on(url, NEWS) || DATED.containsMatchIn(path(url)) || slugName(url).split(' ').size >= 4 -> LinkGroup.Article
+            else -> null
+        }
+    }
 
     /** Only when the words point one way. Two answers is no answer: the user is asked instead. */
     fun guess(words: String): LinkGroup? = listOfNotNull(
@@ -86,6 +145,7 @@ object Links {
     /** The same post on the list and on Inbox cards becomes one link. A choice made on either counts. */
     fun merge(list: List<ReadEntry>, cards: List<SavedLink>): List<SavedLink> {
         val out = LinkedHashMap<String, SavedLink>()
+        // Finished on the list means finished: an Inbox card for the same link does not bring it back.
         val gone = list.filter { it.done && it.url.isNotEmpty() }.map { key(it.url) }.toSet()
         for (e in list) if (!e.done && e.url.isNotEmpty()) {
             out[key(e.url)] = SavedLink(e.url, e.title, if (isBare(e.title, e.url)) "" else e.title, e.mark, e.added, e)

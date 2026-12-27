@@ -288,9 +288,9 @@ class Vault(private val app: Context) {
     /** Drops a link or a line of text into To read, returning a structured [SaveResult]. */
     fun addToReadResult(text: String, subject: String = ""): SaveResult {
         statusErrorOrNull()?.let { return it }
-        val line = ReadList.lineFor(text, subject, TodoFormat.today())
-            ?: return SaveResult.IoError("Nothing to save")
-        return if (changeReadList("add to read") { ReadList.add(it, line) }) {
+        val lines = ReadList.linesFor(text, subject, TodoFormat.today())
+        if (lines.isEmpty()) return SaveResult.IoError("Nothing to save")
+        return if (changeReadList("add to read") { note -> lines.fold(note) { n, line -> ReadList.add(n, line) } }) {
             SaveResult.Saved
         } else {
             SaveResult.IoError("Could not update To read")
@@ -332,14 +332,20 @@ class Vault(private val app: Context) {
     fun setRead(entry: ReadEntry, done: Boolean): Boolean =
         changeReadList(if (done) "mark read" else "mark unread") { it?.let { note -> ReadList.setDone(note, entry, done) } }
 
-    /** Every link still waiting: unread ones on To read, plus link cards among the newest [cards] in Kula's Inbox. */
+    /**
+     * Every link still waiting: unread ones on To read, plus any card among the newest [cards] in Kula's Inbox with a link in it,
+     * whether it was saved as a link or as words around one. Cards already sent somewhere are left out.
+     */
     fun savedLinks(cards: Int = 60): List<SavedLink> = Links.merge(
         readList(),
-        recentCaptures(cards).filter { it.item.url.isNotEmpty() && it.item.kind == "link" }.map { (rel, item) ->
-            val bare = Links.isBare(item.title, item.url)
+        recentCaptures(cards).mapNotNull { (rel, item) ->
+            val url = item.url.ifEmpty { ReadList.linkIn(item.body) }
+            if (url.isEmpty() || item.status != "new") return@mapNotNull null
+            val text = item.body.replace(item.url, " ").replace(url, " ").replace(Regex("\\s+"), " ").trim()
+            val title = if (Links.isBare(item.title, url)) "" else item.title.replace(url, "").trim().trimEnd(':', '-').trim()
             SavedLink(
-                item.url, item.title,
-                words = listOf(if (bare) "" else item.title, item.why, item.description).filter { it.isNotBlank() }.joinToString(" "),
+                url, title,
+                words = listOf(title, text.take(600), item.why, item.description).filter { it.isNotBlank() }.joinToString(" "),
                 mark = item.labels.firstOrNull { it in Links.marks }.orEmpty(),
                 added = item.created.take(10), cards = listOf(rel),
             )
