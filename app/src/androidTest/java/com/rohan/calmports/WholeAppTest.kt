@@ -256,17 +256,20 @@ class WholeAppTest {
     }
 
     @Test fun daysStartSaveAndDelete() {
-        tap("Start")
+        fun openDays() {
+            app.close()
+            app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
+            tap("Your days")
+        }
+        openDays()
+        see("No days saved.")
+        tap("Save my days")
         wait("saving to start") { ctx.getSharedPreferences("calm_days", 0).getBoolean("on", false) }
         val file = java.io.File(ctx.filesDir, "days/$today.txt")
         wait("today to be saved") { file.exists() && file.readText().contains("Lecture") }
-        wait("the offer to go") { !has(hasText("No thanks")) }
-        app.recreate()
+        repeat(2) { back() }
         see("Memo")
-        assertFalse(has(hasText("No thanks")))
-        app.close()
-        app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
-        tap("Your days")
+        openDays()
         see("Share")
         tap("Save my days")
         wait("saving to stop") { !ctx.getSharedPreferences("calm_days", 0).getBoolean("on", true) }

@@ -182,7 +182,8 @@ fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = objec
                     ListRow("Finish setup", trailing = "Set up", color = Calm.Text, onClick = actions::setup)
                     Rule()
                 }
-                if (!ui.needsSetup) DayCardView(ui.day, dayActions)
+                // Setup comes before offering anything new, but never hides what you already switched on.
+                DayCardView(ui.day.takeUnless { ui.needsSetup && it == DayCard.Offer }, dayActions)
                 if (next.isNotEmpty()) {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = if (roomy) 6.dp else 2.dp),
