@@ -2,7 +2,9 @@ package com.rohan.calmports.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.rohan.calmports.agents.Agent
 import com.rohan.calmports.agents.AgentNote
@@ -184,6 +186,25 @@ class ScreenshotTest {
             object : AppsActions {},
             autoFocus = false,
         )
+    }
+
+    private fun shelf(name: String, pulls: Int, hidden: Set<String>, archived: List<PortedApp>) {
+        val ui = AppsUi(
+            apps.filter { it.packageName !in hidden }, searchable = apps + archived,
+            favorites = listOf("phone", "messages", "whatsapp", "gmail") + archived.take(1).map { it.packageName }, hidden = hidden, archived = archived,
+        )
+        compose.setContent { CalmTheme { AppsContent(ui, object : AppsActions {}, autoFocus = false) } }
+        repeat(pulls) { compose.onNodeWithContentDescription("Hidden and archived apps").performClick(); compose.waitForIdle() }
+        compose.onRoot().captureRoboImage("build/screenshots/$name.png")
+    }
+    private val away = listOf("Maps", "Parking", "Transit").map(::app)
+    @Test fun appsShelfClosed() = shelf("apps-shelf-closed", 0, setOf("youtube", "chrome"), away)
+    @Test fun appsShelfHidden() = shelf("apps-shelf-hidden", 1, setOf("youtube", "chrome"), away)
+    @Test fun appsShelfArchived() = shelf("apps-shelf-archived", 2, setOf("youtube", "chrome"), away)
+    @Test fun appsShelfEmpty() = shelf("apps-shelf-empty", 1, emptySet(), emptyList())
+
+    @Test fun appsOffer() = shoot("apps-offer") {
+        AppsContent(AppsUi(apps, query = "call mum tomorrow at 5pm", offer = "Add to-do: call mum  \u00B7 Tomorrow 17:00"), object : AppsActions {}, autoFocus = false)
     }
 
     @Test fun appsSearch() = shoot("apps-search") {

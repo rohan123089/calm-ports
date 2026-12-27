@@ -13,7 +13,7 @@ enum class AppRule(val word: String) {
 /**
  * One mode, e.g. Study or Wind-down.
  *
- * [hidePackages] are left out of Search. [packages] is how older versions hid apps: when it is not
+ * [hidePackages] are left out of the app list; typing the name still finds them. [packages] is how older versions hid apps: when it is not
  * empty, only those are shown; [withRule] turns it into [hidePackages]. [capMinutes] 0 means no daily
  * screen-time cap. [blockPackages] cannot be opened at all while the mode is on.
  * [delayPackages] are the apps that get the pause screen for [delaySeconds] (0 or empty = none).

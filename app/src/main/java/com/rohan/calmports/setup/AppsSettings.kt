@@ -34,7 +34,7 @@ enum class AppSwitch(val title: String, val short: String) {
     Pinned("Pinned at the top of Search", "Pinned"),
     Inbox("Shows in Inbox", "Inbox"),
     Calm("Opens as plain text", "Plain"),
-    Hidden("Hidden from Search", "Hidden"),
+    Hidden("Hidden from the app list", "Hidden"),
 }
 
 /** [on] holds the packages each switch is on for; [noCalm] are apps that can never open as plain text. */

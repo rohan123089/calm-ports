@@ -322,7 +322,7 @@ fun ModePage(
                     }
                 }
                 SectionLabel("Apps, tap to change")
-                Note("Wait: a pause first. Hide: not in Search. Block: does not open.")
+                Note("Wait: a pause first. Hide: off the app list. Block: does not open.")
             }
             items(ordered.orEmpty(), key = { it.packageName }) { a ->
                 val rule = m.rule(a.packageName)
