@@ -13,7 +13,7 @@ import com.rohan.calmports.agents.Outcome
 import com.rohan.calmports.agents.RunResult
 import com.rohan.calmports.apps.AppsActions
 import com.rohan.calmports.apps.AppsContent
-import com.rohan.calmports.apps.AppSettingsUi
+import com.rohan.calmports.apps.AppsUi
 import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarContent
 import com.rohan.calmports.calendar.CalendarUi
@@ -176,7 +176,7 @@ class ScreenshotTest {
 
     @Test fun apps() = shoot("apps") {
         AppsContent(
-            AppSettingsUi(
+            AppsUi(
                 apps,
                 calm = setOf("whatsapp", "youtube"),
                 favorites = listOf("phone", "messages", "whatsapp", "gmail", "outlook", "camera"),
@@ -187,12 +187,12 @@ class ScreenshotTest {
     }
 
     @Test fun appsSearch() = shoot("apps-search") {
-        AppsContent(AppSettingsUi(apps, query = "cam"), object : AppsActions {}, autoFocus = false)
+        AppsContent(AppsUi(apps, query = "cam"), object : AppsActions {}, autoFocus = false)
     }
 
     @Test fun appsSearchSuggestions() = shoot("apps-search-suggestions") {
         AppsContent(
-            AppSettingsUi(
+            AppsUi(
                 apps, query = "ortho", ghost = "static hypotension",
                 suggestions = listOf(
                     com.rohan.calmports.home.Suggestion("orthostatic hypotension", recent = true),
@@ -225,7 +225,7 @@ class ScreenshotTest {
             ),
         )
         AppsContent(
-            AppSettingsUi(apps, query = "dentist", localResults = hits),
+            AppsUi(apps, query = "dentist", localResults = hits),
             object : AppsActions {},
             autoFocus = false,
         )
