@@ -885,6 +885,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(goHome) { hold.cancel(); memo.close() }
+        // Leaving Search just as its keyboard is opening can let the keyboard arrive late and stay over Home.
+        LaunchedEffect(Unit) {
+            val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            val keyboard = androidx.core.view.WindowInsetsCompat.Type.ime()
+            repeat(20) {
+                val up = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(keyboard) == true
+                if (up && pager.currentPage == HOME && !memo.open && shownItem == null) bars.hide(keyboard)
+                delay(150)
+            }
+        }
 
         // Sending takes over the screen, so it only starts while you are here, a few seconds after you ask.
         val queued = jobs.filter { it.state == JobState.Queued }.map { it.id }
