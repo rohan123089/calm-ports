@@ -9,8 +9,10 @@ import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.kula.Journal
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.read.Links
 import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.read.ReadList
+import com.rohan.calmports.read.SavedLink
 import java.time.OffsetDateTime
 
 /**
@@ -329,6 +331,37 @@ class Vault(private val app: Context) {
 
     fun setRead(entry: ReadEntry, done: Boolean): Boolean =
         changeReadList(if (done) "mark read" else "mark unread") { it?.let { note -> ReadList.setDone(note, entry, done) } }
+
+    /** Every link still waiting: unread ones on To read, plus link cards among the newest [cards] in Kula's Inbox. */
+    fun savedLinks(cards: Int = 60): List<SavedLink> = Links.merge(
+        readList(),
+        recentCaptures(cards).filter { it.item.url.isNotEmpty() && it.item.kind == "link" }.map { (rel, item) ->
+            val bare = Links.isBare(item.title, item.url)
+            SavedLink(
+                item.url, item.title,
+                words = listOf(if (bare) "" else item.title, item.why, item.description).filter { it.isNotBlank() }.joinToString(" "),
+                mark = item.labels.firstOrNull { it in Links.marks }.orEmpty(),
+                added = item.created.take(10), cards = listOf(rel),
+            )
+        },
+    )
+
+    /**
+     * Puts a link in a group (or none), and names it when [title] is given, everywhere it is saved.
+     * An Inbox card stays where it is and gets a label, which Kula uses to suggest where it goes.
+     */
+    fun markLink(link: SavedLink, mark: String?, title: String? = null): Boolean = synchronized(writeLock) {
+        val list = link.entry == null || changeReadList("sort link") { it?.let { note -> ReadList.mark(note, link.url, mark, title) } }
+        // Not short-circuited: one card that can't be written must not stop the others.
+        val cards = link.cards.map { rel ->
+            runCatching {
+                val before = readText(rel) ?: return@runCatching false
+                val after = VaultLogic.sortCard(before, Links.marks, mark, title)
+                after == before || writeExisting(rel, after, "sort link", before)
+            }.getOrDefault(false)
+        }
+        list && cards.all { it }
+    }
 
     /** Takes the line off the list. A dropped file stays in the vault. */
     fun removeFromRead(entry: ReadEntry): Boolean =

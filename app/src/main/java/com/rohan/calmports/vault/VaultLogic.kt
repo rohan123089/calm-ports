@@ -42,6 +42,24 @@ object VaultLogic {
         return kind to note
     }
 
+    private val LABEL_BLOCK = Regex("^labels:[ \\t]*\\r?\\n((?:[ \\t]*- .*(?:\\r?\\n|$))+)", RegexOption.MULTILINE)
+
+    /** An Inbox card with its group label swapped for [mark] (other labels kept), and a [title] when one is given. */
+    fun sortCard(text: String, groups: List<String>, mark: String?, title: String?): String {
+        // Labels written one per line would be cut in half by a one-line change, so they are put on one line first.
+        val flat = LABEL_BLOCK.replace(text) { m ->
+            m.groupValues[1].lines().map { it.trim().removePrefix("- ").trim() }.filter { it.isNotEmpty() }.joinToString(", ", "labels: [", "]\n")
+        }
+        val old = CaptureFormat.parseCaptureItem(flat).labels
+        val labels = old.filter { it !in groups } + listOfNotNull(mark)
+        val name = title?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+        val fields = buildMap {
+            if (labels != old) put("labels", labels.joinToString(", ", "[", "]") { CaptureFormat.yamlValue(it) })
+            if (name.isNotEmpty()) put("title", CaptureFormat.yamlValue(name))
+        }
+        return if (fields.isEmpty()) text else com.rohan.calmports.kula.Frontmatter.setFields(flat, fields)
+    }
+
     fun uniqueRelPath(baseRel: String, exists: (String) -> Boolean): String {
         if (!exists(baseRel)) return baseRel
         val hasMd = baseRel.endsWith(".md", ignoreCase = true)

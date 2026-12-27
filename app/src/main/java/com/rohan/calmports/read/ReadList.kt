@@ -9,6 +9,8 @@ data class ReadEntry(
     /** Vault-relative path of a dropped file. */
     val file: String = "",
     val added: String = "",
+    /** The group tag after a link (`#recipe`), without the hash. */
+    val mark: String = "",
 )
 
 /**
@@ -24,6 +26,7 @@ object ReadList {
     private val ADDED = Regex("\\s*➕\\s*(\\d{4}-\\d{2}-\\d{2})")
     private val MD_LINK = Regex("\\[([^\\]]*)]\\((https?://[^\\s)]+)\\)")
     private val WIKI = Regex("\\[\\[([^\\]|]+)(?:\\|([^\\]]*))?]]")
+    private val MARK = Regex("\\s+#(" + Links.marks.joinToString("|") + ")(?![\\w-])")
     private val URL = Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE)
 
     fun parse(note: String?): List<ReadEntry> = note.orEmpty().lines().mapNotNull { line ->
@@ -34,7 +37,8 @@ object ReadList {
         val link = MD_LINK.find(body)
         val wiki = WIKI.find(body)
         when {
-            link != null -> ReadEntry(line, done, link.groupValues[1].ifBlank { shortUrl(link.groupValues[2]) }, url = link.groupValues[2], added = added)
+            link != null -> ReadEntry(line, done, link.groupValues[1].ifBlank { shortUrl(link.groupValues[2]) }, url = link.groupValues[2], added = added,
+                mark = MARK.find(body, link.range.last + 1)?.groupValues?.get(1).orEmpty())
             wiki != null -> ReadEntry(
                 line, done, wiki.groupValues[2].ifBlank { wiki.groupValues[1].substringAfterLast('/') },
                 file = wiki.groupValues[1], added = added,
@@ -88,6 +92,31 @@ object ReadList {
         edit(note, entry) { it.replaceFirst(if (done) "[ ]" else Regex("\\[[xX]]").find(it)?.value ?: "[x]", if (done) "[x]" else "[ ]") }
 
     fun remove(note: String, entry: ReadEntry): String = edit(note, entry) { null }
+
+    /**
+     * Puts every line holding [link] in a group (a tag after the link), and names it when [title] is given.
+     * [Links.LET_GO] also ticks it; clearing the mark with null unticks it again. Null when the link is not on the list.
+     */
+    fun mark(note: String, link: String, mark: String?, title: String? = null): String? {
+        val key = Links.key(link)
+        var hit = false
+        val lines = note.split("\n").map { line ->
+            val e = parse(line).singleOrNull()?.takeIf { it.url.isNotEmpty() && Links.key(it.url) == key } ?: return@map line
+            // Something finished earlier keeps its tick; only a let-go line may be brought back.
+            if (e.done && e.mark != Links.LET_GO) return@map line
+            hit = true
+            val end = if (line.endsWith("\r")) "\r" else ""
+            val box = if (mark == Links.LET_GO) "x" else " "
+            val name = label(title?.takeIf { it.isNotBlank() } ?: e.title)
+            var rest = LINE.matchEntire(line.trimEnd())!!.groupValues[2]
+            rest = MD_LINK.find(rest)?.let { rest.removeRange(it.range) } ?: URL.replaceFirst(rest, "").replace(ADDED, "")
+                .let { left -> if (left.trim() == e.title) "" else " $left" } + if (e.added.isNotEmpty()) " ➕ ${e.added}" else ""
+            rest = MARK.replace(rest, "").trim()
+            val url = e.url.replace("(", "%28").replace(")", "%29")
+            listOf("- [$box] [$name]($url)", mark?.let { "#$it" }.orEmpty(), rest).filter { it.isNotEmpty() }.joinToString(" ") + end
+        }
+        return if (hit) lines.joinToString("\n") else null
+    }
 
     /** Changes the first line equal to the entry's; if it has changed elsewhere meanwhile, nothing happens. */
     private fun edit(note: String, entry: ReadEntry, change: (String) -> String?): String {
