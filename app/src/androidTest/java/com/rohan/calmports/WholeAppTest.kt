@@ -255,6 +255,19 @@ class WholeAppTest {
         see("Hall B", part = true)
     }
 
+    @Test fun pullingUnderThePinnedAppsOpensTheShelf() {
+        compose.onRoot().performTouchInput { swipeUp() }
+        see(hasSetTextAction(), "the search box")
+        val line = hasContentDescription("Hidden and archived apps")
+        val inside = hasText("wait here", substring = true)
+        see(line, "the line to pull")
+        assertFalse(has(inside))
+        compose.onNode(line).performTouchInput { swipe(center, Offset(centerX, centerY + 500f), 300) }
+        see(inside, "the shelf after pulling down")
+        compose.onNode(line).performTouchInput { swipe(center, Offset(centerX, centerY - 500f), 300) }
+        wait("the shelf to close") { !has(inside) }
+    }
+
     @Test fun daysStartSaveAndDelete() {
         fun openDays() {
             app.close()

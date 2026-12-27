@@ -86,6 +86,39 @@ object ActionParser {
         return QuickAction.Todo(title, due, at)
     }
 
+    private val LINK = Regex("""^(?:https?://|www\.)\S+$""", RegexOption.IGNORE_CASE)
+    private val REMIND = Regex("""^(?:please\s+)?(?:remind me to|remember to|don't forget to|i need to|i have to|need to|have to)\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val CLOCK = Regex("""\bat\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b""", RegexOption.IGNORE_CASE)
+    /** Said first, these are things to do. */
+    private val DO_WORDS = setOf(
+        "buy", "call", "email", "text", "pay", "submit", "finish", "book", "schedule", "pick", "send", "return", "order",
+        "clean", "wash", "renew", "ask", "print", "fix", "cancel", "register", "apply", "bring", "pack", "reply", "review",
+    )
+    /** Said first, these are looking something up. */
+    private val ASK_WORDS = setOf(
+        "what", "whats", "what's", "who", "whos", "who's", "when", "where", "why", "how", "which", "is", "are", "do", "does",
+        "did", "can", "could", "should", "will", "weather", "define", "translate", "best", "open", "search", "find",
+    )
+    private const val NOTE_WORDS = 6
+
+    /**
+     * What plain words with no "todo" or "note" in front were probably meant to be, or null if they look like a
+     * search. It is only ever offered, never done by itself.
+     */
+    fun guess(input: String, today: String): QuickAction? {
+        val s = input.trim()
+        if (s.isEmpty() || parse(s, today) != null) return null
+        if (LINK.matches(s)) return QuickAction.Read(s)
+        REMIND.matchEntire(s)?.let { return parse("todo ${it.groupValues[1]}", today) }
+        val words = s.split(Regex("""\s+"""))
+        val first = words.first().lowercase(Locale.ROOT)
+        if (words.size < 2 || s.endsWith("?") || first in ASK_WORDS) return null
+        if (first in DO_WORDS) return parse("todo $s", today)
+        val dated = words.size >= 3 && words.drop(1).any { it.lowercase(Locale.ROOT) in DAY_WORDS }
+        if (dated || CLOCK.containsMatchIn(s)) return parse("todo $s", today)
+        return if (words.size >= NOTE_WORDS) QuickAction.Note(s) else null
+    }
+
     /** "9am" -> 09:00, "15:30" -> 15:30. A bare number is not a time. */
     internal fun time(token: String): String? {
         val m = TIME.matchEntire(token.trim()) ?: return null
