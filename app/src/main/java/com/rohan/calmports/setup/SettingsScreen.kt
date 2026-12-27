@@ -64,6 +64,8 @@ fun SettingsContent(
     onCalendar: () -> Unit = {},
     googleSuggestOn: Boolean = true,
     onGoogleSuggest: () -> Unit = {},
+    daysOn: Boolean = false,
+    onDays: () -> Unit = {},
 ) {
     Screen {
         Header("Settings", onBack = onBack)
@@ -91,6 +93,7 @@ fun SettingsContent(
                 )
                 ListRow("Agent test", detail = "What works with your AI apps", onClick = onAgentTest)
                 ListRow("Modes", detail = "Pauses, limits, grayscale", onClick = onModes)
+                ListRow("Your days", detail = if (daysOn) "Being saved on this phone" else "Off. See where your time goes", onClick = onDays)
                 if (kulaConnected) {
                     ListRow("Disconnect Kula folder", detail = "Choose another in Setup", onClick = onDisconnectKula)
                 }

@@ -2,6 +2,7 @@ package com.rohan.calmports.home
 
 import android.content.Context
 import com.rohan.calmports.calendar.CalendarReader
+import com.rohan.calmports.days.DayKeeper
 import com.rohan.calmports.inbox.CallReader
 import com.rohan.calmports.inbox.InboxItem
 import com.rohan.calmports.kula.SafeEdit
@@ -26,6 +27,8 @@ data class HomeData(
     /** Every open to-do with a day, however far off, for the day and week views. */
     val todos: List<AgendaItem> = emptyList(),
     val undated: List<AgendaItem> = emptyList(),
+    /** To-dos ticked, by day. Null when Kula couldn't be read. */
+    val done: Map<String, List<String>>? = null,
     /** Makes each reading its own, so views that look further ahead read again too. */
     val readAt: Long = 0,
 ) {
@@ -61,6 +64,7 @@ data class HomeData(
                 calendarFailed = events == null,
                 todos = Agenda.fromTodoNotesWithSource(notes, today, days = 3650),
                 undated = Agenda.undated(notes),
+                done = if (status == VaultStatus.Connected) DayKeeper.doneByDay(notes.map { it.second }) else null,
                 readAt = System.currentTimeMillis(),
                 calls = CallReader.missed(ctx),
             )

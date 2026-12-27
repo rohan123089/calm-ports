@@ -68,7 +68,7 @@ import com.rohan.calmports.ui.Type
 enum class MemoStage { Closed, Recording, Typing, Check }
 
 /** A line typed for a job that already exists, such as a reply. */
-class MemoAsk(val title: String, val hint: String, val onSend: (String) -> Unit)
+class MemoAsk(val title: String, val hint: String, val button: String = "Send", val onSend: (String) -> Unit)
 
 /** The one drawer that picks a place. [all] offers to change every agent piece at once. */
 class PlacePick(

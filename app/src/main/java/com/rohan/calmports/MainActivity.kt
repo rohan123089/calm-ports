@@ -68,6 +68,16 @@ import com.rohan.calmports.calendar.EventDetails
 import com.rohan.calmports.calendar.EventReader
 import com.rohan.calmports.calendar.EventUi
 import com.rohan.calmports.calendar.PhoneCalendar
+import com.rohan.calmports.days.Answer
+import com.rohan.calmports.days.Day
+import com.rohan.calmports.days.DayActions
+import com.rohan.calmports.days.DayCard
+import com.rohan.calmports.days.DayKeeper
+import com.rohan.calmports.days.DayLog
+import com.rohan.calmports.days.DaySaver
+import com.rohan.calmports.days.DaysActions
+import com.rohan.calmports.days.DaysContent
+import com.rohan.calmports.days.DaysUi
 import com.rohan.calmports.home.ActionParser
 import com.rohan.calmports.home.Agenda
 import com.rohan.calmports.home.AgendaItem
@@ -94,6 +104,7 @@ import com.rohan.calmports.home.SmartQuery
 import com.rohan.calmports.home.Suggest
 import com.rohan.calmports.home.SystemSettingsSearch
 import com.rohan.calmports.home.UniversalSearch
+import com.rohan.calmports.home.UsageReader
 import com.rohan.calmports.home.WebSearch
 import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.inbox.InboxItem
@@ -168,7 +179,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, CalendarSettings }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, CalendarSettings, Days }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -211,6 +222,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         JobStore.load(this)
+        if (DayKeeper.on(this)) DaySaver.schedule(this)
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
@@ -469,6 +481,8 @@ class MainActivity : ComponentActivity() {
                     onCalendar = { push(Page.CalendarSettings) },
                     googleSuggestOn = remember(refresh) { SearchMemoryStore.googleOn(this) },
                     onGoogleSuggest = { SearchMemoryStore.setGoogle(this, !SearchMemoryStore.googleOn(this)); refresh++ },
+                    daysOn = remember(refresh) { DayKeeper.on(this) },
+                    onDays = { push(Page.Days) },
                     onAgentTest = { startActivity(Intent(this, com.rohan.calmports.agents.AgentTestActivity::class.java)) },
                 )
             }
@@ -586,6 +600,7 @@ class MainActivity : ComponentActivity() {
             }
             Page.CalendarSettings -> CalendarSettingsPage(vault, ::pop)
             Page.Modes -> ModesScreen(onClose = ::pop)
+            Page.Days -> DaysPage(apps, ::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
             Page.KulaInbox -> KulaInboxScreen(vault, onClose = ::pop)
             Page.HomeApps -> HomeAppsContent(
@@ -700,6 +715,46 @@ class MainActivity : ComponentActivity() {
             done(saveNotice(result, saved = ""))
             refresh++
         }
+    }
+
+    @Composable
+    private fun DaysPage(apps: List<PortedApp>, pop: () -> Unit) {
+        val scope = rememberCoroutineScope()
+        var tick by remember { mutableIntStateOf(0) }
+        var on by remember { mutableStateOf(DayKeeper.on(this)) }
+        var days by remember { mutableStateOf<List<Day>?>(null) }
+        val names = remember(apps) { apps.associate { it.packageName to it.label } }
+        val label = { app: String -> if (app == DayLog.PRIVATE) "Private apps" else names[app] ?: app }
+        LaunchedEffect(refresh, tick) {
+            days = withContext(Dispatchers.IO) {
+                runCatching { DayKeeper.save(applicationContext) }
+                runCatching { DayKeeper.all(applicationContext) }.getOrDefault(emptyList())
+            }
+            on = DayKeeper.on(this@MainActivity)
+        }
+        fun change(work: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { runCatching(work) }; tick++ } }
+        val calendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
+        DaysContent(
+            DaysUi(
+                on, days, label = label,
+                usageGranted = remember(refresh) { UsageReader.granted(this) },
+                calendarGranted = remember(refresh) { CalendarReader.granted(this) },
+            ),
+            object : DaysActions {
+                override fun back() = pop()
+                override fun toggle() = change { if (DayKeeper.on(applicationContext)) DayKeeper.pause(applicationContext) else DayKeeper.start(applicationContext) }
+                override fun allowUsage() { runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } }
+                override fun allowCalendar() { runCatching { calendar.launch(android.Manifest.permission.READ_CALENDAR) } }
+                override fun share() {
+                    // The newest month, cut to what another app can be handed at once.
+                    val text = DayLog.report(days.orEmpty().take(31), ZoneId.systemDefault(), label).takeLast(200_000)
+                    runCatching {
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share your days"))
+                    }
+                }
+                override fun delete() = change { DayKeeper.deleteAll(applicationContext) }
+            },
+        )
     }
 
     @Composable
@@ -938,11 +993,36 @@ class MainActivity : ComponentActivity() {
             review(text)
         }
 
+        // Your day: one suggestion, one question in the evening.
+        var dayCard by remember { mutableStateOf<DayCard?>(null) }
+        var dayTick by remember { mutableIntStateOf(0) }
+        /** The day being talked about while the phone's own listening screen is open. */
+        var eveningAbout by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(data) {
+            val d = data ?: return@LaunchedEffect
+            withContext(Dispatchers.IO) { runCatching { DayKeeper.save(applicationContext, d.done) } }
+            dayTick++
+        }
+        LaunchedEffect(data, dayTick, now.toLocalDate(), now.hour, now.minute) {
+            val d = data ?: return@LaunchedEffect
+            dayCard = withContext(Dispatchers.IO) { runCatching { DayKeeper.card(applicationContext, d, LocalDateTime.now()) }.getOrNull() }
+        }
+        fun keepDay(work: () -> Unit) {
+            lifecycleScope.launch {
+                if (withContext(Dispatchers.IO) { runCatching(work) }.isFailure) say("Couldn't save that.")
+                dayTick++
+            }
+        }
+
         val memoFallback = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!text.isNullOrBlank()) heard(text, "")
+            val day = eveningAbout
+            eveningAbout = null
+            if (text.isNullOrBlank()) return@rememberLauncherForActivityResult
+            if (day != null) keepDay { DayKeeper.evening(applicationContext, day, text) } else heard(text, "")
         }
         val memoMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            eveningAbout = null
             say(if (granted) "Hold Memo and speak" else "Allow the microphone to record, or tap Memo to type.")
         }
         /** False if it can't listen right now, after asking for whatever is missing. */
@@ -1003,6 +1083,38 @@ class MainActivity : ComponentActivity() {
                 }
             }
             override fun holdEnd() = hold.release()
+        }
+
+        val dayActions = object : DayActions {
+            override fun start() = keepDay {
+                DayKeeper.start(applicationContext)
+                DayKeeper.save(applicationContext, data?.done)
+            }
+            override fun noThanks() = keepDay { DayKeeper.hideOffer(applicationContext) }
+            override fun open() = push(Page.Days)
+            override fun answer(answer: Answer) {
+                keepDay { DayKeeper.answer(applicationContext, answer) }
+                if (answer == Answer.Else) memo.ask(
+                    MemoAsk("What instead?", "A few words, or Discard to leave it", "Save") { text -> keepDay { DayKeeper.instead(applicationContext, text) } },
+                )
+            }
+            override fun eveningType(date: String) = memo.ask(
+                MemoAsk(if (date == LocalDate.now().toString()) "What did today go to?" else "What did yesterday go to?", "Anything counts, rest too", "Save") { text ->
+                    keepDay { DayKeeper.evening(applicationContext, date, text) }
+                },
+            )
+            override fun eveningSkip(date: String) = keepDay { DayKeeper.evening(applicationContext, date, "") }
+            override fun eveningHoldStart(date: String) {
+                eveningAbout = date
+                if (!canListen()) return
+                eveningAbout = null
+                memo.stage = MemoStage.Recording
+                hold.start { text, problem ->
+                    memo.close()
+                    if (text.isEmpty()) say(problem) else keepDay { DayKeeper.evening(applicationContext, date, text.replace('\n', ' ')) }
+                }
+            }
+            override fun eveningHoldEnd() = hold.release()
         }
 
         fun requeue(job: AgentJob, change: (AgentJob) -> AgentJob = { it }) =
@@ -1102,6 +1214,7 @@ class MainActivity : ComponentActivity() {
                             weather = weatherText,
                             memoStatus = if (queued.isNotEmpty()) (if (queued.size == 1) "Sending 1 job in a moment" else "Sending ${queued.size} jobs in a moment") else memoStatus,
                             memoAction = if (queued.isNotEmpty()) "Stop" else if (discarded.isNotEmpty()) "Undo" else null,
+                            day = dayCard,
                         ),
                         object : HomeActions {
                             override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
@@ -1177,13 +1290,14 @@ class MainActivity : ComponentActivity() {
                                 runCatching { startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
                             }
                         },
+                        dayActions,
                     )
                 }
             }
         }
         MemoContent(
             memo, hold.words, hold.level, hold.active, readiness, jobs,
-            nextLabel = if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready)) "Send" else "Next",
+            nextLabel = memo.ask?.button ?: if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready)) "Send" else "Next",
             memoActions,
         )
     }

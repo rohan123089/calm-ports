@@ -63,6 +63,8 @@ class WholeAppTest {
         try { fill() } finally { test.uiAutomation.dropShellPermissionIdentity() }
         ctx.getSharedPreferences("calm_home", 0).edit().putBoolean("setup_done", true).commit()
         ctx.getSharedPreferences("calm_calendar", 0).edit().clear().commit()
+        ctx.getSharedPreferences("calm_days", 0).edit().clear().commit()
+        java.io.File(ctx.filesDir, "days").deleteRecursively()
         app = ActivityScenario.launch(MainActivity::class.java)
         see("Memo")
     }
@@ -253,10 +255,32 @@ class WholeAppTest {
         see("Hall B", part = true)
     }
 
+    @Test fun daysStartSaveAndDelete() {
+        tap("Start")
+        wait("saving to start") { ctx.getSharedPreferences("calm_days", 0).getBoolean("on", false) }
+        val file = java.io.File(ctx.filesDir, "days/$today.txt")
+        wait("today to be saved") { file.exists() && file.readText().contains("Lecture") }
+        wait("the offer to go") { !has(hasText("No thanks")) }
+        app.recreate()
+        see("Memo")
+        assertFalse(has(hasText("No thanks")))
+        app.close()
+        app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
+        tap("Your days")
+        see("Share")
+        tap("Save my days")
+        wait("saving to stop") { !ctx.getSharedPreferences("calm_days", 0).getBoolean("on", true) }
+        scrollTo("Delete everything")
+        tap("Delete everything")
+        tap("Tap again to delete every day")
+        see("No days saved.")
+        assertFalse(file.exists())
+    }
+
     @Test fun everySettingsPageOpens() {
         app.close()
         app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
-        for (page in listOf("Setup", "Calm apps", "Pinned apps", "Hidden apps", "Calendar", "Inbox apps", "Google Drives", "Modes")) {
+        for (page in listOf("Setup", "Calm apps", "Pinned apps", "Hidden apps", "Calendar", "Inbox apps", "Google Drives", "Modes", "Your days")) {
             see("Pinned apps")
             tap(page)
             compose.waitForIdle()
