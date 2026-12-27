@@ -26,6 +26,8 @@ data class SavedLink(
     val entry: ReadEntry? = null,
     /** Kula Inbox cards holding the same link. */
     val cards: List<String> = emptyList(),
+    /** What Satchel already wrote on the Inbox card about it: caption, recipe, places. */
+    val notes: String = "",
 ) {
     val chosen: LinkGroup? get() = LinkGroup.of(mark)
     val group: LinkGroup? get() = chosen ?: Links.guess(words, url)
@@ -160,6 +162,7 @@ object Links {
                 mark = had.mark.ifEmpty { c.mark },
                 added = had.added.ifEmpty { c.added },
                 cards = had.cards + c.cards,
+                notes = had.notes.ifEmpty { c.notes },
             ) ?: c
         }
         return out.values.filter { it.mark != LET_GO }.sortedByDescending { it.added }
@@ -168,24 +171,27 @@ object Links {
     /** Sites that only show a post through their own player: their titles are not read, the post is shown instead. */
     fun closed(url: String) = host(url).let { h -> listOf("instagram.com", "facebook.com", "fb.watch", "threads.net", "threads.com").any { h == it || h.endsWith(".$it") } }
 
+    /** Pages worth opening as clean text. Videos and social posts are not; they are shown as themselves. */
+    fun page(url: String) = !closed(url) && !on(url, SOCIAL) && !MAPS.containsMatchIn(url)
+
     /** The site's own embed, or null when it has none for this link. Only characters matched above reach the page. */
     fun embed(url: String): String? {
         INSTAGRAM.find(url)?.let {
             val kind = if (it.groupValues[1].lowercase() == "p") "p" else "reel"
             val post = "https://www.instagram.com/$kind/${it.groupValues[2]}/"
-            return page(
+            return shell(
                 "<blockquote class=\"instagram-media\" data-instgrm-captioned data-instgrm-permalink=\"$post\" data-instgrm-version=\"14\" style=\"width:100%;margin:0\">" +
                     "<a href=\"$post\">Loading from Instagram</a></blockquote><script async src=\"https://www.instagram.com/embed.js\"></script>",
             )
         }
-        YOUTUBE.find(url)?.let { return page(frame("https://www.youtube.com/embed/${it.groupValues[1]}", "56vw")) }
-        TIKTOK.find(url)?.let { return page(frame("https://www.tiktok.com/embed/v2/${it.groupValues[1]}", "100vh")) }
+        YOUTUBE.find(url)?.let { return shell(frame("https://www.youtube.com/embed/${it.groupValues[1]}", "56vw")) }
+        TIKTOK.find(url)?.let { return shell(frame("https://www.tiktok.com/embed/v2/${it.groupValues[1]}", "100vh")) }
         return null
     }
 
     private fun frame(src: String, height: String) = "<iframe src=\"$src\" style=\"border:0;width:100%;height:$height\" allowfullscreen></iframe>"
 
-    private fun page(body: String) =
+    private fun shell(body: String) =
         "<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>body{margin:0;background:#000;color:#aaa;font:16px sans-serif}a{color:#aaa}</style>$body"
 
     private val OG = Regex("<meta\\b[^>]*\\b(?:property|name)\\s*=\\s*[\"']og:title[\"'][^>]*>", I)
@@ -199,10 +205,11 @@ object Links {
         return if (Regex("^(just a moment.*|access denied.*|attention required.*|log ?in|sign ?in|error|404.*|403.*|page not found.*)$", I).matches(t)) "" else t.take(160)
     }
 
-    private fun unescape(s: String) = Regex("&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos|nbsp);", I).replace(s) { m ->
+    internal fun unescape(s: String) = Regex("&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos|nbsp|rsquo|lsquo|rdquo|ldquo|ndash|mdash|hellip);", I).replace(s) { m ->
         val e = m.groupValues[1].lowercase()
         when (e) {
             "amp" -> "&"; "lt" -> "<"; "gt" -> ">"; "quot" -> "\""; "apos" -> "'"; "nbsp" -> " "
+            "rsquo" -> "’"; "lsquo" -> "‘"; "rdquo" -> "”"; "ldquo" -> "“"; "ndash" -> "–"; "mdash" -> "—"; "hellip" -> "…"
             else -> {
                 val code = if (e.startsWith("#x")) e.drop(2).toInt(16) else e.drop(1).toInt()
                 if (Character.isValidCodePoint(code)) String(Character.toChars(code)) else ""

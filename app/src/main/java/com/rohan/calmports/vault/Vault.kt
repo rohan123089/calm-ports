@@ -6,12 +6,15 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.rohan.calmports.kula.CaptureFormat
+import com.rohan.calmports.kula.Frontmatter
 import com.rohan.calmports.kula.Journal
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.read.Article
 import com.rohan.calmports.read.Links
 import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.read.ReadList
+import com.rohan.calmports.read.Reading
 import com.rohan.calmports.read.SavedLink
 import java.time.OffsetDateTime
 
@@ -348,9 +351,39 @@ class Vault(private val app: Context) {
                 words = listOf(title, text.take(600), item.why, item.description).filter { it.isNotBlank() }.joinToString(" "),
                 mark = item.labels.firstOrNull { it in Links.marks }.orEmpty(),
                 added = item.created.take(10), cards = listOf(rel),
+                notes = if (Regex("(?m)^## ").containsMatchIn(item.body)) item.body.replace(url, "").trim() else "",
             )
         },
     )
+
+    /**
+     * Pages kept in `Saved/`, by link. Each note is opened once; its address never changes, so it is remembered after that.
+     */
+    fun savedPages(): Map<String, String> {
+        val seen = app.getSharedPreferences("calm_saved", Context.MODE_PRIVATE)
+        val names = markdownNames("Saved")
+        val known = seen.all
+        val edit = seen.edit()
+        (known.keys - names.toSet()).forEach { edit.remove(it) }
+        val out = HashMap<String, String>()
+        for (name in names.sorted()) {
+            val key = known[name] as? String ?: run {
+                val text = readText("Saved/$name") ?: return@run null
+                Frontmatter.split(text).first["url"].orEmpty().let { if (it.isEmpty()) "" else Links.key(it) }.also { edit.putString(name, it) }
+            }
+            if (!key.isNullOrEmpty()) out[key] = "Saved/$name"
+        }
+        edit.apply()
+        return out
+    }
+
+    fun savedPage(url: String): Reading? = savedPages()[Links.key(url)]?.let(::readText)?.let(VaultLogic::reading)
+
+    fun savePage(url: String, page: Article): Boolean = synchronized(writeLock) {
+        if (vaultStatus() != VaultStatus.Connected || Links.key(url) in savedPages()) return false
+        val (rel, note) = VaultLogic.savedPageNote(url, page)
+        createNew(VaultLogic.uniqueRelPath(rel) { uriFor(it) != null }, note, "save page")
+    }
 
     /**
      * Puts a link in a group (or none), and names it when [title] is given, everywhere it is saved.

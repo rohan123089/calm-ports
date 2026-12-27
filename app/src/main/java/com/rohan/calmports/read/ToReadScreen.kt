@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Things kept for later: links, lines of text and files, saved in the Kula vault. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToReadScreen(onClose: () -> Unit) {
     val context = LocalContext.current
@@ -59,11 +62,25 @@ fun ToReadScreen(onClose: () -> Unit) {
     var links by remember { mutableStateOf<List<SavedLink>>(emptyList()) }
     var openGroup by remember { mutableStateOf<String?>(null) }
     var moving by remember { mutableStateOf<String?>(null) }
+    var reader by remember { mutableStateOf<SavedLink?>(null) }
     var sorting by remember { mutableStateOf(false) }
     val titles = remember { LinkTitles(context.applicationContext, vault) }
 
     if (sorting) {
         SortLinksScreen(vault, links.filter { it.group == null }) { sorting = false; tick++ }
+        return
+    }
+
+    reader?.let { l ->
+        ReaderScreen(
+            vault, titles, l, onClose = { reader = null; tick++ },
+            onDone = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { runCatching { if (l.entry != null) vault.setRead(l.entry, true) else vault.markLink(l, Links.LET_GO) } }
+                    reader = null; tick++
+                }
+            },
+        )
         return
     }
 
@@ -169,7 +186,8 @@ fun ToReadScreen(onClose: () -> Unit) {
                         ).filter { it.isNotEmpty() }.joinToString(" \u00B7 "),
                         onClick = { expanded = if (expanded == id) null else id; moving = null },
                     )
-                    if (expanded == id) Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    if (expanded == id) FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        if (Links.page(l.url) || l.notes.isNotEmpty()) Action("Read", { reader = l })
                         Action("Open", { notice = if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(l.url))) }.isSuccess) "" else "No app can open this." })
                         Action("Move", { moving = if (moving == id) null else id })
                         if (l.entry != null) {
