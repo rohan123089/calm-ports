@@ -49,6 +49,8 @@ interface DayActions {
     fun eveningHoldEnd() {}
     fun eveningType(date: String) {}
     fun eveningSkip(date: String) {}
+    fun stepDone(step: DayCard.Now) {}
+    fun stepSkip(step: DayCard.Now) {}
 }
 
 /** The one card on Home about your day. It comes and goes by fading, never by jumping. */
@@ -58,7 +60,7 @@ fun DayCardView(card: DayCard?, act: DayActions) {
         targetState = card,
         transitionSpec = { (fadeIn(tween(260, delayMillis = 90)) togetherWith fadeOut(tween(140))) using SizeTransform { _, _ -> tween(260) } },
         // Only the words changing, such as "Free until", is not a new card.
-        contentKey = { it?.javaClass },
+        contentKey = { if (it is DayCard.Now) it.date to it.at else it?.javaClass },
         label = "day",
     ) { c ->
         when (c) {
@@ -77,6 +79,10 @@ fun DayCardView(card: DayCard?, act: DayActions) {
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text("Today: ${c.title}", style = Type.Row, color = Calm.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            is DayCard.Now -> Card("${c.label}: ${c.text}", "") {
+                Action("Done", { act.stepDone(c) }, style = Type.Detail)
+                Action("Skip", { act.stepSkip(c) }, color = Calm.Quiet, style = Type.Detail)
             }
             is DayCard.Evening -> Card(if (c.yesterday) "What did yesterday actually go to?" else "What did today actually go to?", "") {
                 Hold("Hold to say it", { act.eveningType(c.date) }, { act.eveningHoldStart(c.date) }, act::eveningHoldEnd)

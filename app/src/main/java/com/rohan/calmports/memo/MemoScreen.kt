@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -56,6 +58,10 @@ import com.rohan.calmports.agents.AgentJob
 import com.rohan.calmports.agents.Readiness
 import com.rohan.calmports.inbox.BtnStyle
 import com.rohan.calmports.inbox.PillButton
+import com.rohan.calmports.plan.Choice
+import com.rohan.calmports.plan.Step
+import com.rohan.calmports.plan.Template
+import com.rohan.calmports.plan.Templates
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.Note
@@ -64,8 +70,9 @@ import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.SectionLabel
 import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
+import java.time.LocalDate
 
-enum class MemoStage { Closed, Recording, Typing, Check }
+enum class MemoStage { Closed, Recording, Typing, Check, Fill }
 
 /** A line typed for a job that already exists, such as a reply. */
 class MemoAsk(val title: String, val hint: String, val button: String = "Send", val onSend: (String) -> Unit)
@@ -85,7 +92,39 @@ class PlacePick(
     val onPick: (Place, Boolean) -> Unit,
 )
 
+/** A template being filled in, for [day]. */
+class Filling(val template: Template, val day: LocalDate, val choices: List<Choice>, values: List<String>, picked: Map<Int, Choice> = emptyMap()) {
+    var values by mutableStateOf(values)
+    var tip by mutableStateOf("")
+    /** The line whose to-dos are showing. */
+    var at by mutableIntStateOf(-1)
+    private var picked = picked
+    val empty get() = values.all { it.isBlank() }
+
+    fun set(i: Int, text: String) { values = values.mapIndexed { k, v -> if (k == i) text else v }; tip = "" }
+    fun pick(i: Int, c: Choice) { picked = picked + (i to c); set(i, c.text); at = -1 }
+    fun hear(words: String) { values = Templates.fill(words, template.lines, values); tip = "" }
+
+    /** The to-do a line was picked from, unless its words were changed since. */
+    fun source(i: Int): Choice? = picked[i]?.takeIf { it.rel.isNotEmpty() && it.text == values[i].trim() }
+
+    /** What to offer under a line: everything when it is empty, then whatever matches what you type. */
+    fun offers(i: Int): List<Choice> {
+        val typed = values[i].trim()
+        val used = values.map { it.trim().lowercase() }
+        return choices.filter { it.text.trim().lowercase() !in used && it.text.contains(typed, ignoreCase = true) }.take(4)
+    }
+
+    fun steps() = template.lines.indices.filter { values[it].isNotBlank() }.map { i ->
+        val from = source(i)
+        Step(template.lines[i], values[i].trim(), rel = from?.rel.orEmpty(), raw = from?.raw.orEmpty())
+    }
+}
+
 class MemoState {
+    var filling by mutableStateOf<Filling?>(null)
+    /** Closed before it was saved, so opening it again carries on. */
+    var kept: Filling? = null
     var stage by mutableStateOf(MemoStage.Closed)
     var text by mutableStateOf("")
     var to by mutableStateOf<Place?>(null)
@@ -97,9 +136,14 @@ class MemoState {
 
     fun type(draft: String) { ask = null; to = null; text = draft; stage = MemoStage.Typing }
     fun ask(a: MemoAsk) { ask = a; text = ""; to = null; stage = MemoStage.Typing }
+    fun fill(f: Filling) { ask = null; kept = null; filling = f; stage = MemoStage.Fill }
     fun check(p: List<Part>) { ask = null; parts = p; tip = TIP; stage = MemoStage.Check }
     /** Leaves the rest as it was, so it can fade out unchanged. Opening it again starts fresh. */
-    fun close() { stage = MemoStage.Closed; pick = null }
+    fun close() {
+        if (stage == MemoStage.Fill) kept = filling?.takeUnless { it.empty }
+        stage = MemoStage.Closed
+        pick = null
+    }
 
     companion object { const val TIP = "Tap the words to fix them, or the place to change it." }
 }
@@ -112,6 +156,8 @@ interface MemoActions {
     fun fix(agent: Agent) {}
     fun holdStart() {}
     fun holdEnd() {}
+    fun template(t: Template) {}
+    fun save() {}
 }
 
 /** What the place button under a piece says. */
@@ -142,6 +188,7 @@ fun MemoContent(
     nextLabel: String,
     act: MemoActions,
     autoFocus: Boolean = true,
+    templates: List<Template> = emptyList(),
 ) {
     var last by remember { mutableStateOf(s.stage) }
     if (s.stage != MemoStage.Closed) last = s.stage
@@ -150,12 +197,13 @@ fun MemoContent(
         Box(Modifier.fillMaxSize().background(Calm.Black).clickable(remember { MutableInteractionSource() }, null) {}) {
             when (last) {
                 MemoStage.Recording -> Recording(words, level)
-                MemoStage.Typing -> Typing(s, nextLabel, act, autoFocus)
+                MemoStage.Typing -> Typing(s, nextLabel, act, autoFocus, templates)
                 MemoStage.Check -> Check(s, words, listening, readiness, jobs, act)
+                MemoStage.Fill -> s.filling?.let { FillIn(it, words, listening, act) }
                 MemoStage.Closed -> Unit
             }
         }
-        BackHandler(enabled = (s.stage == MemoStage.Typing || s.stage == MemoStage.Check) && s.pick == null) { act.discard() }
+        BackHandler(enabled = (s.stage == MemoStage.Typing || s.stage == MemoStage.Check || s.stage == MemoStage.Fill) && s.pick == null) { act.discard() }
     }
     PlaceDrawer(s, readiness, act)
 }
@@ -187,8 +235,59 @@ private fun Recording(words: String, level: Float) {
     }
 }
 
+/** The lines of a template, each with a few to-dos to tap instead of typing. */
 @Composable
-private fun Typing(s: MemoState, nextLabel: String, act: MemoActions, autoFocus: Boolean) {
+private fun FillIn(f: Filling, words: String, listening: Boolean, act: MemoActions) {
+    val keys = LocalFocusManager.current
+    Screen {
+        Text(f.template.name, style = Type.Title, color = Calm.Text, modifier = Modifier.padding(start = Space.Side, end = Space.Side, top = 20.dp))
+        val names = f.template.lines.take(2)
+        Note(
+            when {
+                listening -> words.replace('\n', ' ').ifEmpty { "Listening" }
+                f.tip.isNotEmpty() -> f.tip
+                names.size == 2 -> "Tap a line, or hold to say \u201C${names[0]} \u2026 ${names[1]} \u2026\u201D"
+                else -> "Tap a line, or hold to say it"
+            },
+        )
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            f.template.lines.forEachIndexed { i, label ->
+                SectionLabel(label)
+                BasicTextField(
+                    value = f.values[i],
+                    onValueChange = { f.set(i, it.replace('\n', ' ')) },
+                    textStyle = Type.Row.copy(color = Calm.Text),
+                    cursorBrush = SolidColor(Calm.Text),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.Side).onFocusChanged { if (it.isFocused) f.at = i }
+                        .semantics { contentDescription = label },
+                    decorationBox = { inner ->
+                        Box(Modifier.heightIn(min = Space.Touch), contentAlignment = Alignment.CenterStart) {
+                            if (f.values[i].isEmpty()) Text("Nothing yet", style = Type.Row, color = Calm.Quiet)
+                            inner()
+                        }
+                    },
+                )
+                AnimatedVisibility(f.at == i && !listening) {
+                    Column {
+                        f.offers(i).forEach { c ->
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = Space.Touch).clickable { keys.clearFocus(); f.pick(i, c) }.padding(start = Space.Side + 14.dp, end = Space.Side),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) { Text(c.text, style = Type.Detail, color = Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                }
+                Rule()
+            }
+        }
+        Rule()
+        HoldRow(act) { PillButton("Save", BtnStyle.Primary, onClick = { keys.clearFocus(); act.save() }, enabled = !f.empty, modifier = Modifier.heightIn(min = Space.Touch)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Typing(s: MemoState, nextLabel: String, act: MemoActions, autoFocus: Boolean, templates: List<Template>) {
     val focus = remember { FocusRequester() }
     val keys = LocalFocusManager.current
     if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -207,6 +306,9 @@ private fun Typing(s: MemoState, nextLabel: String, act: MemoActions, autoFocus:
                 }
             },
         )
+        if (s.ask == null && s.text.isBlank() && templates.isNotEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            templates.forEach { t -> PillButton(t.name, BtnStyle.Ghost, onClick = { keys.clearFocus(); act.template(t) }, modifier = Modifier.heightIn(min = Space.Touch)) }
+        }
         Rule()
         if (s.ask == null) {
             Action(
@@ -226,8 +328,6 @@ private fun Typing(s: MemoState, nextLabel: String, act: MemoActions, autoFocus:
 @Composable
 private fun Check(s: MemoState, words: String, listening: Boolean, readiness: Map<Agent, Readiness>, jobs: List<AgentJob>, act: MemoActions) {
     val keys = LocalFocusManager.current
-    val start by rememberUpdatedState(act::holdStart)
-    val end by rememberUpdatedState(act::holdEnd)
     Screen {
         Note(if (listening) words.replace('\n', ' ').ifEmpty { "Listening" } else s.tip, Modifier.padding(top = 12.dp))
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -251,23 +351,33 @@ private fun Check(s: MemoState, words: String, listening: Boolean, readiness: Ma
             }
         }
         Rule()
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Action("Discard", act::discard, color = Calm.Quiet)
-            Box(
-                Modifier.heightIn(min = Space.Touch).pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown()
-                        start()
-                        try { waitForUpOrCancellation() } finally { end() }
-                    }
-                },
-                contentAlignment = Alignment.Center,
-            ) { Text("Hold to change", style = Type.Row, color = Calm.Quiet) }
+        HoldRow(act, "Hold to change") {
             PillButton("Go", BtnStyle.Primary, onClick = act::go, enabled = s.parts.any { it.text.isNotBlank() }, modifier = Modifier.heightIn(min = Space.Touch))
         }
+    }
+}
+
+/** Discard, a word to hold and speak, and the way on. */
+@Composable
+private fun HoldRow(act: MemoActions, hold: String = "Hold to speak", go: @Composable () -> Unit) {
+    val start by rememberUpdatedState(act::holdStart)
+    val end by rememberUpdatedState(act::holdEnd)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Action("Discard", act::discard, color = Calm.Quiet)
+        Box(
+            Modifier.heightIn(min = Space.Touch).pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    start()
+                    try { waitForUpOrCancellation() } finally { end() }
+                }
+            },
+            contentAlignment = Alignment.Center,
+        ) { Text(hold, style = Type.Row, color = Calm.Quiet) }
+        go()
     }
 }
 

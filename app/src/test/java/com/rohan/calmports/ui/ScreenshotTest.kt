@@ -151,6 +151,23 @@ class ScreenshotTest {
         it.check(com.rohan.calmports.memo.MemoParser.parse("Have Claude plan the agents page, then have Antigravity build it. Ask ChatGPT to check it. Remind me to pack", Agent.entries.toSet(), "2026-12-24"))
     })
 
+    private val planning = com.rohan.calmports.plan.Template(1, "Plan tomorrow", listOf("First", "Then", "Later"))
+    @Test fun homeNow() = shoot("home-now", homeDay(DayCard.Now("2026-12-21", 0, "First", "Approach to Edema")))
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun homeNowSmall() = shoot("home-now-small", homeDay(DayCard.Now("2026-12-21", 0, "First", "Approach to Edema")))
+    @Test fun templateFill() = shoot("template-fill", memo {
+        val f = com.rohan.calmports.memo.Filling(
+            planning, today, listOf("Send the form", "Ten questions on edema", "Buy a towel").map { t -> com.rohan.calmports.plan.Choice(t) }, listOf("Approach to Edema", "", ""),
+        )
+        f.at = 1
+        it.fill(f)
+    })
+    @Test fun templates() = shoot("templates") { com.rohan.calmports.plan.TemplatesContent(listOf(planning), object : com.rohan.calmports.plan.TemplatesActions {}) }
+    @Test fun templateNew() = shoot("template-new") {
+        com.rohan.calmports.plan.TemplatesContent(emptyList(), object : com.rohan.calmports.plan.TemplatesActions {}, startWith = com.rohan.calmports.plan.Template(2, "", emptyList()))
+    }
+
     @Test fun homeUnfinished() = shoot("home-unfinished") {
         HomeContent(HomeUi(now = home.now, needsSetup = true), object : HomeActions {})
     }

@@ -66,6 +66,8 @@ fun SettingsContent(
     onGoogleSuggest: () -> Unit = {},
     daysOn: Boolean = false,
     onDays: () -> Unit = {},
+    templateCount: Int = 0,
+    onTemplates: () -> Unit = {},
 ) {
     Screen {
         Header("Settings", onBack = onBack)
@@ -79,6 +81,15 @@ fun SettingsContent(
                     "Hidden apps",
                     detail = if (hiddenCount == 0) "None hidden" else "$hiddenCount hidden from drawer",
                     onClick = onHiddenApps,
+                )
+                ListRow(
+                    "Templates",
+                    detail = when (templateCount) {
+                        0 -> "Lines you fill in from Home, such as a plan for tomorrow"
+                        1 -> "1 template"
+                        else -> "$templateCount templates"
+                    },
+                    onClick = onTemplates,
                 )
                 ListRow("Calendar", detail = "Google, Outlook and Kula, and what shows", onClick = onCalendar)
                 ListRow("Inbox apps", detail = "Whose notifications are listed", onClick = onInboxApps)

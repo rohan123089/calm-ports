@@ -39,6 +39,8 @@ data class EventUi(
     val gone: Boolean = false,
     val failed: Boolean = false,
     val notice: String = "",
+    /** The words of the memo a to-do came from. */
+    val said: String = "",
 )
 
 interface EventActions {
@@ -84,6 +86,7 @@ fun EventContent(ui: EventUi, actions: EventActions) {
                 if (d.guests.isNotEmpty()) Field("Guests", d.guests.take(12).joinToString("\n") + if (d.guests.size > 12) "\nand ${d.guests.size - 12} more" else "")
                 if (d.notes.isNotEmpty()) Field("Notes", d.notes)
             }
+            if (ui.said.isNotEmpty()) Field("You said", ui.said)
             if (todo) Field("From", "Kula\n" + item.sourceRel.substringAfterLast('/').removeSuffix(".md"))
             else if (ui.details != null) Field("From", with(ui.details) { listOf(source.name, calendar, account).filter { it.isNotEmpty() }.distinct().joinToString("\n") })
             else if (item.source.isNotEmpty()) Field("From", item.source)
