@@ -82,11 +82,16 @@ import com.rohan.calmports.home.HomeData
 import com.rohan.calmports.home.HomeUi
 import com.rohan.calmports.home.QuickAction
 import com.rohan.calmports.home.QuickCalc
+import com.rohan.calmports.home.GoogleSuggest
+import com.rohan.calmports.home.PersonQuery
 import com.rohan.calmports.home.SearchEntry
 import com.rohan.calmports.home.SearchKind
+import com.rohan.calmports.home.SearchMemory
+import com.rohan.calmports.home.SearchMemoryStore
 import com.rohan.calmports.home.SearchResult
 import com.rohan.calmports.home.SearchWidgetHost
 import com.rohan.calmports.home.SmartQuery
+import com.rohan.calmports.home.Suggest
 import com.rohan.calmports.home.SystemSettingsSearch
 import com.rohan.calmports.home.UniversalSearch
 import com.rohan.calmports.home.WebSearch
@@ -159,6 +164,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
@@ -461,6 +467,8 @@ class MainActivity : ComponentActivity() {
                     hiddenCount = hidden.size,
                     onHiddenApps = { push(Page.HiddenApps) },
                     onCalendar = { push(Page.CalendarSettings) },
+                    googleSuggestOn = remember(refresh) { SearchMemoryStore.googleOn(this) },
+                    onGoogleSuggest = { SearchMemoryStore.setGoogle(this, !SearchMemoryStore.googleOn(this)); refresh++ },
                     onAgentTest = { startActivity(Intent(this, com.rohan.calmports.agents.AgentTestActivity::class.java)) },
                 )
             }
@@ -1552,7 +1560,32 @@ class MainActivity : ComponentActivity() {
         val allEntries = remember(appEntries, diskIndex.entries, inboxData.first, shortcutEntries, systemEntries) {
             appEntries + diskIndex.entries + inboxData.first + shortcutEntries + systemEntries
         }
-        val rawLocalResults = remember(query, allEntries) { UniversalSearch.search(query, allEntries) }
+        // What you pick often, lately or at this hour comes first, and so does what is on now or today.
+        var memory by remember { mutableStateOf(SearchMemoryStore.load(this)) }
+        fun learn(key: String, label: String) {
+            memory = SearchMemory.record(memory, key, label, query, System.currentTimeMillis(), LocalTime.now().hour)
+            SearchMemoryStore.save(this@MainActivity, memory)
+        }
+        val rawLocalResults = remember(query, allEntries, memory) {
+            val nowMs = System.currentTimeMillis()
+            val hour = LocalTime.now().hour
+            val picked = memory.associateBy { it.key }
+            UniversalSearch.search(query, allEntries, boost = { e ->
+                val learned = picked[SearchMemory.keyOf(e)]?.let { SearchMemory.boost(it, query, nowMs, hour) } ?: 0
+                learned + Suggest.nowBoost(e, diskIndex.eventsById[e.id]?.takeIf { !it.allDay }, nowMs)
+            })
+        }
+        val personQuery = remember(query) { Suggest.person(query) }
+        val people = remember(personQuery, diskIndex.entries, memory) {
+            if (personQuery == null) emptyList()
+            else {
+                val picked = memory.associateBy { it.key }
+                UniversalSearch.search(
+                    personQuery.name, diskIndex.entries.filter { it.kind == SearchKind.Contact }, maxPerKind = 3,
+                    boost = { e -> picked[SearchMemory.keyOf(e)]?.let { SearchMemory.boost(it, "", System.currentTimeMillis(), LocalTime.now().hour) } ?: 0 },
+                ).filter { it.score >= Suggest.STRONG }
+            }
+        }
         val localResults = remember(query, rawLocalResults, diskIndex.ocrById) {
             if (query.isBlank()) rawLocalResults
             else rawLocalResults.map { hit ->
@@ -1608,6 +1641,45 @@ class MainActivity : ComponentActivity() {
             driveSearching = false
         }
 
+        // Google's suggestions. The last ones that still fit stay up until new ones come, so nothing flickers.
+        val googleOn = remember(refresh) { SearchMemoryStore.googleOn(this) }
+        val askGoogle = googleOn && action == null && calcResult == null && openUrl == null && phoneNumber == null &&
+            people.isEmpty() && Suggest.mayAskGoogle(query)
+        var google by remember { mutableStateOf<List<String>>(emptyList()) }
+        val googleSeen = remember { HashMap<String, List<String>>() }
+        LaunchedEffect(query.trim(), askGoogle) {
+            val q = query.trim()
+            if (!askGoogle) { google = emptyList(); return@LaunchedEffect }
+            googleSeen[q]?.let { google = it; return@LaunchedEffect }
+            google = google.filter { it.startsWith(q, ignoreCase = true) }
+            delay(150)
+            val got = withContext(Dispatchers.IO) { GoogleSuggest.fetch(q) } ?: return@LaunchedEffect
+            googleSeen[q] = got
+            google = got
+        }
+        val past = remember(query, memory) {
+            if (action != null) emptyList()
+            else SearchMemory.webMatches(memory, query, System.currentTimeMillis(), LocalTime.now().hour)
+        }
+        val suggestions = remember(query, past, google, localResults) {
+            val yours = localResults.any { it.entry.kind != SearchKind.App && it.score >= Suggest.STRONG }
+            Suggest.rows(
+                query, past, google,
+                skip = localResults.filter { it.entry.kind == SearchKind.App }.mapTo(HashSet()) { it.entry.title },
+                max = if (yours) Suggest.FEW_ROWS else Suggest.MAX_ROWS,
+            )
+        }
+        val ghost = remember(query, localResults, past, google, driveResults, people) {
+            Suggest.ghost(
+                query,
+                localResults.filter { it.entry.kind == SearchKind.App }.map { it.entry.title } +
+                    past.map { it.label } +
+                    localResults.filter { it.entry.kind != SearchKind.App }.map { it.entry.title } +
+                    driveResults.map { it.entry.title } + google,
+                people.map { it.entry.title },
+            )
+        }
+
         val command = when (action) {
             is QuickAction.Todo -> action.describe(TodoFormat.today())
             is QuickAction.Note -> action.describe()
@@ -1639,11 +1711,31 @@ class MainActivity : ComponentActivity() {
                 driveResults = driveResults,
                 driveSearching = driveSearching,
                 driveNeedsReconnect = driveNeedsReconnect,
+                ghost = ghost,
+                suggestions = suggestions,
+                people = people,
+                personVerb = personQuery?.verb,
             ),
             object : AppsActions {
                 override fun back() = pop()
                 override fun query(text: String) { query = text; notice = "" }
-                override fun open(app: PortedApp) = this@MainActivity.open(app)
+                override fun open(app: PortedApp) {
+                    if (query.isNotBlank()) learn("app:${app.packageName}", app.label)
+                    this@MainActivity.open(app)
+                }
+                override fun searchFor(text: String) {
+                    learn(SearchMemory.webKey(text), text)
+                    if (!WebSearch.openInGoogleApp(this@MainActivity, text)) notice = "No Google app or browser found."
+                }
+                override fun forget(text: String) {
+                    memory = SearchMemory.forget(memory, SearchMemory.webKey(text))
+                    SearchMemoryStore.save(this@MainActivity, memory)
+                }
+                override fun person(result: SearchResult) {
+                    learn(SearchMemory.keyOf(result.entry), result.entry.title)
+                    val phone = diskIndex.contactPhones[result.entry.id] ?: result.entry.detail
+                    if (personQuery?.verb == PersonQuery.Verb.Message) messageNumber(phone) else callNumber(phone)
+                }
                 override fun settings() = push(Page.Settings)
                 override fun driveAccounts() = push(Page.DriveAccounts)
                 override fun voice() {
@@ -1675,9 +1767,7 @@ class MainActivity : ComponentActivity() {
                 }
                 override fun web() {
                     // Always search through the Google app (not Chrome).
-                    if (!WebSearch.openInGoogleApp(this@MainActivity, query.trim())) {
-                        notice = "No Google app or browser found."
-                    }
+                    if (query.isNotBlank()) searchFor(query.trim())
                 }
                 override fun drive() {
                     if (!WebSearch.openGoogleDrive(this@MainActivity, query.trim())) {
@@ -1697,6 +1787,7 @@ class MainActivity : ComponentActivity() {
                 }
                 override fun openResult(result: SearchResult) {
                     val entry = result.entry
+                    learn(SearchMemory.keyOf(entry), entry.title)
                     when (entry.kind) {
                         SearchKind.Contact -> {
                             val phone = diskIndex.contactPhones[entry.id] ?: entry.detail

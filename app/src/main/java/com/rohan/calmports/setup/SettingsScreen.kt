@@ -62,6 +62,8 @@ fun SettingsContent(
     onHiddenApps: () -> Unit = {},
     onAgentTest: () -> Unit = {},
     onCalendar: () -> Unit = {},
+    googleSuggestOn: Boolean = true,
+    onGoogleSuggest: () -> Unit = {},
 ) {
     Screen {
         Header("Settings", onBack = onBack)
@@ -120,6 +122,12 @@ fun SettingsContent(
                         widgetBound -> "Calm look when handing off to Google app & Pixel drawer"
                         else -> "Calm look over Google app search & Pixel drawer"
                     },
+                )
+                CheckRow(
+                    "Google suggestions while you type",
+                    googleSuggestOn,
+                    onGoogleSuggest,
+                    detail = "Sends what you type in Search to Google, except to-dos, notes and numbers",
                 )
                 ListRow(
                     "Google Search widget",

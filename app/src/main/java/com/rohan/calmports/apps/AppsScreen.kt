@@ -3,7 +3,9 @@ package com.rohan.calmports.apps
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,17 +14,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,20 +38,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rohan.calmports.home.PersonQuery
 import com.rohan.calmports.home.SearchKind
 import com.rohan.calmports.home.SearchResult
+import com.rohan.calmports.home.Suggestion
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.Header
-import com.rohan.calmports.ui.Input
 import com.rohan.calmports.ui.ListRow
 import com.rohan.calmports.ui.Note
 import com.rohan.calmports.ui.Rule
@@ -91,6 +102,13 @@ data class AppsUi(
     val driveSearching: Boolean = false,
     /** True if one or more connected Google Drive accounts need consent refreshed in Settings. */
     val driveNeedsReconnect: Boolean = false,
+    /** The rest of what is probably being typed, in grey after the cursor. */
+    val ghost: String = "",
+    /** Whole searches to pick from: past ones, then Google's. */
+    val suggestions: List<Suggestion> = emptyList(),
+    /** People for "call pri" or "text pri", and which of the two it was. */
+    val people: List<SearchResult> = emptyList(),
+    val personVerb: PersonQuery.Verb? = null,
 )
 
 interface AppsActions {
@@ -103,6 +121,12 @@ interface AppsActions {
     fun messageNumber(number: String) {}
     /** Opens the query in the Google app (not Chrome). */
     fun web() {}
+    /** Searches Google for a suggestion. */
+    fun searchFor(text: String) {}
+    /** Forgets a past search. */
+    fun forget(text: String) {}
+    /** Calls or messages someone offered in [AppsUi.people]. */
+    fun person(result: SearchResult) {}
     /** Opens the query in Google Drive. */
     fun drive() {}
     /** Opens Google Drives management in Settings. */
@@ -167,10 +191,10 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Input(
+            SearchInput(
                 ui.query,
+                ui.ghost,
                 actions::query,
-                "Search",
                 Modifier.weight(1f).focusRequester(focus),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
@@ -180,6 +204,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                         ui.openUrl != null -> actions.openUrl(ui.openUrl)
                         ui.phoneNumber != null -> actions.callNumber(ui.phoneNumber)
                         ui.query.isBlank() -> Unit
+                        ui.people.isNotEmpty() -> actions.person(ui.people.first())
                         shown.isNotEmpty() -> actions.open(shown.first())
                         nonAppResults.isNotEmpty() -> actions.openResult(nonAppResults.first())
                         ui.driveResults.isNotEmpty() -> actions.openResult(ui.driveResults.first())
@@ -219,6 +244,9 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                     ListRow("Call", detail = num, onClick = { actions.callNumber(num) })
                     Rule()
                 }
+            }
+            items(ui.people, key = { "person:${it.entry.id}" }) { hit ->
+                ListRow("${ui.personVerb?.label.orEmpty()} ${hit.entry.title}".trim(), detail = hit.entry.detail.ifEmpty { null }, onClick = { actions.person(hit) })
             }
             if (ui.query.isBlank() && pinnedApps.isNotEmpty()) {
                 item(key = "pinned-icons") {
@@ -296,6 +324,12 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                         )
                     }
                     Rule()
+                }
+            }
+            if (ui.query.isNotBlank() && ui.suggestions.isNotEmpty()) {
+                item(key = "hdr-suggestions") { SectionLabel("Suggestions") }
+                items(ui.suggestions, key = { "suggest:${it.text}" }) { s ->
+                    SuggestionRow(s, onSearch = { actions.searchFor(s.text) }, onFill = { actions.query(s.text + " ") }, onForget = { actions.forget(s.text) })
                 }
             }
             if (ui.query.isNotBlank() && ui.command == null) {
@@ -397,7 +431,9 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                     !ui.driveSearching &&
                     ui.calcResult == null &&
                     ui.openUrl == null &&
-                    ui.phoneNumber == null
+                    ui.phoneNumber == null &&
+                    ui.people.isEmpty() &&
+                    ui.suggestions.isEmpty()
                 ) {
                     item(key = "empty-local") { Note("No local matches.") }
                 }
@@ -438,6 +474,81 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             }
         }
     }
+}
+
+/** One suggested search. Tap to search, Edit to keep typing from it, long-press a past one to forget it. */
+@Composable
+private fun SuggestionRow(s: Suggestion, onSearch: () -> Unit, onFill: () -> Unit, onForget: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(end = Space.Side), verticalAlignment = Alignment.CenterVertically) {
+        ListRow(
+            s.text,
+            Modifier.weight(1f),
+            trailing = if (s.recent) "Recent" else null,
+            titleLines = 2,
+            onClick = onSearch,
+            onLongClick = if (s.recent) ({ asking = !asking }) else null,
+        )
+        if (asking) Action("Forget", onForget, style = Type.Detail, align = Alignment.CenterEnd)
+        else Action("Edit", onFill, color = Calm.Quiet, style = Type.Detail, align = Alignment.CenterEnd)
+    }
+}
+
+/**
+ * The search box. [ghost] is drawn in grey after what is typed; tapping it takes it. When the words are
+ * changed from outside (a suggestion, voice, "todo") the cursor goes to their end, ready to carry on.
+ */
+@Composable
+private fun SearchInput(
+    value: String,
+    ghost: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier,
+    keyboardOptions: KeyboardOptions,
+    keyboardActions: KeyboardActions,
+) {
+    var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val field = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
+    SideEffect { if (field !== typed) typed = field }
+    // Only where it would really continue the text.
+    val atEnd = field.selection.collapsed && field.selection.end == value.length
+    BasicTextField(
+        value = field,
+        onValueChange = {
+            typed = it
+            if (it.text != value) onValueChange(it.text)
+        },
+        singleLine = true,
+        textStyle = Type.Row.copy(color = Calm.Text),
+        cursorBrush = SolidColor(Calm.Text),
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        modifier = modifier.fillMaxWidth().heightIn(min = Space.Touch),
+        decorationBox = { inner ->
+            Box(Modifier.heightIn(min = Space.Touch), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Text("Search", style = Type.Row, color = Calm.Quiet, maxLines = 1)
+                inner()
+                if (ghost.isNotEmpty() && atEnd) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        // The same words, unseen, so the grey ones start where they end.
+                        Text(value, Modifier.clearAndSetSemantics {}, style = Type.Row, color = Color.Transparent, maxLines = 1, softWrap = false)
+                        Box(
+                            Modifier.weight(1f).heightIn(min = Space.Touch)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClickLabel = "Complete",
+                                ) { onValueChange(value + ghost) }
+                                .clearAndSetSemantics { contentDescription = "Complete: $value$ghost" },
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(ghost, style = Type.Row, color = Calm.Quiet, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
