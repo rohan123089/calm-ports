@@ -78,6 +78,7 @@ import com.rohan.calmports.days.DaySaver
 import com.rohan.calmports.days.DaysActions
 import com.rohan.calmports.days.DaysContent
 import com.rohan.calmports.days.DaysUi
+import com.rohan.calmports.days.Sources
 import com.rohan.calmports.home.ActionParser
 import com.rohan.calmports.home.Agenda
 import com.rohan.calmports.home.AgendaItem
@@ -723,6 +724,7 @@ class MainActivity : ComponentActivity() {
         var tick by remember { mutableIntStateOf(0) }
         var on by remember { mutableStateOf(DayKeeper.on(this)) }
         var days by remember { mutableStateOf<List<Day>?>(null) }
+        var from by remember { mutableStateOf<Sources?>(null) }
         val names = remember(apps) { apps.associate { it.packageName to it.label } }
         val label = { app: String -> if (app == DayLog.PRIVATE) "Private apps" else names[app] ?: app }
         LaunchedEffect(refresh, tick) {
@@ -730,13 +732,14 @@ class MainActivity : ComponentActivity() {
                 runCatching { DayKeeper.save(applicationContext) }
                 runCatching { DayKeeper.all(applicationContext) }.getOrDefault(emptyList())
             }
+            from = withContext(Dispatchers.IO) { runCatching { DayKeeper.sources(applicationContext) }.getOrNull() }
             on = DayKeeper.on(this@MainActivity)
         }
         fun change(work: () -> Unit) { scope.launch { withContext(Dispatchers.IO) { runCatching(work) }; tick++ } }
         val calendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
         DaysContent(
             DaysUi(
-                on, days, label = label,
+                on, days, label = label, from = from,
                 usageGranted = remember(refresh) { UsageReader.granted(this) },
                 calendarGranted = remember(refresh) { CalendarReader.granted(this) },
             ),
@@ -1263,6 +1266,7 @@ class MainActivity : ComponentActivity() {
                                 memo.type(words)
                             }
                             override fun memoHoldStart() {
+                                eveningAbout = null
                                 if (!canListen()) return
                                 memo.stage = MemoStage.Recording
                                 hold.start(::heard)

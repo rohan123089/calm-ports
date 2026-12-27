@@ -93,7 +93,7 @@ fun SettingsContent(
                 )
                 ListRow("Agent test", detail = "What works with your AI apps", onClick = onAgentTest)
                 ListRow("Modes", detail = "Pauses, limits, grayscale", onClick = onModes)
-                ListRow("Your days", detail = if (daysOn) "Being saved on this phone" else "Off. See where your time goes", onClick = onDays)
+                ListRow("Your days", detail = if (daysOn) "Time in each app, day by day" else "Off. Time in each app, day by day", onClick = onDays)
                 if (kulaConnected) {
                     ListRow("Disconnect Kula folder", detail = "Choose another in Setup", onClick = onDisconnectKula)
                 }

@@ -1,6 +1,10 @@
 package com.rohan.calmports.days
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
@@ -31,6 +36,7 @@ data class DaysUi(
     val days: List<Day>?,
     val usageGranted: Boolean = true,
     val calendarGranted: Boolean = true,
+    val from: Sources? = null,
     val label: (String) -> String = { it },
 )
 
@@ -45,7 +51,8 @@ interface DaysActions {
 
 /** The saved days, and the switches for them. */
 @Composable
-fun DaysContent(ui: DaysUi, act: DaysActions) {
+fun DaysContent(ui: DaysUi, act: DaysActions, startOpen: Set<String> = emptySet()) {
+    var opened by remember { mutableStateOf(startOpen) }
     var sure by remember { mutableStateOf(false) }
     val days = ui.days.orEmpty()
     Screen {
@@ -62,13 +69,31 @@ fun DaysContent(ui: DaysUi, act: DaysActions) {
                     "Kept on this phone until you delete it: which app was open and when, your calendar, the to-dos you ticked, and your answers. " +
                         "Never what was on screen, your messages or who you talked to. Money and password apps are not named.",
                 )
+                if (ui.on && ui.from?.exams != null) {
+                    Note(if (ui.from.hidden) "Your exam calendar isn't shown in Calm ports, so exams can't be suggested. Turn it on in Settings, Calendar." else "Exams are taken from: ${ui.from.exams.sorted().joinToString(", ")}")
+                }
                 Rule()
+                if (days.isNotEmpty()) Note("Tap a day for the time in every app.")
             }
             if (ui.days != null && days.isEmpty()) item { Note(if (ui.on) "Nothing saved yet." else "No days saved.") }
             items(days, key = { it.date }) { d ->
-                Column(Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 12.dp)) {
+                val open = d.date in opened
+                Column(
+                    Modifier.fillMaxWidth().animateContentSize().clickable { opened = if (open) opened - d.date else opened + d.date }
+                        .padding(horizontal = Space.Side, vertical = 12.dp),
+                ) {
                     Text(DayLog.title(d.date), style = Type.Row, color = Calm.Text)
                     DayLog.lines(d, ui.label).forEach { Text(it, style = Type.Detail, color = Calm.Quiet, modifier = Modifier.padding(top = 2.dp)) }
+                    if (open) {
+                        val all = DayLog.totals(d).filter { it.second >= 60_000 }
+                        if (all.isEmpty()) Text("No app time saved.", style = Type.Detail, color = Calm.Quiet, modifier = Modifier.padding(top = 10.dp))
+                        all.forEach { (app, ms) ->
+                            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(ui.label(app), style = Type.Detail, color = Calm.Text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(DayLog.length(ms), style = Type.Detail, color = Calm.Quiet)
+                            }
+                        }
+                    }
                 }
             }
             if (days.isNotEmpty()) item {

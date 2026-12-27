@@ -128,7 +128,7 @@ object DayLog {
             d.answer == Answer.Else && d.instead.isNotEmpty() -> "Suggested ${d.guess}. You chose ${d.instead}"
             else -> "Suggested ${d.guess}. ${d.answer.words}"
         },
-        totals(d).take(3).takeIf { it.isNotEmpty() }?.joinToString(", ") { (app, ms) -> "${label(app)} ${length(ms)}" },
+        totals(d).take(3).takeIf { it.isNotEmpty() }?.joinToString(", ") { (app, ms) -> "${label(app)} ${length(ms)}" }?.let { "Phone ${length(d.uses.sumOf { u -> u.endMs - u.startMs })}. $it" },
         when (d.done.size) { 0 -> null; 1 -> "1 to-do done"; else -> "${d.done.size} to-dos done" },
     )
 

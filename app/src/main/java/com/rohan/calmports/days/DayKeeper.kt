@@ -1,6 +1,7 @@
 package com.rohan.calmports.days
 
 import android.content.Context
+import com.rohan.calmports.calendar.CalendarList
 import com.rohan.calmports.calendar.CalendarReader
 import com.rohan.calmports.home.Agenda
 import com.rohan.calmports.home.HomeData
@@ -91,7 +92,9 @@ object DayKeeper {
         val now = System.currentTimeMillis()
         val since = prefs(ctx).getLong("since", 0)
         val today = LocalDate.now(zone)
-        val full = now - prefs(ctx).getLong("full_at", 0) > FULL_EVERY_MS
+        // The first save of a new day also finishes off the last one.
+        val fullAt = prefs(ctx).getLong("full_at", 0)
+        val full = now - fullAt > FULL_EVERY_MS || fullAt < today.atStartOfDay(zone).toInstant().toEpochMilli()
         for (back in (if (full) LOOK_BACK else 0L) downTo 0L) {
             val date = today.minusDays(back)
             val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -150,15 +153,19 @@ object DayKeeper {
             Answer.None -> Unit
         }
         val items = data.agenda.flatMap { it.items }
-        if (Guesser.busy(items, now.atZone(zone).toInstant().toEpochMilli())) return null
+        val from = sources(ctx) ?: return null
+        val mine = items.filter { from.isMine(it) }
+        if (Guesser.busy(mine, now.atZone(zone).toInstant().toEpochMilli())) return null
         val skipped = (1L..2L).mapNotNull { read(ctx, today.minusDays(it).toString()) }
             .filter { it.answer == Answer.NotNow || it.answer == Answer.Else }.map { it.guessKey }.toSet()
-        val options = Guesser.options(items, now, zone, skipped, sawAll = data.calendarGranted && !data.calendarFailed && data.vaultConnected)
-        // Stays with what it first offered unless that has gone, so it doesn't change its mind all day.
-        val pick = options.firstOrNull { it.key == day.guessKey } ?: options.firstOrNull() ?: return null
+        val options = Guesser.options(items, now, zone, skipped, sawAll = data.calendarGranted && !data.calendarFailed && data.vaultConnected, from = from)
+        val pick = Guesser.choose(options, day.guessKey) ?: return null
         if (pick.key != day.guessKey) edit(ctx, day.date) { it.copy(guess = pick.title, guessKey = pick.key) }
-        return DayCard.Ask(pick.line, Guesser.freeUntil(items, now, zone))
+        return DayCard.Ask(pick.line, Guesser.freeUntil(mine, now, zone))
     }
+
+    /** Null if the calendars couldn't be listed just now. */
+    fun sources(ctx: Context): Sources? = CalendarList.read(ctx)?.let(Guesser::sources)
 
     fun answer(ctx: Context, answer: Answer) = edit(ctx, LocalDate.now().toString()) { it.copy(answer = answer) }
     fun instead(ctx: Context, words: String) = edit(ctx, LocalDate.now().toString()) { it.copy(answer = Answer.Else, instead = words.trim()) }

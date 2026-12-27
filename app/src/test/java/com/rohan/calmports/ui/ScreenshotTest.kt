@@ -120,6 +120,7 @@ class ScreenshotTest {
                 ),
             ),
             object : DaysActions {},
+            startOpen = setOf("2026-12-21"),
         )
     }
 

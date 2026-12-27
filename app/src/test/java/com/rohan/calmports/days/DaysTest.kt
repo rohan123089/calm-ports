@@ -1,5 +1,6 @@
 package com.rohan.calmports.days
 
+import com.rohan.calmports.calendar.PhoneCalendar
 import com.rohan.calmports.home.AgendaItem
 import com.rohan.calmports.home.Kind
 import org.junit.Assert.assertEquals
@@ -61,6 +62,47 @@ class DaysTest {
         listOf("Path Exam 2", "Exam No. 3", "OSCE", "Midterm", "COMLEX Level 1").forEach { assertTrue(it, Guesser.isExam(it)) }
         listOf("Eye exam", "Exam review session", "Example lecture", "COMLEX registration", "Final fitting", "No exam today").forEach { assertFalse(it, Guesser.isExam(it)) }
         assertTrue(Guesser.isQuiz("Bug quiz 3"))
+    }
+
+    private fun cal(name: String, mine: Boolean = true, shown: Boolean = true) = PhoneCalendar(1, name, "me", "Google", 0, shown, mine = mine)
+
+    /** A class feed can list another year's exams, and a shared calendar someone else's. */
+    @Test fun otherPeoplesExamsAreNotYours() {
+        val from = Guesser.sources(listOf(cal("Assessments"), cal("Lectures"), cal("CCOM Class of 2029", mine = false), cal("Someone", mine = false), cal("My Calendar (Canvas)", mine = false)))
+        val theirs = event("ANATD 1555 Written Exam 2", 1).copy(source = "CCOM Class of 2029")
+        val yours = event("PATHD 1602 Exam", 2).copy(source = "Assessments")
+        assertEquals("PATHD 1602 Exam", Guesser.options(listOf(theirs, yours), now, zone, from = from).first().title)
+        assertEquals(Guesser.REST, Guesser.options(listOf(theirs), now, zone, from = from).first().key)
+        assertFalse(from.isMine(theirs))
+        assertTrue(from.isMine(event("Path", 0).copy(source = "Lectures")))
+    }
+
+    @Test fun withoutAnExamCalendarYourOwnAreUsed() {
+        val from = Guesser.sources(listOf(cal("Me"), cal("Feed", mine = false)))
+        assertEquals(setOf("Me"), from.exams)
+        assertNull(Guesser.sources(emptyList()).exams)
+    }
+
+    @Test fun aHiddenExamCalendarIsNotAllClear() =
+        assertTrue(Guesser.options(emptyList(), now, zone, from = Guesser.sources(listOf(cal("Assessments", shown = false)))).isEmpty())
+
+    @Test fun canvasAssignmentsCount() {
+        val a = event("Assignment - Ultrasound PRE lab quiz  (Section D (Raut - Yu) ) [CLIND 1663]", 0, minutes = 0)
+        assertEquals("Ultrasound PRE lab quiz [CLIND 1663] is due today. Start there?", first(a)?.line)
+    }
+
+    @Test fun realTitlesReadWell() {
+        assertEquals("CLIND 1663 OSCEs are in 2 days. Work on it?", first(event("CLIND 1663 OSCEs", 2))?.line)
+        listOf("Final Exam Week [CCOM 2029]", "OSCE Placeholder [CLIND 1663]", "Study for path exam", "PHYSD 1501 Post-Exam Review [Optional]").forEach { assertFalse(it, Guesser.isExam(it)) }
+        assertTrue(Guesser.isExam("OMEDD 1671 Practical Exam 1"))
+    }
+
+    @Test fun somethingPressingTakesOver() {
+        val far = event("Micro exam", 6)
+        val offered = first(far)!!.key
+        fun pick(vararg i: AgendaItem) = Guesser.choose(Guesser.options(i.toList(), now, zone), offered)?.title
+        assertEquals("Micro exam", pick(far, event("Path exam", 5)))
+        assertEquals("Send the form", pick(far, todo("Send the form", 0)))
     }
 
     @Test fun anExamThatIsOverIsNotOffered() = assertEquals(Guesser.REST, first(event("Micro exam", 0, hour = 8))?.key)
