@@ -147,7 +147,6 @@ object AppArchive {
         val events = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addAction(Intent.ACTION_PACKAGE_CHANGED)
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(context, packages, events, ContextCompat.RECEIVER_NOT_EXPORTED)
