@@ -16,6 +16,13 @@ object UsageReader {
             AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)
 
+    /** Whether the phone still has anything from the day before [from]. It forgets after a few days, a bit at a time. */
+    fun remembers(ctx: Context, from: Long): Boolean {
+        if (!granted(ctx)) return false
+        val mgr = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return false
+        return runCatching { mgr.queryEvents(from - 24 * 3_600_000L, from)?.hasNextEvent() == true }.getOrDefault(false)
+    }
+
     fun spans(ctx: Context, date: LocalDate, zone: ZoneId, nowMs: Long = System.currentTimeMillis()): List<Span> {
         if (!granted(ctx)) return emptyList()
         val from = date.atStartOfDay(zone).toInstant().toEpochMilli()

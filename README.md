@@ -32,6 +32,7 @@ Next:
 - **Calendar**: two weeks of events (read only) and Kula to-dos, which can be ticked.
 - **To read**: links, text, PDFs and pictures. Pick "To read" in any app's Share sheet, type `read …` in the Apps search, or add them on the screen. It is a plain checklist in your Kula folder (`Read/To read.md`, files in `Read/Files/`).
 - **Kula**: quick capture for **Note**, **To Do** (with due day and `Todo/_lists.md` list picker), **Read**, and **Memo** (records `.m4a` voice memos locally to `Inbox/Audio/` with a paired `Inbox/` note and optional transcript); tap a to-do in the Calendar to move its day; **Kula inbox** (bottom of Apps) lists recent captures; an inbox row can be saved to Kula as a follow-up.
+- **Your days** (off until you tap Start on Home or switch it on in Settings): saves which app was open and when, your calendar, ticked to-dos and your answers, one small file a day in the app's private storage. Home makes at most one suggestion a day from exams, quizzes and dated to-dos (or rest, when nothing is close), and asks one question from 20:00. Pause, share as text or delete it all in Settings > Your days.
 - **Setup** (first run) and **Settings** (top of Search and app-icon shortcut): permissions, pinned apps (top of app drawer), **Hidden apps** (hide from drawer, still findable in Search), inbox apps, **Google Drives** (multiple local sync folders + optional multi-account OAuth), modes.
 
 `./gradlew :app:testDebugUnitTest` also draws each screen into `app/build/screenshots`.
@@ -55,4 +56,5 @@ service on: App info, the three-dot menu, "Allow restricted settings".
   notification shows, shows text only when you open a row, and does not store it unless you ask. "Read later" saves a
   link; "Add to To read" saves the sender, the newest first line and any link to your Kula folder; "Add to
   calendar" hands the row's text to your calendar app, which keeps (and may sync) it if you save the event.
+- Your days is never sent anywhere unless you share it. It never holds screen contents, messages or who you talked to, and counts money and password apps without naming them. It does hold calendar titles and your answers.
 - Every borrowed file keeps its provenance header; PARTS.md lists them all.

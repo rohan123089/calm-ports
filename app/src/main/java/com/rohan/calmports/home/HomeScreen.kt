@@ -46,6 +46,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rohan.calmports.days.DayActions
+import com.rohan.calmports.days.DayCard
+import com.rohan.calmports.days.DayCardView
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.ListRow
@@ -74,6 +77,8 @@ data class HomeUi(
     val memoStatus: String? = null,
     /** A word to tap beside [memoStatus], such as Stop. */
     val memoAction: String? = null,
+    /** The card about your day: a suggestion, or the evening question. */
+    val day: DayCard? = null,
 )
 
 interface HomeActions {
@@ -113,7 +118,7 @@ private enum class TileIcon { Note, Todo, Event, Timer, Call, Message, Camera, M
 
 /** One screen, nothing to scroll: clock, weather, agenda, quick tiles, and bottom bar. */
 @Composable
-fun HomeContent(ui: HomeUi, actions: HomeActions) {
+fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = object : DayActions {}) {
     val current by rememberUpdatedState(actions)
     Screen(
         // Inbox and Apps are only a swipe away, so a screen reader gets them as actions.
@@ -177,6 +182,8 @@ fun HomeContent(ui: HomeUi, actions: HomeActions) {
                     ListRow("Finish setup", trailing = "Set up", color = Calm.Text, onClick = actions::setup)
                     Rule()
                 }
+                // Setup comes before offering anything new, but never hides what you already switched on.
+                DayCardView(ui.day.takeUnless { ui.needsSetup && it == DayCard.Offer }, dayActions)
                 if (next.isNotEmpty()) {
                     Column(
                         Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = if (roomy) 6.dp else 2.dp),
@@ -306,6 +313,34 @@ private fun TileRow(items: List<Triple<String, TileIcon, () -> Unit>>, compact: 
     }
 }
 
+/** A quick touch is a tap. A longer one runs [start], and [end] when you let go. */
+internal fun Modifier.tapOrHold(key: Any, tap: () -> Unit, start: () -> Unit, end: () -> Unit): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var cancelled = false
+        var releasedQuickly = false
+        val res = withTimeoutOrNull(180L) {
+            val up = waitForUpOrCancellation()
+            if (up == null) cancelled = true else releasedQuickly = true
+        }
+        if (releasedQuickly) {
+            tap()
+        } else if (res == null && !cancelled) {
+            start()
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    // While recording, moving your thumb must not open Apps or change page.
+                    event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) break
+                }
+            } finally {
+                end()
+            }
+        }
+    }
+}
+
 @Composable
 private fun ShortcutTile(
     label: String,
@@ -321,32 +356,7 @@ private fun ShortcutTile(
     val currentHoldStart by rememberUpdatedState(onHoldStart)
     val currentHoldEnd by rememberUpdatedState(onHoldEnd)
     val gestureMod = if (onHoldStart != null && onHoldEnd != null) {
-        Modifier.pointerInput(icon) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                var cancelled = false
-                var releasedQuickly = false
-                val res = withTimeoutOrNull(180L) {
-                    val up = waitForUpOrCancellation()
-                    if (up == null) cancelled = true else releasedQuickly = true
-                }
-                if (releasedQuickly) {
-                    currentClick()
-                } else if (res == null && !cancelled) {
-                    currentHoldStart?.invoke()
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            // While recording, moving your thumb must not open Apps or change page.
-                            event.changes.forEach { it.consume() }
-                            if (event.changes.none { it.pressed }) break
-                        }
-                    } finally {
-                        currentHoldEnd?.invoke()
-                    }
-                }
-            }
-        }
+        Modifier.tapOrHold(icon, { currentClick() }, { currentHoldStart?.invoke() }, { currentHoldEnd?.invoke() })
     } else {
         Modifier.clickable(onClick = onClick)
     }

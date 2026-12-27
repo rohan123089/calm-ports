@@ -32,6 +32,8 @@ data class PhoneCalendar(
     val shown: Boolean,
     /** Its events are kept on this phone. If not, there is nothing to show. */
     val synced: Boolean = true,
+    /** You can write in it, so what is in it is probably yours, not a feed or someone else's. */
+    val mine: Boolean = true,
 )
 
 data class ColorUse(val color: Int, val about: String)
@@ -73,7 +75,7 @@ object CalendarList {
                 arrayOf(
                     CalendarContract.Calendars._ID, CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CalendarContract.Calendars.ACCOUNT_NAME,
                     CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.Calendars.CALENDAR_COLOR, CalendarContract.Calendars.VISIBLE,
-                    CalendarContract.Calendars.SYNC_EVENTS,
+                    CalendarContract.Calendars.SYNC_EVENTS, CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL,
                 ),
                 null, null, null,
             )?.use { c ->
@@ -87,6 +89,7 @@ object CalendarList {
                                 EventReader.owner(ctx, type).first.ifEmpty { "Other calendars" }, CalendarColors.of(c.getInt(4)),
                                 shown = id in on || c.getInt(5) == 1 && id !in off,
                                 synced = c.getInt(6) == 1 || type == CalendarContract.ACCOUNT_TYPE_LOCAL,
+                                mine = c.getInt(7) >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR,
                             ),
                         )
                     }

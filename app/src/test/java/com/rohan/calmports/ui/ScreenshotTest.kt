@@ -17,6 +17,13 @@ import com.rohan.calmports.apps.AppsUi
 import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarContent
 import com.rohan.calmports.calendar.CalendarUi
+import com.rohan.calmports.days.Answer
+import com.rohan.calmports.days.Day
+import com.rohan.calmports.days.DayCard
+import com.rohan.calmports.days.DaysActions
+import com.rohan.calmports.days.DaysContent
+import com.rohan.calmports.days.DaysUi
+import com.rohan.calmports.days.Use
 import com.rohan.calmports.home.AgendaGroup
 import com.rohan.calmports.home.AgendaItem
 import com.rohan.calmports.home.Dot
@@ -92,6 +99,30 @@ class ScreenshotTest {
     )
 
     @Test fun home() = shoot("home") { HomeContent(home, object : HomeActions {}) }
+
+    private fun homeDay(card: DayCard): @Composable () -> Unit = { HomeContent(home.copy(day = card), object : HomeActions {}) }
+    private val ask = DayCard.Ask("Micro exam is in 4 days. Work on it?", "Free until 15:00")
+    @Test fun homeDayOffer() = shoot("home-day-offer", homeDay(DayCard.Offer))
+    @Test fun homeDayAsk() = shoot("home-day-ask", homeDay(ask))
+    @Test fun homeDayHeld() = shoot("home-day-held", homeDay(DayCard.Held("Micro exam")))
+    @Test fun homeDayEvening() = shoot("home-day-evening", homeDay(DayCard.Evening("2026-12-21", false)))
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun homeDaySmallPhone() = shoot("home-day-small", homeDay(ask))
+    @Test fun yourDays() = shoot("your-days") {
+        fun use(app: String, minutes: Long) = Use(app, 0, minutes * 60_000)
+        DaysContent(
+            DaysUi(
+                on = true,
+                days = listOf(
+                    Day("2026-12-21", listOf(use("Chrome", 72), use("YouTube", 41), use("WhatsApp", 18)), done = listOf("a", "b"), guess = "Micro exam", guessKey = "k", answer = Answer.Yes, evening = "Two hours of micro, then fixing the launcher"),
+                    Day("2026-12-20", listOf(use("YouTube", 95)), guess = "Send the form", guessKey = "k", answer = Answer.Else, instead = "Dinner with friends", eveningSkipped = true),
+                ),
+            ),
+            object : DaysActions {},
+            startOpen = setOf("2026-12-21"),
+        )
+    }
 
     @Test fun agentTest() = shoot("agent-test") {
         AgentTestContent(
