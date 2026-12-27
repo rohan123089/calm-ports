@@ -6,6 +6,7 @@ import java.time.LocalTime
  * One mode, e.g. Work, Personal or Wind-down.
  *
  * [packages] empty means every app is visible. [capMinutes] 0 means no daily screen-time cap.
+ * [blockPackages] cannot be opened at all while the mode is on.
  * [delayPackages] are the apps that get the pause screen for [delaySeconds] (0 or empty = none).
  */
 data class Mode(
@@ -16,7 +17,12 @@ data class Mode(
     val grayscale: Boolean = false,
     val delayPackages: Set<String> = emptySet(),
     val delaySeconds: Int = 0,
-)
+    val blockPackages: Set<String> = emptySet(),
+) {
+    /** Whether this mode ever stops an app from opening. */
+    val stopsApps: Boolean
+        get() = blockPackages.isNotEmpty() || capMinutes > 0 || (delaySeconds > 0 && delayPackages.isNotEmpty())
+}
 
 /** A daily window in minutes since midnight. It may cross midnight (start later than end). */
 data class TimeWindow(val startMinute: Int, val endMinute: Int, val modeId: Int) {

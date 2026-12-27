@@ -195,6 +195,9 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SEARCH = "search"
         /** Open straight into Calm ports Settings (e.g. from the search overlay More sheet). */
         const val EXTRA_SETTINGS = "settings"
+
+        /** The package of an app a mode just stopped. */
+        const val EXTRA_STOPPED = "stopped"
     }
 
     /** Bumped whenever something on the phone may have changed. */
@@ -302,6 +305,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openTarget(intent: Intent) {
+        intent.getStringExtra(EXTRA_STOPPED)?.let { pkg ->
+            intent.removeExtra(EXTRA_STOPPED)
+            showStop(PortedApp(pkg, appLabel(pkg), pkg), null)
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_SETTINGS, false)) {
             pages.add(Page.Settings)
             return
@@ -374,6 +382,7 @@ class MainActivity : ComponentActivity() {
                 canOpen = g.canOpen,
                 onOpen = {
                     ModeEngine.recordOpen(this, g.app.packageName)
+                    ModeEngine.pass.allow(g.app.packageName)
                     gate = null
                     launch(g.app, g.openAt)
                 },
@@ -2075,11 +2084,22 @@ class MainActivity : ComponentActivity() {
 
     /** Opens an app, after the current mode has had its say. */
     private fun open(app: PortedApp, openAt: (() -> Boolean)? = null) {
-        when (val d = ModeEngine.decide(this, app.packageName)) {
-            is OpenDecision.Open -> launch(app, openAt)
-            is OpenDecision.Wait -> gate = Gate(app, d.seconds, d.note, true, openAt)
-        }
+        if (!showStop(app, openAt)) launch(app, openAt)
     }
+
+    /** Shows the pause screen if the current mode blocks or delays [app]. False if it may just open. */
+    private fun showStop(app: PortedApp, openAt: (() -> Boolean)?): Boolean {
+        gate = when (val d = ModeEngine.decide(this, app.packageName)) {
+            is OpenDecision.Open -> return false
+            is OpenDecision.Wait -> Gate(app, d.seconds, d.note, true, openAt)
+            is OpenDecision.Block -> Gate(app, 0, d.note, false, openAt)
+        }
+        return true
+    }
+
+    private fun appLabel(pkg: String): String = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
 
     /** Apps marked calm open calmly (once Accessibility is on); everything else opens normally. */
     private fun launch(app: PortedApp, openAt: (() -> Boolean)?) {

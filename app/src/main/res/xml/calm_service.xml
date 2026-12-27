@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Starts with no events. CalmService turns window and content events on only while a calm app is
-    open, and off again after, so it does nothing the rest of the time.
+    open, and off again after. If a mode blocks, delays or caps apps, it also hears which app came to the
+    front. Otherwise it does nothing the rest of the time.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"

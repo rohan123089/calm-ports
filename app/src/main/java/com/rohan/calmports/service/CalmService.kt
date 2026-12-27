@@ -12,6 +12,8 @@ import com.rohan.calmports.MainActivity
 import com.rohan.calmports.agents.AgentRunner
 import com.rohan.calmports.home.QuickAction
 import com.rohan.calmports.home.SearchWidgetHost
+import com.rohan.calmports.modes.ModeEngine
+import com.rohan.calmports.modes.OpenDecision
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.vault.SaveResult
 import com.rohan.calmports.vault.Vault
@@ -20,7 +22,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Idle (no calm app open) it asks for no events at all. [startSession] turns events on for as long
+ * Idle (no calm app open) it asks for no events at all, unless a mode blocks, delays or caps apps. Then
+ * it is told which app came to the front (the package name only) and stops it with the pause screen,
+ * wherever it was opened from. [startSession] turns events on for as long
  * as a calm app is in front; [Session] turns them off again when it ends.
  */
 class CalmService : AccessibilityService() {
@@ -191,12 +195,44 @@ class CalmService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val s = session
         if (s != null) {
+            front = null
             s.onEvent(event)
         } else if (agentRun) {
             Unit   // events are only on so the screen we read stays current
-        } else if (swipeEnabled(this) || pixelHomeActive(this)) {
-            detectPixelLauncher(event)
+        } else {
+            if (stopIfNotAllowed(event)) return
+            if (swipeEnabled(this) || pixelHomeActive(this)) detectPixelLauncher(event)
         }
+    }
+
+    // ---- Modes: stop an app however it was opened (another launcher, a notification, Recents) ----
+
+    private var front: String? = null
+    private val keyboards by lazy {
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            ?.enabledInputMethodList.orEmpty().map { it.packageName }.toSet()
+    }
+
+    /** True if the app that just came to the front was stopped. */
+    private fun stopIfNotAllowed(event: AccessibilityEvent): Boolean {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return false
+        val pkg = event.packageName?.toString() ?: return false
+        // The shade, keyboards and system sheets sit on top of an app; you have not left it.
+        if (SessionPolicy.isTransientSystemPackage(pkg) || pkg in keyboards) return false
+        if (pkg == front) return false
+        front = pkg
+        if (!ModeEngine.stopsApps(this)) return false
+        if (ModeEngine.pass.cameToFront(pkg, System.currentTimeMillis())) return false
+        if (pkg == packageName || ModeEngine.decide(this, pkg) is OpenDecision.Open) return false
+        cancelPendingHome()
+        homeQuietUntil = System.currentTimeMillis() + HOME_QUIET_MS
+        return runCatching {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_STOPPED, pkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION),
+            )
+        }.onFailure { performGlobalAction(GLOBAL_ACTION_HOME) }.let { true }
     }
 
     /** Re-applies what to listen for, after a Pixel Launcher switch or a session changes. */
@@ -356,14 +392,16 @@ class CalmService : AccessibilityService() {
     private fun listen(on: Boolean) {
         val info = serviceInfo ?: return
         val watchPixel = swipeEnabled(this) || pixelHomeActive(this)
+        val watchApps = ModeEngine.stopsApps(this)
         info.eventTypes = when {
             on -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
                 AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
             // Idle with a Pixel Launcher switch on: watch only the Pixel launcher.
             watchPixel -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            watchApps -> AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             else -> 0
         }
-        info.packageNames = if (!on && watchPixel) arrayOf(LAUNCHER) else null
+        info.packageNames = if (!on && watchPixel && !watchApps) arrayOf(LAUNCHER) else null
         info.notificationTimeout = 80L
         info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         serviceInfo = info
@@ -401,6 +439,11 @@ class CalmService : AccessibilityService() {
 
         fun setPixelHome(context: Context, on: Boolean) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("pixel_home", on).apply()
+            instance?.refresh()
+        }
+
+        /** Call after modes change, so the service starts or stops watching for blocked apps. */
+        fun refreshModes() {
             instance?.refresh()
         }
 

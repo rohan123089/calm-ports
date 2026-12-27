@@ -50,7 +50,9 @@ service on: App info, the three-dot menu, "Allow restricted settings".
 
 ## Rules
 
-- Reading happens only while a calm app is open. The service watches nothing otherwise.
+- Reading happens only while a calm app is open. If a mode blocks, delays or caps apps, the service is also told which
+  app comes to the front (its name, not what is on screen) so it can stop it wherever it was opened from. Otherwise it
+  watches nothing.
 - Contacts, Calendar, call log, messages, Kula notes/OCR, local Drive folders, and microphone recordings stay on the phone. Optional `RECORD_AUDIO` is used only when you record a voice memo, saved locally to your Kula folder (`Inbox/Audio/`). Network requests are only optional Home weather from Open-Meteo using
   rounded (~1 km) approximate coordinates, and optional Google Drive OAuth metadata search (`drive.metadata.readonly`) if you connect accounts in Settings > Google Drives (tokens managed by Google Play Services), and Google suggestions: what you type in Search is sent to Google without an account, except to-dos, notes, sums, numbers, links and `call`/`text` when a contact matches (Settings > Google suggestions while you type turns it off). What search learns from your picks stays on the phone. The inbox holds text and links in memory while the
   notification shows, shows text only when you open a row, and does not store it unless you ask. "Read later" saves a

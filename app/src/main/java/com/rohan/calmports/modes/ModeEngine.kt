@@ -6,6 +6,9 @@ import java.time.LocalTime
 
 /** What the rest of the app calls. Never hides calls, messages, Settings or safety-critical apps. */
 object ModeEngine {
+    /** The app you last waited for. Shared by the pause screen and the accessibility service. */
+    val pass = OpenPass()
+
     private const val OWN = "com.rohan.calmports"
 
     private val ALWAYS_VISIBLE = setOf(
@@ -75,6 +78,18 @@ object ModeEngine {
 
     fun decide(ctx: Context, pkg: String): OpenDecision {
         if (exempt(pkg)) return OpenDecision.Open
+        val mode = currentMode(ctx) ?: return OpenDecision.Open
+        if (pkg in mode.blockPackages) return OpenPolicy.decide(0, false, blocked = true, modeName = mode.name)
         return OpenPolicy.decide(delayFor(ctx, pkg), capReached(ctx))
+    }
+
+    /**
+     * Whether any mode could stop an app. Looks at every mode, not just the current one, because a
+     * daily window can start while nothing else changes.
+     */
+    fun stopsApps(ctx: Context): Boolean {
+        val store = ModeStore(ctx)
+        if (store.override() == null && store.schedule().windows.isEmpty()) return false
+        return store.modes().any { it.stopsApps }
     }
 }

@@ -79,6 +79,7 @@ class ModeStore(context: Context) {
         .put("gray", m.grayscale)
         .put("delayPackages", JSONArray(m.delayPackages.toList()))
         .put("delaySeconds", m.delaySeconds)
+        .put("block", JSONArray(m.blockPackages.toList()))
 
     private fun modeFrom(o: JSONObject) = Mode(
         id = o.getInt("id"),
@@ -88,6 +89,7 @@ class ModeStore(context: Context) {
         grayscale = o.optBoolean("gray", false),
         delayPackages = strings(o.optJSONArray("delayPackages")),
         delaySeconds = o.optInt("delaySeconds", 0),
+        blockPackages = strings(o.optJSONArray("block")),
     )
 
     private fun strings(a: JSONArray?): Set<String> =

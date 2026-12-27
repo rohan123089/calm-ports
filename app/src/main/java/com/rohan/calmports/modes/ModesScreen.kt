@@ -17,6 +17,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.rohan.calmports.home.UsageReader
+import com.rohan.calmports.service.CalmService
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.CheckRow
 import com.rohan.calmports.ui.Header
@@ -41,9 +43,9 @@ fun ModesScreen(onClose: () -> Unit) {
     var openMode by remember { mutableStateOf<Int?>(null) }
     var openWindow by remember { mutableStateOf<Int?>(null) }
 
-    fun saveModes(next: List<Mode>) { modes = next; store.saveModes(next); ModeEngine.applyGrayscale(ctx) }
-    fun saveSchedule(next: Schedule) { schedule = next; store.saveSchedule(next); ModeEngine.applyGrayscale(ctx) }
-    fun saveOverride(id: Int?) { override = id; store.setOverride(id); ModeEngine.applyGrayscale(ctx) }
+    fun saveModes(next: List<Mode>) { modes = next; store.saveModes(next); ModeEngine.applyGrayscale(ctx); CalmService.refreshModes() }
+    fun saveSchedule(next: Schedule) { schedule = next; store.saveSchedule(next); ModeEngine.applyGrayscale(ctx); CalmService.refreshModes() }
+    fun saveOverride(id: Int?) { override = id; store.setOverride(id); ModeEngine.applyGrayscale(ctx); CalmService.refreshModes() }
 
     modes.firstOrNull { it.id == openMode }?.let { mode ->
         ModePage(mode, onBack = { openMode = null }) { next -> saveModes(modes.map { if (it.id == next.id) next else it }) }
@@ -68,6 +70,11 @@ fun ModesScreen(onClose: () -> Unit) {
             var minute by remember { mutableStateOf(java.time.LocalTime.now()) }
             androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(5_000); minute = java.time.LocalTime.now() } }
             val current = Modes.activeMode(Modes.minuteOfDay(minute), modes, schedule, override)
+            if (modes.any { it.stopsApps } && !CalmService.isEnabled(ctx)) {
+                Note("Apps are only stopped when Calm ports is on in Accessibility. It is off, so opening them from anywhere else still works.")
+                ListRow("Open Accessibility", onClick = { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } })
+                Rule()
+            }
             SectionLabel("Now: ${current?.name ?: "no mode"}")
             CheckRow("Follow the schedule", override == null, { saveOverride(null) })
             modes.forEach { m -> CheckRow("Use ${m.name} now", override == m.id, { saveOverride(m.id) }) }
@@ -77,6 +84,7 @@ fun ModesScreen(onClose: () -> Unit) {
             modes.forEach { m ->
                 val parts = listOfNotNull(
                     if (m.packages.isEmpty()) "all apps" else "${m.packages.size} apps",
+                    if (m.blockPackages.isNotEmpty()) "${m.blockPackages.size} blocked" else null,
                     if (m.capMinutes > 0) "${m.capMinutes} min a day" else null,
                     if (m.delaySeconds > 0 && m.delayPackages.isNotEmpty()) "${m.delaySeconds}s pause" else null,
                     if (m.grayscale) "grayscale" else null,
@@ -136,18 +144,25 @@ private fun WindowPage(
 
 @Composable
 private fun ModePage(m: Mode, onBack: () -> Unit, onChange: (Mode) -> Unit) {
+    val ctx = LocalContext.current
     var name by remember(m.id) { mutableStateOf(m.name) }
     var cap by remember(m.id) { mutableStateOf(if (m.capMinutes == 0) "" else m.capMinutes.toString()) }
     var delaySec by remember(m.id) { mutableStateOf(if (m.delaySeconds == 0) "" else m.delaySeconds.toString()) }
     var picking by remember(m.id) { mutableStateOf(0) }
 
     if (picking != 0) {
-        val chosen = if (picking == 1) m.packages else m.delayPackages
+        val chosen = when (picking) { 1 -> m.packages; 2 -> m.delayPackages; else -> m.blockPackages }
         AppChooser(
-            title = if (picking == 1) "Apps shown" else "Apps that pause",
-            help = if (picking == 1) "None ticked means all apps are shown." else "These wait before they open.",
+            title = when (picking) { 1 -> "Apps shown"; 2 -> "Apps that pause"; else -> "Apps blocked" },
+            help = when (picking) {
+                1 -> "None ticked means all apps are shown."
+                2 -> "These wait before they open."
+                else -> "These do not open while this mode is on, wherever you tap them."
+            },
             chosen = chosen,
-            onChange = { onChange(if (picking == 1) m.copy(packages = it) else m.copy(delayPackages = it)) },
+            onChange = {
+                onChange(when (picking) { 1 -> m.copy(packages = it); 2 -> m.copy(delayPackages = it); else -> m.copy(blockPackages = it) })
+            },
             onDone = { picking = 0 },
         )
         return
@@ -162,10 +177,12 @@ private fun ModePage(m: Mode, onBack: () -> Unit, onChange: (Mode) -> Unit) {
             Input(name, { name = it; if (it.isNotBlank()) onChange(m.copy(name = it)) }, m.name, Modifier.padding(horizontal = Space.Side), underline = true)
             SectionLabel("Daily screen-time cap, minutes")
             Input(cap, { cap = it; onChange(m.copy(capMinutes = it.toIntOrNull()?.coerceIn(0, 1440) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), underline = true)
+            if (m.capMinutes > 0 && !UsageReader.granted(ctx)) Note("The cap needs Usage access (in Settings). Until then it never runs out.")
             SectionLabel("Pause before opening, seconds")
             Input(delaySec, { delaySec = it; onChange(m.copy(delaySeconds = it.toIntOrNull()?.coerceIn(0, 120) ?: 0)) }, "None", Modifier.padding(horizontal = Space.Side), underline = true)
             SectionLabel("Apps")
             ListRow("Apps shown", trailing = if (m.packages.isEmpty()) "All" else "${m.packages.size}", onClick = { picking = 1 })
+            ListRow("Apps blocked", trailing = "${m.blockPackages.size}", onClick = { picking = 3 })
             ListRow("Apps that get the pause", trailing = "${m.delayPackages.size}", onClick = { picking = 2 })
             CheckRow("Grayscale", m.grayscale, { onChange(m.copy(grayscale = !m.grayscale)) })
         }
