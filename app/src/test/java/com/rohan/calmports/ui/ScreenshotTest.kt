@@ -113,7 +113,7 @@ class ScreenshotTest {
         dots = List(24) { if (it in 7..14) (if (it == 12) Dot.Distracted else Dot.Used) else Dot.Quiet },
         next = listOf("Today" to standup, "Today" to call, "Overdue" to groups[0].items[0]),
         waiting = 3,
-        unread = 2,
+        toPlace = 2,
         weather = "57° · Partly cloudy",
     )
 
@@ -308,6 +308,20 @@ class ScreenshotTest {
         )
     }
 
+    @Test fun memoInbox() = shoot("memo-inbox") {
+        fun card(t: String, to: String, line: String = "", day: String = "2026-12-21") = com.rohan.calmports.vault.InboxCard("Inbox/$t.md", t, t, to, line, "${day}T10:00:00")
+        com.rohan.calmports.memo.MemoInboxContent(
+            com.rohan.calmports.memo.MemoInboxUi(
+                "2026-12-21",
+                listOf(
+                    card("something about the green one", ""), card("Buy milk", "To-do", "- [ ] Buy milk 📅 2026-12-22"), card("Lab code is on the door", "Keep"),
+                    card("Plan the quiz page", "Claude", day = "2026-12-20"),
+                ),
+                todos = listOf(AgendaItem("2026-12-22", "", "Buy milk", Kind.Todo, sourceRel = "Todo/To-do.md", rawTaskText = "Buy milk 📅 2026-12-22")), events = 5, reading = 12,
+            ),
+            object : com.rohan.calmports.memo.MemoInboxActions {},
+        )
+    }
     @Test fun reader() = shoot("reader") {
         com.rohan.calmports.read.ReaderContent(
             com.rohan.calmports.read.Reading("Why the river turned green", "A. Writer, smallpaper.org, 6 min",

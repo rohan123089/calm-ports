@@ -12,7 +12,7 @@ enum class SearchKind(val label: String, val priority: Int) {
     VaultOcr("Kula OCR", 5),
     Drive("Google Drive", 6),
     ToRead("To read", 7),
-    Inbox("Inbox", 8),
+    Inbox("Messages", 8),
     Shortcut("Calm ports", 9),
     SystemSetting("Phone settings", 10),
 }

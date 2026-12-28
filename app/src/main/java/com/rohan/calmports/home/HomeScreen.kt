@@ -71,7 +71,8 @@ data class HomeUi(
     /** Day label to item, at most three. */
     val next: List<Pair<String, AgendaItem>> = emptyList(),
     val waiting: Int = 0,
-    val unread: Int = 0,
+    /** Things in the Inbox that still need a place. */
+    val toPlace: Int = 0,
     val needsSetup: Boolean = false,
     /** Calm text weather beside the clock, e.g. `57° · Partly cloudy`, or what to do when there is none. */
     val weather: String? = null,
@@ -93,8 +94,9 @@ interface HomeActions {
     fun calendar() {}
     /** Shows one event or to-do. */
     fun show(item: AgendaItem) {}
+    fun messagesPage() {}
+    /** What Memo took in, and where it went. */
     fun inbox() {}
-    fun toRead() {}
     fun apps() {}
     fun modes() {}
     fun setup() {}
@@ -104,7 +106,7 @@ interface HomeActions {
     fun memoHoldStart() {}
     fun memoHoldEnd() {}
     fun call() {}
-    /** Opens the phone's own messages app. The Inbox is a swipe away. */
+    /** Opens the phone's own messages app. The Messages page is a swipe away. */
     fun messages() {}
     fun camera() {}
 }
@@ -120,10 +122,10 @@ private val TileBorder = Color(0xFF2B2B2B)
 fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = object : DayActions {}) {
     val current by rememberUpdatedState(actions)
     Screen(
-        // Inbox and Apps are only a swipe away, so a screen reader gets them as actions.
+        // Messages and Apps are only a swipe away, so a screen reader gets them as actions.
         edges = Modifier.semantics {
             customActions = listOf(
-                CustomAccessibilityAction(if (ui.waiting > 0) "Open inbox, ${ui.waiting} waiting" else "Open inbox") { actions.inbox(); true },
+                CustomAccessibilityAction(if (ui.waiting > 0) "Open messages, ${ui.waiting} waiting" else "Open messages") { actions.messagesPage(); true },
                 CustomAccessibilityAction("Open apps") { actions.apps(); true },
             )
         }.pointerInput(Unit) {
@@ -230,9 +232,9 @@ fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = objec
         ) {
             MemoButton(actions, Modifier.weight(1f))
             Action(
-                if (ui.unread > 0) "To read ${ui.unread}" else "To read",
-                actions::toRead,
-                color = if (ui.unread > 0) Calm.Text else Calm.Quiet,
+                if (ui.toPlace > 0) "Inbox ${ui.toPlace}" else "Inbox",
+                actions::inbox,
+                color = if (ui.toPlace > 0) Calm.Text else Calm.Quiet,
                 align = Alignment.CenterEnd,
             )
         }

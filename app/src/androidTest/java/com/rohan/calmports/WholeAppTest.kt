@@ -143,7 +143,7 @@ class WholeAppTest {
         app.recreate()
         see("Memo")
         compose.onRoot().performTouchInput { swipeRight() }
-        see("Kula inbox")
+        see("Messages")
         compose.onRoot().performTouchInput { swipeLeft() }
         see("Memo")
     }
@@ -212,7 +212,11 @@ class WholeAppTest {
     }
 
     @Test fun homeHasNoInboxOrAppsButton() {
-        assertFalse(has(hasText("Apps")) || has(hasText("Inbox")))
+        assertFalse(has(hasText("Apps")) || has(hasText("Messages")))
+        tap("Inbox")
+        see("Choose a folder for your Inbox")
+        back()
+        see("Memo")
         compose.onRoot().performTouchInput { swipeUp() }
         see(hasSetTextAction(), "Search after swiping up from the bottom edge")
         back()
@@ -222,7 +226,7 @@ class WholeAppTest {
         back()
         see("Memo")
         compose.onRoot().performTouchInput { swipeRight() }
-        see("Inbox")
+        see("Messages")
         back()
         see("Memo")
         calendar()

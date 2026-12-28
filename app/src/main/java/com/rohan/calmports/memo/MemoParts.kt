@@ -16,7 +16,7 @@ enum class Place(val label: String, val agent: Agent? = null) {
     Todo("To-do"),
     Calendar("Calendar"),
     Read("To read"),
-    Kula("Kula");
+    Kula("Keep");
 
     companion object {
         fun of(agent: Agent) = entries.first { it.agent == agent }

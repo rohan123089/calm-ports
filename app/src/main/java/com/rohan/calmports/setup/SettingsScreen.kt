@@ -95,7 +95,7 @@ fun SettingsContent(ui: SettingsUi, actions: SettingsActions) {
             }
             item {
                 ListRow("Modes", detail = "Quiet the phone for a while", trailing = ui.mode ?: "No mode", onClick = actions::modes)
-                ListRow("Apps", detail = ui.apps ?: "Pin, hide, plain text, Inbox", onClick = actions::apps)
+                ListRow("Apps", detail = ui.apps ?: "Pin, hide, plain text, Messages", onClick = actions::apps)
                 ListRow("Calendar", detail = ui.calendar ?: "What shows, and its colors", onClick = actions::calendar)
                 ListRow("Templates", detail = "Lines you fill in from Home", trailing = if (ui.templateCount > 0) "${ui.templateCount}" else null, onClick = actions::templates)
                 ListRow("Your days", detail = "Time in each app, day by day", trailing = if (ui.daysOn) "On" else "Off", onClick = actions::days)

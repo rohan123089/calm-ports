@@ -37,7 +37,7 @@ import com.rohan.calmports.ui.Space
 /** The things you can switch on for any one app. */
 enum class AppSwitch(val title: String, val short: String) {
     Pinned("Pinned at the top of Search", "Pinned"),
-    Inbox("Shows in Inbox", "Inbox"),
+    Inbox("Shows in Messages", "Messages"),
     Calm("Opens as plain text", "Plain"),
     Hidden("Hidden from the app list", "Hidden"),
 }
