@@ -348,7 +348,7 @@ class ScreenshotTest {
             todos = listOf(todo("2026-12-22", "Buy milk", "Buy milk 📅 2026-12-22"), todo("2026-12-19", "Send the form", "Send the form 📅 2026-12-19"), todo("", "Fix the lamp", "Fix the lamp")),
             keep = keep, events = 5, reading = 12, names = keep.associate { it.rel to it.name },
             finished = listOf(todo("2026-12-21", "Email Dr. Shah", "Email Dr. Shah ✅ 2026-12-21"), todo("2026-12-20", "Return the book", "Return the book ✅ 2026-12-20")),
-            sources = mapOf("Buy milk" to milk), inPlan = mapOf("Buy milk 📅 2026-12-22" to "First, tomorrow"),
+            sources = mapOf("Buy milk" to milk), inPlan = mapOf("Buy milk 📅 2026-12-22" to "First in tomorrow's plan"),
         )
     }
     private val asked = mutableListOf<String>()
@@ -386,6 +386,22 @@ class ScreenshotTest {
         tapOn("Show")
         org.junit.Assert.assertEquals(listOf("Oat milk for the groceries > Groceries", "Oat milk for the groceries > Keep #Shopping", "open Keep/a.md"), asked)
     }
+    /** The smallest phone and the largest text people really use. */
+    @Test @org.robolectric.annotation.Config(qualifiers = "w320dp-h568dp-320dpi", fontScale = 1.3f)
+    fun memoInboxSmall() {
+        compose.setContent { CalmTheme { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi().copy(notice = "Deleted, and taken out of To-do", canUndo = true), inboxActions) } }
+        picture("memo-inbox-small")
+        tapOn("Sort one by one")
+        tapOn("Keep")
+        picture("memo-inbox-keep-small")
+        tapOn("Back")
+        tapOn("Back")
+        tapOn("To-do")
+        compose.onAllNodesWithText("Buy milk").onLast().performClick()
+        compose.waitForIdle()
+        tapOn("Show")
+        picture("todo-small")
+    }
     @Test fun wordsCanBePutRight() {
         memoInboxPage()
         tapOn("Oat milk for the groceries")
@@ -401,7 +417,7 @@ class ScreenshotTest {
     }
     @Test fun oneByOneBringsUpTheNext() {
         memoInboxPage()
-        tapOn("One by one")
+        tapOn("Sort one by one")
         picture("memo-inbox-one-by-one")
         compose.onAllNodesWithText("Call the dentist").assertCountEquals(0)
         Thread.sleep(400)
@@ -411,7 +427,7 @@ class ScreenshotTest {
         tapOn("To-do")
         org.junit.Assert.assertEquals(listOf("Oat milk for the groceries > To-do"), asked)
         tapOn("Back")
-        tapOn("One by one")
+        tapOn("Sort one by one")
     }
     @Test fun todoShowsWhatIsDoneAndWhereItCameFrom() {
         memoInboxPage()

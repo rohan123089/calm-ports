@@ -77,13 +77,16 @@ internal fun TodoList(
             if (row !is AgendaItem) { SectionLabel("$row", Modifier.animateItem()); return@itemsIndexed }
             val on = picked == row.rawTaskText
             SwipeToDelete({ onPick(null); act.deleteTodo(row) }, Modifier.animateItem()) {
-                if (on) RaisedCard(true, Modifier.padding(horizontal = Edge, vertical = 4.dp)) { Line(ui, act, row, done, Space.Side - Edge) { onPick(null) }; About(ui, act, row, done, onKeep) { onPick(null) } }
+                if (on) RaisedCard(true, Modifier.padding(horizontal = Edge, vertical = 4.dp)) { Line(ui, act, row, done, INSIDE) { onPick(null) }; About(ui, act, row, done, onKeep) { onPick(null) } }
                 else Line(ui, act, row, done, Space.Side) { onPick(row.rawTaskText) }
             }
         }
         item(key = "end") { Spacer(Modifier.height(32.dp)) }
     }
 }
+
+/** As far in as everything else in a card. */
+private val INSIDE = 14.dp
 
 @Composable
 private fun Tab(label: String, on: Boolean, onClick: () -> Unit) =
@@ -101,7 +104,7 @@ private fun Line(ui: MemoInboxUi, act: MemoInboxActions, row: AgendaItem, done: 
         ) { CheckBox(done) }
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
             LinkText(row.title, style = Type.Row, color = if (done) Calm.Quiet else Calm.Text, bare = false)
-            val under = if (done) "" else listOf(TodoFormat.dayLabel(row.day, ui.today), row.time, ui.inPlan[row.rawTaskText].orEmpty()).filter { it.isNotEmpty() }.joinToString("  ")
+            val under = if (done) "" else listOf(TodoFormat.dayLabel(row.day, ui.today), row.time, ui.inPlan[row.rawTaskText].orEmpty()).filter { it.isNotEmpty() }.joinToString(", ")
             if (under.isNotEmpty()) Text(under, style = Type.Detail, color = Calm.Quiet)
         }
     }
@@ -110,9 +113,9 @@ private fun Line(ui: MemoInboxUi, act: MemoInboxActions, row: AgendaItem, done: 
 @Composable
 private fun About(ui: MemoInboxUi, act: MemoInboxActions, row: AgendaItem, done: Boolean, onKeep: (InboxCard) -> Unit, onClose: () -> Unit) {
     val from = ui.sources[titleOf(row)]
-    val indent = Modifier.padding(start = Space.Side - Edge + 42.dp, end = 14.dp, bottom = 14.dp)
+    val indent = Modifier.padding(start = INSIDE + 42.dp, end = 14.dp, bottom = 14.dp)
     if (from != null) Column(indent) {
-        Text("From Memo" + TodoFormat.dayLabel(from.day, ui.today).let { if (it.isEmpty()) "" else ", $it" }, style = Type.Detail, color = Calm.Quiet)
+        Text("From Memo" + TodoFormat.dayLabel(from.day, ui.today).let { if (it.isEmpty()) "" else ", " + if (it.endsWith("day") && ' ' !in it) it.lowercase() else it }, style = Type.Detail, color = Calm.Quiet)
         LinkText(from.words, style = Type.Detail, color = Calm.Text)
     } else Text("Written in ${row.sourceRel.substringAfterLast('/').removeSuffix(".md")}, not from a memo", indent, style = Type.Detail, color = Calm.Quiet)
     CardActions(listOfNotNull(

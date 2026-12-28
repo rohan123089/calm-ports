@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,13 +21,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rohan.calmports.keep.KeepNote
 import com.rohan.calmports.keep.LabelSense
+import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.Chip
 import com.rohan.calmports.ui.Input
 import com.rohan.calmports.ui.Note
 import com.rohan.calmports.ui.Space
+import com.rohan.calmports.ui.Type
 import com.rohan.calmports.ui.drawKeep
 import com.rohan.calmports.ui.drawNote
 import com.rohan.calmports.vault.InboxCard
@@ -49,7 +53,7 @@ internal fun PickNote(cards: List<InboxCard>, words: String?, notes: List<KeepNo
     val shown = remember(notes, find, said, on) { KeepNote.likelyFirst(notes.filter { n -> cards.none { it.to == InboxCard.KEEP && it.keepRel == n.rel } && n.has(find) }, said).sortedByDescending { n -> n.card.labels.any { it in on } } }
     // A new note makes no sense for something that already is one.
     val fresh = one == null || one.to != InboxCard.KEEP || one.into.isNotEmpty()
-    Note(if (one == null) "${cards.size} chosen" else said.lines().first())
+    Text(if (one == null) "${cards.size} chosen" else said.lines().first(), Modifier.padding(horizontal = Space.Side, vertical = 8.dp), style = Type.Row, color = Calm.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Input(find, { find = it }, "Find a note", Modifier.padding(horizontal = Space.Side), underline = true)
     if (fresh) {
         // They stay where they are when one is chosen, so a tap never moves the next one from under your finger.

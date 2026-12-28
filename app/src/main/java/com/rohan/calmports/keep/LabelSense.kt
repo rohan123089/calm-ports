@@ -58,7 +58,7 @@ class LabelSense(notes: List<KeepNote>) {
         private val COMMON = ("the and for with that this from have has had was were are you your they them their will would could should can not but about into " +
             "out then than when what where who how why all any some one two get got make need want just like also more new note notes list add put today tomorrow").split(' ').toSet()
         private val EVERYDAY = listOf(
-            "Shopping" to Regex("\\b(?:buy|groceries|grocery|shopping|costco|walmart|pick up (?:some|more))\\b", I),
+            "Shopping" to Regex("\\b(?:buy|groceries|grocery|shop|shopping|costco|walmart|pick up (?:some|more))\\b", I),
             "Clinic" to Regex("\\b(?:clinic|patients?|preceptor|attending|rounds)\\b", I),
             "Ideas" to Regex("\\b(?:ideas?|what if|brainstorm|could build|app (?:for|that|to|where))\\b", I),
             "Travel" to Regex("\\b(?:flights?|hotel|airbnb|itinerary|packing|passport|layover|boarding)\\b", I),
