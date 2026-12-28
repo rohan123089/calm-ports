@@ -20,6 +20,7 @@ import com.rohan.calmports.home.AgendaItem
 import com.rohan.calmports.home.Kind
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.Header
+import com.rohan.calmports.ui.LinkText
 import com.rohan.calmports.ui.ListRow
 import com.rohan.calmports.ui.Note
 import com.rohan.calmports.ui.Rule
@@ -71,7 +72,7 @@ fun EventContent(ui: EventUi, actions: EventActions) {
                 Spacer(Modifier.width(14.dp))
                 SelectionContainer {
                     Column {
-                        Text(item.title, style = Type.Title, color = Calm.Text)
+                        LinkText(item.title, style = Type.Title, color = Calm.Text)
                         Text(day, style = Type.Row, color = Calm.Text, modifier = Modifier.padding(top = 8.dp))
                         if (time.isNotEmpty()) Text(time, style = Type.Row, color = Calm.Text)
                         if (ui.details?.repeats == true) Text("Repeats", style = Type.Detail, color = Calm.Quiet)
@@ -108,5 +109,5 @@ fun EventContent(ui: EventUi, actions: EventActions) {
 @Composable
 private fun Field(label: String, words: String) {
     SectionLabel(label)
-    SelectionContainer { Text(words, style = Type.Row, color = Calm.Text, modifier = Modifier.padding(horizontal = Space.Side)) }
+    SelectionContainer { LinkText(words, style = Type.Row, color = Calm.Text, modifier = Modifier.padding(horizontal = Space.Side)) }
 }

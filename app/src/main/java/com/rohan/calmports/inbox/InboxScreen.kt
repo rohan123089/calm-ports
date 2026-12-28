@@ -54,12 +54,14 @@ import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.Header
 import com.rohan.calmports.ui.Input
+import com.rohan.calmports.ui.LinkText
 import com.rohan.calmports.ui.ListRow
 import com.rohan.calmports.ui.Note
 import com.rohan.calmports.ui.Rule
 import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
+import com.rohan.calmports.ui.rememberOpenLink
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.rememberCoroutineScope
@@ -481,7 +483,7 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
                     lines.forEach { line ->
                         val isBareUrl = line.trim() in bareUrls
                         if (!isBareUrl) {
-                            Text(line, style = MessageBody, color = Calm.Text)
+                            LinkText(line, style = MessageBody, color = Calm.Text)
                         }
                     }
                 }
@@ -492,14 +494,11 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
 
             // Link pills (replaces duplicate raw URL + look-alike text link).
             if (thread.links.isNotEmpty()) {
+                val openLink = rememberOpenLink()
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     thread.links.forEach { url ->
-                        PillButton(
-                            label = "Save ${ReadList.shortUrl(url)}",
-                            style = BtnStyle.Chip,
-                            compact = true,
-                            onClick = { actions.saveLink(url) },
-                        )
+                        PillButton("Open ${ReadList.shortUrl(url)}", BtnStyle.Secondary, compact = true, onClick = { openLink(url) })
+                        PillButton("Save", BtnStyle.Chip, compact = true, onClick = { actions.saveLink(url) })
                     }
                 }
             }

@@ -37,6 +37,8 @@ Next:
 
 `./gradlew :app:testDebugUnitTest` also draws each screen into `app/build/screenshots`.
 
+Links open wherever they are shown: anything underlined on a calm screen, in the Inbox, a to-do, an event, an opened search result, the Kula inbox or an agent's answer opens in your browser or the app it belongs to. A tap beside it still goes to the row. Links an app has cut short ("exam…") are left alone, because they would open the wrong page.
+
 ## Install and update
 
 CI attaches `calm-ports-debug` to every run. Debug builds are signed with a throwaway key that

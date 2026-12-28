@@ -73,7 +73,9 @@ private fun CaptureRow(capture: VaultCapture) {
     val detail = listOf(
         listOf(item.kind, item.source, com.rohan.calmports.vault.VaultLogic.localStamp(item.created)).filter { it.isNotBlank() }.joinToString("  \u00B7  "),
         if (item.why.isNotBlank()) "Why: ${item.why}" else "",
-        item.preview.take(160),
+        item.preview,
+        // A saved link often has only its title in the words above.
+        item.url.takeUnless { it in item.title || it in item.preview }.orEmpty(),
         item.labels.joinToString(", ") { "#$it" },
     ).filter { it.isNotBlank() }.joinToString("\n")
     ListRow(item.title, detail = detail, titleLines = 2)

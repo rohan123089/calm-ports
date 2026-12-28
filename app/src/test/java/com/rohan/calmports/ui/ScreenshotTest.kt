@@ -388,6 +388,18 @@ class ScreenshotTest {
         CalmContent(CalmUi("WhatsApp", model, messages), object : CalmActions {})
     }
 
+    @Test fun calmLinks() = shoot("calm-links") {
+        val messages = listOf(
+            TextBlock("l1", "Sign up here: https://example.com/clinic/volunteer?shift=saturday before Friday", detail = "Priya · 10:02", inList = true),
+            ItemBlock("l2", "You: got it, and the map is at maps.app.goo.gl/abc", "10:04", click = 1, inList = true),
+        )
+        val model = ScreenModel(
+            packageName = "com.whatsapp", title = "Priya", header = emptyList(), items = messages, footer = emptyList(),
+            list = null, actions = emptyList(), options = emptyList(), signature = "com.whatsapp|Chat|Links",
+        )
+        CalmContent(CalmUi("WhatsApp", model, messages), object : CalmActions {})
+    }
+
     @Test fun calmMoreMenu() = shoot("calm-more-menu") {
         val model = ScreenModel(
             packageName = "com.whatsapp",
