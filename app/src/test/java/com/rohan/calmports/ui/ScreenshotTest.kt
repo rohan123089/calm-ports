@@ -447,7 +447,7 @@ class ScreenshotTest {
         )
     }
 
-    @Test fun connections() = shoot("connections") { ConnectionsContent(true, 2, {}, {}, {}, {}, {}) }
+    @Test fun connections() = shoot("connections") { ConnectionsContent(true, "On", {}, 2, {}, {}, {}, {}, {}) }
 
     private val study = Mode(1, "Study", blockPackages = setOf("youtube"), delayPackages = setOf("whatsapp", "chrome"), delaySeconds = 10, capMinutes = 120)
     private val windDown = Mode(2, "Wind-down", grayscale = true, hidePackages = setOf("gmail", "outlook"))
