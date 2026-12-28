@@ -140,7 +140,7 @@ class WholeAppTest {
         app.recreate()
         see("Memo")
         compose.onRoot().performTouchInput { swipeRight() }
-        see("To read")
+        see("Kula inbox")
         compose.onRoot().performTouchInput { swipeLeft() }
         see("Memo")
     }
@@ -267,6 +267,24 @@ class WholeAppTest {
         see(inside, "the shelf after pulling down")
         compose.onNode(line).performTouchInput { swipe(center, Offset(centerX, centerY - 500f), 300) }
         wait("the shelf to close") { !has(inside) }
+    }
+
+    @Test fun swipingDownLeavesTheDrawer() {
+        for (from in listOf("the list", "the search box")) {
+            compose.onRoot().performTouchInput { swipeUp() }
+            see(hasSetTextAction(), "the search box")
+            // The keyboard covers the bottom, so both swipes stay in the top half.
+            val y = if (from == "the list") 0.4f else 0.08f
+            compose.onRoot().performTouchInput { swipe(Offset(centerX, height * y), Offset(centerX, height * (y + 0.35f)), 250) }
+            see("Memo")
+            wait("the drawer to go after swiping down on $from") { !has(hasSetTextAction()) }
+        }
+        // A small pull springs back.
+        compose.onRoot().performTouchInput { swipeUp() }
+        see(hasSetTextAction(), "the search box")
+        compose.onRoot().performTouchInput { swipe(Offset(centerX, height * 0.4f), Offset(centerX, height * 0.43f), 600) }
+        compose.waitForIdle()
+        see(hasSetTextAction(), "the search box after a small pull")
     }
 
     @Test fun daysStartSaveAndDelete() {

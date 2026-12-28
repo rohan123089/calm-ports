@@ -116,7 +116,8 @@ interface InboxActions {
     fun saveToKula(thread: InboxThread) {}
     fun addToRead(thread: InboxThread) {}
     fun addToCalendar(thread: InboxThread) {}
-    fun toRead() {}
+    /** What you saved yourself. To read is on Home. */
+    fun kulaInbox() {}
     fun allowAccess() {}
     fun showAgents(on: Boolean) {}
     fun expandJob(id: Long?) {}
@@ -127,7 +128,7 @@ interface InboxActions {
  * [tick] changes whenever the app comes back to the front.
  */
 @Composable
-fun InboxScreen(tick: Int, onToRead: () -> Unit, agents: AgentsUi, agentActions: AgentActions, onOpen: (InboxItem) -> Unit) {
+fun InboxScreen(tick: Int, onKulaInbox: () -> Unit, agents: AgentsUi, agentActions: AgentActions, onOpen: (InboxItem) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { InboxPrefs(context) }
     val vault = remember { Vault(context.applicationContext) }
@@ -248,7 +249,7 @@ fun InboxScreen(tick: Int, onToRead: () -> Unit, agents: AgentsUi, agentActions:
                 }
             }
         }
-        override fun toRead() = onToRead()
+        override fun kulaInbox() = onKulaInbox()
         override fun allowAccess() {
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
@@ -289,7 +290,7 @@ fun InboxContent(ui: InboxUi, actions: InboxActions, agentActions: AgentActions 
     val sections = ui.threads.groupBy { it.section }
     val waitingJobs = JobLogic.waitingForYou(ui.agents.jobs)
     Screen {
-        Header("Inbox") { Action("To read", actions::toRead, color = Calm.Quiet) }
+        Header("Inbox") { Action("Kula inbox", actions::kulaInbox, color = Calm.Quiet) }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
