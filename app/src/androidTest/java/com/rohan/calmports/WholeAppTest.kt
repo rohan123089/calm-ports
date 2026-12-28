@@ -66,6 +66,7 @@ class WholeAppTest {
         ctx.getSharedPreferences("calm_days", 0).edit().clear().commit()
         ctx.getSharedPreferences("calm_modes", 0).edit().clear().commit()
         java.io.File(ctx.filesDir, "days").deleteRecursively()
+        ctx.getSharedPreferences("calm_plans", 0).edit().clear().commit()
         app = ActivityScenario.launch(MainActivity::class.java)
         see("Memo")
     }
@@ -91,6 +92,8 @@ class WholeAppTest {
         event("Lecture", at(0, 10), at(0, 11)) {
             put(Events.EVENT_LOCATION, "Hall B"); put(Events.DESCRIPTION, "<p>Notes &amp; slides</p><a href=\"https://school.instructure.com/a?b=1&amp;c=2\">Canvas</a> {odd} [brackets] \\ $1")
         }
+        val soon = System.currentTimeMillis() - 60_000
+        event("Plan tomorrow", soon, soon + 15 * 60_000)
         event("Overlap one", at(0, 10, 15), at(0, 12))
         event("Overlap two", at(0, 10, 30), at(0, 13)) { put(Events.EVENT_LOCATION, "https://us02web.zoom.us/j/1") }
         event("Past midnight", at(0, 23), at(1, 2))
@@ -312,10 +315,51 @@ class WholeAppTest {
         assertFalse(file.exists())
     }
 
+    /** Makes the template by hand, opens it from its event on Home, fills it in, then works through a day. */
+    @Test fun planTomorrowFromHome() {
+        app.close()
+        app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
+        scrollTo("Templates")
+        tap("Templates")
+        tap("New template")
+        see("When saved".uppercase())
+        listOf("Plan tomorrow", "First", "Then", "Later").forEachIndexed { i, words -> compose.onAllNodes(hasSetTextAction())[i].performTextInput(words) }
+        tap("Save")
+        see("First, Then, Later")
+        repeat(2) { back() }
+        see("Memo")
+        tap("Plan tomorrow")
+        see("Save")
+        compose.onNode(hasContentDescription("First")).performTextInput("Approach to Edema")
+        compose.onNode(hasContentDescription("Then")).performTextInput("Ten questions")
+        // The buttons ride up with the keyboard. One tap has to be enough once it has stopped moving.
+        val typed = System.currentTimeMillis()
+        wait("the keyboard to settle") { System.currentTimeMillis() - typed > 2_000 }
+        tap("Save")
+        val plans = ctx.getSharedPreferences("calm_plans", 0)
+        wait("the plan to be saved") { plans.all.any { it.key.startsWith("day:") && "${it.value}".contains("Approach to Edema") } }
+        wait("its event to leave Home") { !has(hasText("Plan tomorrow")) }
+        // The same plan, as if it were the next morning. Before 4:00 Home stays quiet, so there is nothing to see then.
+        if (java.time.LocalTime.now().hour !in 4..22) return
+        val saved = plans.all.entries.first { it.key.startsWith("day:") }
+        app.close()
+        plans.edit().remove(saved.key).putString("day:$today", "${saved.value}").commit()
+        app = ActivityScenario.launch(MainActivity::class.java)
+        see("First: Approach to Edema")
+        tap("Done")
+        see("Then: Ten questions")
+        tap("Undo")
+        see("First: Approach to Edema")
+        tap("Skip")
+        see("Then: Ten questions")
+        tap("Done")
+        wait("the day to be done") { !has(hasText("Then: Ten questions")) }
+    }
+
     @Test fun everySettingsPageOpens() {
         app.close()
         app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
-        for (page in listOf("Setup", "Modes", "Apps", "Calendar", "Your days", "Connections", "Swipes and search")) {
+        for (page in listOf("Setup", "Modes", "Apps", "Calendar", "Templates", "Your days", "Connections", "Swipes and search")) {
             see("Swipes and search")
             scrollTo(page)
             tap(page)

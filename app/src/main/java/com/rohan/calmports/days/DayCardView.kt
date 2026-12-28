@@ -49,6 +49,8 @@ interface DayActions {
     fun eveningHoldEnd() {}
     fun eveningType(date: String) {}
     fun eveningSkip(date: String) {}
+    fun stepDone(step: DayCard.Now) {}
+    fun stepSkip(step: DayCard.Now) {}
 }
 
 /** The one card on Home about your day. It comes and goes by fading, never by jumping. */
@@ -58,7 +60,7 @@ fun DayCardView(card: DayCard?, act: DayActions) {
         targetState = card,
         transitionSpec = { (fadeIn(tween(260, delayMillis = 90)) togetherWith fadeOut(tween(140))) using SizeTransform { _, _ -> tween(260) } },
         // Only the words changing, such as "Free until", is not a new card.
-        contentKey = { it?.javaClass },
+        contentKey = { if (it is DayCard.Now) it.date to it.at else it?.javaClass },
         label = "day",
     ) { c ->
         when (c) {
@@ -78,6 +80,10 @@ fun DayCardView(card: DayCard?, act: DayActions) {
             ) {
                 Text("Today: ${c.title}", style = Type.Row, color = Calm.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            is DayCard.Now -> Card("${c.label}: ${c.text}", "", lines = 5) {
+                Action("Done", { act.stepDone(c) }, style = Type.Detail)
+                Action("Skip", { act.stepSkip(c) }, color = Calm.Quiet, style = Type.Detail)
+            }
             is DayCard.Evening -> Card(if (c.yesterday) "What did yesterday actually go to?" else "What did today actually go to?", "") {
                 Hold("Hold to say it", { act.eveningType(c.date) }, { act.eveningHoldStart(c.date) }, act::eveningHoldEnd)
                 Action("Type it", { act.eveningType(c.date) }, style = Type.Detail)
@@ -88,13 +94,13 @@ fun DayCardView(card: DayCard?, act: DayActions) {
 }
 
 @Composable
-private fun Card(title: String, detail: String, buttons: @Composable () -> Unit) {
+private fun Card(title: String, detail: String, lines: Int = 3, buttons: @Composable () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 6.dp).clip(shape)
             .background(Color(0xFF0E0E0E)).border(1.dp, Color(0xFF2B2B2B), shape).padding(start = 14.dp, end = 14.dp, top = 12.dp),
     ) {
-        Text(title, style = Type.Row, color = Calm.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(title, style = Type.Row, color = Calm.Text, maxLines = lines, overflow = TextOverflow.Ellipsis)
         if (detail.isNotEmpty()) Text(detail, style = Type.Detail, color = Calm.Quiet)
         Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) { buttons() }
     }

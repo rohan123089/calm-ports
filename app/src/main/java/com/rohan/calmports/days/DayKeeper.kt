@@ -21,6 +21,8 @@ sealed interface DayCard {
     /** What you said today is for. */
     data class Held(val title: String) : DayCard
     data class Evening(val date: String, val yesterday: Boolean) : DayCard
+    /** The one line of today's plan to do now. */
+    data class Now(val date: String, val at: Int, val label: String, val text: String) : DayCard
 }
 
 /**

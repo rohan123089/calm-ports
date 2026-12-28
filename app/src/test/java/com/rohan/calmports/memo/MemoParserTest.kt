@@ -45,6 +45,15 @@ class MemoParserTest {
         assertTrue(p[3].unsure)
     }
 
+    @Test fun savesOnlyClearTodosWithoutChecking() {
+        assertTrue(MemoParser.onlyTodos(parse("Remind me to email Dr. Lee tomorrow")))
+        assertTrue(MemoParser.onlyTodos(parse("Buy milk. Call mom tomorrow")))
+        assertFalse(MemoParser.onlyTodos(parse("Buy milk. Ask Claude to plan the page")))
+        assertFalse(MemoParser.onlyTodos(parse("Something about dots breathing")))
+        assertFalse(MemoParser.onlyTodos(parse("Lunch with Sam on Friday at noon")))
+        assertFalse(MemoParser.onlyTodos(emptyList()))
+    }
+
     @Test fun neverPicksAnAgentThatIsNotReady() =
         assertFalse(parse("Plan the quiz screen", ready = setOf(Agent.Instinct)).any { it.place.agent != null })
 

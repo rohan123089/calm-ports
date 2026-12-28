@@ -10,6 +10,7 @@ import com.rohan.calmports.kula.Frontmatter
 import com.rohan.calmports.kula.Journal
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.plan.Templates
 import com.rohan.calmports.read.Article
 import com.rohan.calmports.read.Links
 import com.rohan.calmports.read.ReadEntry
@@ -192,6 +193,23 @@ class Vault(private val app: Context) {
     }
 
     fun addTodoLine(line: String): Boolean = addTodoLineResult(line) == SaveResult.Saved
+
+    /** Takes back a to-do that was just added. */
+    fun removeTodoLine(line: String): SaveResult = changeTodo(TodoFormat.NEW_TODO_PATH, "undo add to-do") { Templates.without(it, line) }
+
+    /** Opens a to-do again that was just ticked. */
+    fun reopenTodo(rel: String, ticked: String, raw: String): SaveResult = changeTodo(rel, "undo tick to-do") { Templates.reopened(it, ticked, raw) }
+
+    /** Ticks a to-do as it stands now, for when the list was read a while ago. */
+    fun tickNow(rel: String, raw: String): SaveResult = changeTodo(rel, "tick to-do") { TodoFormat.tickByText(it, raw) }
+
+    private fun changeTodo(rel: String, reason: String, change: (String) -> String?): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        return synchronized(writeLock) {
+            val now = readText(rel) ?: return@synchronized SaveResult.Conflict
+            writeExistingWithSafeEdit(rel, SafeEdit.Snapshot(now), reason, change)
+        }
+    }
 
     /** Marks the matching open task in [rel] as done using SafeEdit conflict checks. */
     fun tickTodo(rel: String, expected: SafeEdit.Snapshot, matchText: String): SaveResult {
