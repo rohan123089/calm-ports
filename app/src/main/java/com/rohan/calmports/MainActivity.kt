@@ -22,6 +22,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -387,7 +388,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val apps = remember(refresh) { PortedApps.launchable(this) }
-        val calm = remember(refresh) { PortedApps.chosen(this).map { it.packageName }.toSet() }
+        val calm = remember(refresh) { val picked = PortedApps.chosenPackages(this); apps.map { it.packageName }.filter { it in picked && !Safety.blocked(it) }.toSet() }
         val archived = remember(refresh) { AppArchive.shelf(this, apps.mapTo(HashSet()) { it.packageName }) }
         val favorites = remember(refresh) { Favorites.list(this, (apps + archived).map { it.packageName }.toSet(), PortedApps.homeSuggestions) }
         LaunchedEffect(apps) { restoring = restoring - apps.mapTo(HashSet()) { it.packageName } }
@@ -411,8 +412,10 @@ class MainActivity : ComponentActivity() {
 
         fun push(p: Page) { pages.add(p) }
         fun pop() {
-            if (pages.removeLastOrNull() == Page.Setup) homePrefs().edit().putBoolean("setup_done", true).apply()
-            refresh++
+            val left = pages.removeLastOrNull()
+            if (left == Page.Setup) homePrefs().edit().putBoolean("setup_done", true).apply()
+            // Reading everything again takes long enough to see. The drawer already does it for each thing it changes.
+            if (left != Page.Apps) refresh++
             if (fromSwipe && pages.isEmpty()) {
                 fromSwipe = false
                 moveTaskToBack(true)
@@ -469,8 +472,16 @@ class MainActivity : ComponentActivity() {
 
         // Declared before the screens, so a screen with its own Back step gets it first.
         BackHandler(enabled = pages.isNotEmpty()) { pop() }
-        when (pages.lastOrNull()) {
-            null -> Main(pager, vault, now, data, apps, calm, favorites, byPackage, ::push)
+        val top = pages.lastOrNull()
+        // Home stays where it is behind the drawer, so it is already there when the drawer slides off. Over another app there is no Home behind.
+        val covered = top == Page.Apps
+        if (top == null || covered && !fromSwipe) {
+            androidx.compose.foundation.layout.Box(if (covered) Modifier.clearAndSetSemantics {} else Modifier) {
+                Main(pager, vault, now, data, apps, calm, favorites, byPackage, ::push, covered)
+            }
+        }
+        when (top) {
+            null -> Unit
             // Keyed, so each swipe up starts with an empty search box.
             Page.Apps -> key(goHome) { Apps(pager, vault, data, apps, archived, byPackage, calm, favorites, hidden, ::push, ::pop) }
             Page.Setup -> SetupScreen(refresh, changed = { refresh++ }, onDone = ::pop)
@@ -1007,12 +1018,13 @@ class MainActivity : ComponentActivity() {
         favorites: List<String>,
         byPackage: Map<String, PortedApp>,
         push: (Page) -> Unit,
+        covered: Boolean,
     ) {
         val scope = rememberCoroutineScope()
         fun swipeTo(page: Int) { scope.launch { pager.animateScrollToPage(page) } }
         // Back goes to Home. On Home, a home app (or Calm ports over Pixel home) has nowhere further back to go.
         val isHomeApp = remember(refresh) { HomeMode.isDefault(this) || CalmService.pixelHomeActive(this) }
-        BackHandler(enabled = pager.currentPage != HOME || isHomeApp) { if (pager.currentPage != HOME) swipeTo(HOME) }
+        BackHandler(enabled = !covered && (pager.currentPage != HOME || isHomeApp)) { if (pager.currentPage != HOME) swipeTo(HOME) }
 
         // Keep launchers and async state above HorizontalPager so pager recycling can never detach them.
         var weather by remember { mutableStateOf(com.rohan.calmports.home.WeatherReader.cached(this@MainActivity)) }
