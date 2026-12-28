@@ -263,6 +263,31 @@ class WholeAppTest {
         see("Hall B", part = true)
     }
 
+    @Test fun aSwipeFinishesWhatIsInTheCalendar() {
+        compose.onRoot().performTouchInput { swipeUp() }
+        val box = hasSetTextAction()
+        see(box, "the search box")
+        // "Overlap one" and "Overlap two" are both events; "note" keeps names and Google out of it.
+        compose.onNode(box).performTextInput("note Past ")
+        see(hasContentDescription("Complete: note Past midnight"), "the grey rest of a calendar event")
+        compose.onNode(box).performTouchInput { swipe(Offset(width * 0.3f, centerY), Offset(width * 0.95f, centerY), 300) }
+        wait("the swipe to fill it in") { has(hasSetTextAction() and hasText("note Past midnight")) }
+    }
+
+    @Test fun scrollingTheDrawerHidesTheKeyboard() {
+        fun keyboard(): Boolean {
+            var up = false
+            app.onActivity { up = androidx.core.view.ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true }
+            return up
+        }
+        compose.onRoot().performTouchInput { swipeUp() }
+        see(hasSetTextAction(), "the search box")
+        wait("the keyboard to come up") { keyboard() }
+        compose.onRoot().performTouchInput { swipe(Offset(centerX, height * 0.45f), Offset(centerX, height * 0.3f), 300) }
+        wait("the keyboard to go") { !keyboard() }
+        see(hasSetTextAction(), "the search box after scrolling")
+    }
+
     @Test fun pullingUnderThePinnedAppsOpensTheShelf() {
         compose.onRoot().performTouchInput { swipeUp() }
         see(hasSetTextAction(), "the search box")
@@ -286,6 +311,12 @@ class WholeAppTest {
             see("Memo")
             wait("the drawer to go after swiping down on $from") { !has(hasSetTextAction()) }
         }
+        // Back works the same with Home waiting behind.
+        compose.onRoot().performTouchInput { swipeUp() }
+        see(hasSetTextAction(), "the search box")
+        assertFalse("Home can be reached behind the drawer", has(hasText("Memo")))
+        back()
+        see("Memo")
         // A small pull springs back.
         compose.onRoot().performTouchInput { swipeUp() }
         see(hasSetTextAction(), "the search box")

@@ -38,11 +38,6 @@ object PortedApps {
         return prefs.getStringSet(KEY, null).orEmpty()
     }
 
-    fun chosen(context: Context): List<PortedApp> {
-        val picked = chosenPackages(context)
-        return launchable(context).filter { it.packageName in picked && !Safety.blocked(it.packageName) }
-    }
-
     fun choose(context: Context, packageName: String, on: Boolean) {
         val next = chosenPackages(context).toMutableSet().apply { if (on) add(packageName) else remove(packageName) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putStringSet(KEY, next).apply()

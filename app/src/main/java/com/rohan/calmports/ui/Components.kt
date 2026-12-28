@@ -14,14 +14,19 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,11 +47,21 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** A full screen: black, clear of the status bar, navigation bar and keyboard. */
+/**
+ * A full screen: black, clear of the status bar, navigation bar and keyboard. With [keyboard] off it runs on under the
+ * keyboard, so nothing has to be laid out again on every frame while the keyboard slides. [whole] is around the black too.
+ */
 @Composable
-fun Screen(modifier: Modifier = Modifier, edges: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun Screen(
+    modifier: Modifier = Modifier,
+    edges: Modifier = Modifier,
+    whole: Modifier = Modifier,
+    keyboard: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val clear = if (keyboard) Modifier.safeDrawingPadding() else Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
     // [edges] reaches under the system bars too, for swipes that start at the very edge.
-    Column(Modifier.fillMaxSize().background(Calm.Black).then(edges).safeDrawingPadding().then(modifier), content = content)
+    Column(whole.fillMaxSize().background(Calm.Black).then(edges).then(clear).then(modifier), content = content)
 }
 
 /** The same header everywhere: optional Back, the title, then up to a couple of actions. */

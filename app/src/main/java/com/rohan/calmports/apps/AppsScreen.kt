@@ -1,19 +1,27 @@
 package com.rohan.calmports.apps
 
+import com.rohan.calmports.ui.swipeToFinish
+import com.rohan.calmports.ui.ghostText
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -182,8 +190,12 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
     val grouped = remember(nonAppResults) {
         nonAppResults.groupBy { it.entry.kind }.toList().sortedBy { it.first.priority }
     }
-    val away = rememberSwipeAway { keyboard?.hide(); actions.back() }
-    Screen(Modifier.swipesAway(away)) {
+    // Scrolling means reading, not typing, so the keyboard gets out of the way. A tap on the search box brings it back.
+    val list = rememberLazyListState()
+    val scrolling by list.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(scrolling) { if (scrolling) keyboard?.hide() }
+    val away = rememberSwipeAway(begin = { keyboard?.hide() }) { actions.back() }
+    Screen(whole = Modifier.swipesAway(away), keyboard = false) {
         // The Pixel search bar, in black and white: one pill. The keyboard has its own microphone.
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)
@@ -220,7 +232,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             }
         }
         if (ui.notice.isNotEmpty()) Note(ui.notice)
-        LazyColumn(Modifier.fillMaxSize().pullsShelf(shelf, enabled = blank)) {
+        LazyColumn(Modifier.fillMaxSize().pullsShelf(shelf, enabled = blank), state = list) {
             ui.command?.let { c ->
                 item(key = "command") {
                     ListRow(c, onClick = actions::runCommand)
@@ -483,6 +495,8 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                 Rule()
                 Note("Long-press an app to pin, hide or archive it. Pull the short line under the pinned apps to see those. Swipe down to go Home.")
             }
+            // The list runs on under the keyboard; this lets its end be scrolled clear of it.
+            item(key = "keyboard") { Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime)) }
         }
     }
 }
@@ -521,6 +535,7 @@ private fun SearchInput(
     var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val field = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
     SideEffect { if (field !== typed) typed = field }
+    var lit by remember { mutableIntStateOf(0) }
     // Only where it would really continue the text.
     val atEnd = field.selection.collapsed && field.selection.end == value.length
     BasicTextField(
@@ -534,7 +549,8 @@ private fun SearchInput(
         cursorBrush = SolidColor(Calm.Text),
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
-        modifier = modifier.fillMaxWidth().heightIn(min = Space.Touch),
+        modifier = modifier.fillMaxWidth().heightIn(min = Space.Touch)
+            .swipeToFinish(if (atEnd) ghost else "", { lit = it }) { onValueChange(value + it) },
         decorationBox = { inner ->
             Box(Modifier.heightIn(min = Space.Touch), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) Text("Search", style = Type.Row, color = Calm.Quiet, maxLines = 1)
@@ -553,7 +569,7 @@ private fun SearchInput(
                                 .clearAndSetSemantics { contentDescription = "Complete: $value$ghost" },
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            Text(ghost, style = Type.Row, color = Calm.Quiet, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(ghostText(ghost, lit), style = Type.Row, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

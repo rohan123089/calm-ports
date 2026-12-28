@@ -1,5 +1,9 @@
 package com.rohan.calmports
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.rohan.calmports.ui.LocalFinish
+import com.rohan.calmports.home.LearnedWords
+import com.rohan.calmports.ui.WordField
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -156,8 +160,12 @@ class CaptureActivity : ComponentActivity() {
             else -> CaptureMode.Note
         }
 
+        LearnedWords.start(this)
         setContent {
-            CalmTheme {
+            val words = LearnedWords.words
+            val writing = LearnedWords.on
+            val finish = remember(words, writing) { { t: String -> if (writing) words.rest(t) else "" } }
+            CalmTheme { CompositionLocalProvider(LocalFinish provides finish) {
                 val vault = remember { Vault(applicationContext) }
                 var mode by remember { mutableStateOf(initialMode) }
                 var text by remember { mutableStateOf(shared) }
@@ -370,6 +378,7 @@ class CaptureActivity : ComponentActivity() {
                         saving = false
                         when (r) {
                             SaveResult.Saved -> {
+                                if (mode != CaptureMode.Read) LearnedWords.learn(this@CaptureActivity, body)
                                 discardTempAudio()
                                 finish()
                             }
@@ -486,11 +495,10 @@ class CaptureActivity : ComponentActivity() {
                                 }
 
                                 // Optional note/transcript text area
-                                BasicTextField(
+                                WordField(
                                     value = text,
                                     onValueChange = { text = it; status = "" },
                                     textStyle = TextStyle(color = Calm.Text, fontSize = 16.sp, lineHeight = 22.sp),
-                                    cursorBrush = SolidColor(Calm.Text),
                                     modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
                                     decorationBox = { inner ->
                                         if (text.isEmpty()) {
@@ -579,11 +587,10 @@ class CaptureActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(subtitle, style = Type.Label, color = Calm.Quiet)
-                            BasicTextField(
+                            WordField(
                                 value = text,
                                 onValueChange = { text = it; status = "" },
                                 textStyle = TextStyle(color = Calm.Text, fontSize = 19.sp, lineHeight = 26.sp),
-                                cursorBrush = SolidColor(Calm.Text),
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                                 decorationBox = { inner ->
                                     if (text.isEmpty()) Text(hint, color = Calm.Quiet, fontSize = 19.sp)
@@ -651,12 +658,11 @@ class CaptureActivity : ComponentActivity() {
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                BasicTextField(
+                                WordField(
                                     value = why,
                                     onValueChange = { why = it },
                                     singleLine = true,
                                     textStyle = TextStyle(color = Calm.Text, fontSize = 15.sp),
-                                    cursorBrush = SolidColor(Calm.Text),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
                                     decorationBox = { inner ->
                                         if (why.isEmpty()) Text("Why keep it? (optional)", color = Calm.Quiet, fontSize = 15.sp)
@@ -690,7 +696,7 @@ class CaptureActivity : ComponentActivity() {
                     }
                     if (status.isNotEmpty()) Text(status, color = Calm.Quiet, style = Type.Detail)
                 }
-            }
+            } }
         }
     }
 

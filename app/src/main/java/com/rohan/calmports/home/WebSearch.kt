@@ -83,10 +83,20 @@ object WebSearch {
         return startFirst(ctx, ways)
     }
 
+    /**
+     * Every search is marked as its own. Android does not compare the words of two searches, so without this a second one can
+     * just bring Google forward with the last page still showing. Closing Google first (CLEAR_TASK) is not the answer: it then
+     * starts up without running the search. Both were seen with the Google app itself.
+     */
+    fun launching(intent: Intent): Intent {
+        if (intent.hasExtra(SearchManager.QUERY)) intent.identifier = java.util.UUID.randomUUID().toString()
+        return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
     private fun startFirst(ctx: Context, intents: List<Intent>): Boolean {
         for (intent in intents) {
             try {
-                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                ctx.startActivity(launching(intent))
                 return true
             } catch (_: ActivityNotFoundException) {
             } catch (_: SecurityException) {
