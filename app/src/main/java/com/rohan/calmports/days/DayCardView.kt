@@ -80,7 +80,7 @@ fun DayCardView(card: DayCard?, act: DayActions) {
             ) {
                 Text("Today: ${c.title}", style = Type.Row, color = Calm.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            is DayCard.Now -> Card("${c.label}: ${c.text}", "") {
+            is DayCard.Now -> Card("${c.label}: ${c.text}", "", lines = 5) {
                 Action("Done", { act.stepDone(c) }, style = Type.Detail)
                 Action("Skip", { act.stepSkip(c) }, color = Calm.Quiet, style = Type.Detail)
             }
@@ -94,13 +94,13 @@ fun DayCardView(card: DayCard?, act: DayActions) {
 }
 
 @Composable
-private fun Card(title: String, detail: String, buttons: @Composable () -> Unit) {
+private fun Card(title: String, detail: String, lines: Int = 3, buttons: @Composable () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 6.dp).clip(shape)
             .background(Color(0xFF0E0E0E)).border(1.dp, Color(0xFF2B2B2B), shape).padding(start = 14.dp, end = 14.dp, top = 12.dp),
     ) {
-        Text(title, style = Type.Row, color = Calm.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(title, style = Type.Row, color = Calm.Text, maxLines = lines, overflow = TextOverflow.Ellipsis)
         if (detail.isNotEmpty()) Text(detail, style = Type.Detail, color = Calm.Quiet)
         Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) { buttons() }
     }

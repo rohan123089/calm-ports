@@ -185,7 +185,12 @@ class ScreenshotTest {
     /** About the room left above a keyboard, with the phone's text at its largest usual size. */
     @Test
     @Config(qualifiers = "w360dp-h380dp-320dpi", fontScale = 1.3f)
-    fun templateFillKeyboard() = shoot("template-fill-keyboard", filling(listOf("Approach to Edema", "", ""), 1))
+    fun templateFillKeyboard() {
+        val screen = filling(listOf("Approach to Edema", "", ""), 1)
+        compose.setContent { CalmTheme { screen() } }
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onRoot().captureRoboImage("build/screenshots/template-fill-keyboard.png")
+    }
     @Test
     @Config(qualifiers = "w360dp-h640dp-320dpi", fontScale = 1.3f)
     fun homeNowLong() = shoot("home-now-long", { HomeContent(home.copy(day = DayCard.Now("2026-12-21", 0, "First", longWords), memoStatus = "Done, and ticked in To-do", memoAction = "Undo"), object : HomeActions {}) })

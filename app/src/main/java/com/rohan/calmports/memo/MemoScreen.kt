@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -70,6 +73,7 @@ import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.SectionLabel
 import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 enum class MemoStage { Closed, Recording, Typing, Check, Fill }
@@ -236,44 +240,46 @@ private fun Recording(words: String, level: Float) {
 }
 
 /** The lines of a template, each with a few to-dos to tap instead of typing. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FillIn(f: Filling, words: String, listening: Boolean, act: MemoActions) {
     val keys = LocalFocusManager.current
     Screen {
-        Text(f.template.name, style = Type.Title, color = Calm.Text, modifier = Modifier.padding(start = Space.Side, end = Space.Side, top = 20.dp))
         val names = f.template.lines.take(2)
-        Note(
-            when {
-                listening -> words.replace('\n', ' ').ifEmpty { "Listening" }
-                f.tip.isNotEmpty() -> f.tip
-                names.size == 2 -> "Tap a line, or hold to say \u201C${names[0]} \u2026 ${names[1]} \u2026\u201D"
-                else -> "Tap a line, or hold to say it"
-            },
-        )
+        // What it hears stays put; the rest scrolls, so a keyboard leaves room for the line and its to-dos.
+        val now = if (listening) words.replace('\n', ' ').ifEmpty { "Listening" } else f.tip
+        if (now.isNotEmpty()) Note(now, Modifier.padding(top = 12.dp))
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Text(f.template.name, style = Type.Title, color = Calm.Text, modifier = Modifier.padding(start = Space.Side, end = Space.Side, top = 20.dp))
+            Note(if (names.size == 2) "Tap a line, or hold to say \u201C${names[0]} \u2026 ${names[1]} \u2026\u201D" else "Tap a line, or hold to say it")
             f.template.lines.forEachIndexed { i, label ->
-                SectionLabel(label)
-                BasicTextField(
-                    value = f.values[i],
-                    onValueChange = { f.set(i, it.replace('\n', ' ')) },
-                    textStyle = Type.Row.copy(color = Calm.Text),
-                    cursorBrush = SolidColor(Calm.Text),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.Side).onFocusChanged { if (it.isFocused) f.at = i }
-                        .semantics { contentDescription = label },
-                    decorationBox = { inner ->
-                        Box(Modifier.heightIn(min = Space.Touch), contentAlignment = Alignment.CenterStart) {
-                            if (f.values[i].isEmpty()) Text("Nothing yet", style = Type.Row, color = Calm.Quiet)
-                            inner()
-                        }
-                    },
-                )
-                AnimatedVisibility(f.at == i && !listening) {
-                    Column {
-                        f.offers(i).forEach { c ->
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = Space.Touch).clickable { keys.clearFocus(); f.pick(i, c) }.padding(start = Space.Side + 14.dp, end = Space.Side),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) { Text(c.text, style = Type.Detail, color = Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                val view = remember { BringIntoViewRequester() }
+                // The keyboard and the to-dos take a moment to arrive.
+                LaunchedEffect(f.at == i) { if (f.at == i) repeat(3) { delay(250); view.bringIntoView() } }
+                Column(Modifier.bringIntoViewRequester(view)) {
+                    SectionLabel(label)
+                    BasicTextField(
+                        value = f.values[i],
+                        onValueChange = { f.set(i, it.replace('\n', ' ')) },
+                        textStyle = Type.Row.copy(color = Calm.Text),
+                        cursorBrush = SolidColor(Calm.Text),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.Side).onFocusChanged { if (it.isFocused) f.at = i }
+                            .semantics { contentDescription = label },
+                        decorationBox = { inner ->
+                            Box(Modifier.heightIn(min = Space.Touch).padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                                if (f.values[i].isEmpty()) Text("Nothing yet", style = Type.Row, color = Calm.Quiet)
+                                inner()
+                            }
+                        },
+                    )
+                    AnimatedVisibility(f.at == i && !listening) {
+                        Column {
+                            f.offers(i).forEach { c ->
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = Space.Touch).clickable { keys.clearFocus(); f.pick(i, c) }.padding(start = Space.Side + 14.dp, end = Space.Side),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) { Text(c.text, style = Type.Detail, color = Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
                         }
                     }
                 }
@@ -281,7 +287,7 @@ private fun FillIn(f: Filling, words: String, listening: Boolean, act: MemoActio
             }
         }
         Rule()
-        HoldRow(act) { PillButton("Save", BtnStyle.Primary, onClick = { keys.clearFocus(); act.save() }, enabled = !f.empty, modifier = Modifier.heightIn(min = Space.Touch)) }
+        HoldRow(act, ink = Calm.Text) { PillButton("Save", BtnStyle.Primary, onClick = { keys.clearFocus(); act.save() }, enabled = !f.empty, modifier = Modifier.heightIn(min = Space.Touch)) }
     }
 }
 
@@ -306,8 +312,10 @@ private fun Typing(s: MemoState, nextLabel: String, act: MemoActions, autoFocus:
                 }
             },
         )
-        if (s.ask == null && s.text.isBlank() && templates.isNotEmpty()) FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            templates.forEach { t -> PillButton(t.name, BtnStyle.Ghost, onClick = { keys.clearFocus(); act.template(t) }, modifier = Modifier.heightIn(min = Space.Touch)) }
+        if (s.ask == null && s.text.isBlank() && templates.isNotEmpty()) FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            templates.forEach { t -> Action(t.name, { keys.clearFocus(); act.template(t) }) }
         }
         Rule()
         if (s.ask == null) {
@@ -359,7 +367,7 @@ private fun Check(s: MemoState, words: String, listening: Boolean, readiness: Ma
 
 /** Discard, a word to hold and speak, and the way on. */
 @Composable
-private fun HoldRow(act: MemoActions, hold: String = "Hold to speak", go: @Composable () -> Unit) {
+private fun HoldRow(act: MemoActions, hold: String = "Hold to speak", ink: Color = Calm.Quiet, go: @Composable () -> Unit) {
     val start by rememberUpdatedState(act::holdStart)
     val end by rememberUpdatedState(act::holdEnd)
     Row(
@@ -376,7 +384,7 @@ private fun HoldRow(act: MemoActions, hold: String = "Hold to speak", go: @Compo
                 }
             },
             contentAlignment = Alignment.Center,
-        ) { Text(hold, style = Type.Row, color = Calm.Quiet) }
+        ) { Text(hold, style = Type.Row, color = ink, maxLines = 1) }
         go()
     }
 }
