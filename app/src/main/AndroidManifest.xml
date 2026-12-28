@@ -42,6 +42,8 @@
         <intent>
             <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
+        <!-- To tell Satchel that a card changed, so it syncs at once. -->
+        <package android:name="com.rohanw.kulasatchel" />
         <package android:name="com.google.android.googlequicksearchbox" />
         <package android:name="com.google.android.apps.docs" />
         <package android:name="com.google.ar.lens" />
