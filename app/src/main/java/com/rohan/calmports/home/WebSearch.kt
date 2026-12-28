@@ -84,12 +84,13 @@ object WebSearch {
     }
 
     /**
-     * A search sent to one app starts that app over, closing whatever page it had open. Android may otherwise only bring the
-     * open page forward, because it does not compare the words of two searches. Seen on a phone, not reproduced on an emulator.
+     * Every search is marked as its own. Android does not compare the words of two searches, so without this a second one can
+     * just bring Google forward with the last page still showing. Closing Google first (CLEAR_TASK) is not the answer: it then
+     * starts up without running the search. Both were seen with the Google app itself.
      */
     fun launching(intent: Intent): Intent {
-        val search = intent.`package` != null && intent.hasExtra(SearchManager.QUERY)
-        return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (search) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0)
+        if (intent.hasExtra(SearchManager.QUERY)) intent.identifier = java.util.UUID.randomUUID().toString()
+        return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     private fun startFirst(ctx: Context, intents: List<Intent>): Boolean {

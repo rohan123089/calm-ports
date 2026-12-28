@@ -17,18 +17,16 @@ import org.robolectric.annotation.Config
 class SearchAgainTest {
     private val app = ApplicationProvider.getApplicationContext<android.app.Application>()
 
-    @Test fun aSecondSearchReplacesTheFirst() {
-        for (words in listOf("first", "second")) {
+    @Test fun everySearchIsItsOwnAndGoogleStaysOpen() {
+        val sent = listOf("first", "second", "second").map { words ->
             assertTrue(WebSearch.openInGoogleApp(app as Context, words))
-            val sent = shadowOf(app).nextStartedActivity
-            assertEquals(words, sent.getStringExtra("query"))
-            assertTrue(sent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+            shadowOf(app).nextStartedActivity.also { assertEquals(words, it.getStringExtra("query")) }
         }
-    }
-
-    @Test fun nothingElseLosesItsPlace() {
-        val page = WebSearch.launching(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")))
-        assertFalse(page.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
-        assertTrue(page.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        assertFalse(sent[0].filterEquals(sent[1]))
+        assertFalse(sent[1].filterEquals(sent[2]))
+        for (intent in sent) {
+            assertFalse(intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+            assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        }
     }
 }
