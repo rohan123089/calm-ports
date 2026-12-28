@@ -124,7 +124,12 @@ fun GesturesContent(
     onBindWidget: () -> Unit,
     googleSuggestOn: Boolean = true,
     onGoogleSuggest: () -> Unit = {},
+    finishOn: Boolean = true,
+    learned: Int = 0,
+    onFinish: () -> Unit = {},
+    onForget: () -> Unit = {},
 ) {
+    var sure by remember { mutableStateOf(false) }
     Screen {
         Header("Swipes and search", onBack = onBack)
         Rule()
@@ -170,6 +175,21 @@ fun GesturesContent(
                     detail = if (widgetBound) "Tap to connect it again" else "Optional. Opens Google through its widget",
                     trailing = if (widgetBound) "On" else "Off",
                     onClick = onBindWidget,
+                )
+            }
+            item {
+                SectionLabel("Writing")
+                CheckRow(
+                    "Finish my words",
+                    finishOn,
+                    onFinish,
+                    detail = "In grey, from what you write here. Swipe right to take a word, further or faster for all of it",
+                )
+                if (learned > 0) ListRow(
+                    "Forget what it learned",
+                    detail = if (sure) "Tap again to forget all of it" else "Kept only on this phone",
+                    trailing = if (learned == 1) "1 line" else "$learned lines",
+                    onClick = { if (sure) onForget(); sure = !sure },
                 )
             }
         }

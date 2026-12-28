@@ -36,6 +36,11 @@ object Suggest {
         return PersonQuery(verb, m.groupValues[2])
     }
 
+    private val LEAD = Regex("""^(?:(?:todo|task|note|n|read)\s+|\+\s*|(?:hey|ok|okay)\s+google,?\s+)""", RegexOption.IGNORE_CASE)
+
+    /** What is being written, without the "todo" or "note" that says where it goes. */
+    fun body(query: String): String = LEAD.replaceFirst(query.trimStart(), "")
+
     /** What is typed goes to Google only when it could be a web search: never to-dos, notes, numbers or people to call. */
     fun mayAskGoogle(query: String): Boolean {
         val q = query.trim()

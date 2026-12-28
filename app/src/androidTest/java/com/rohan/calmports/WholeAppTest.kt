@@ -263,6 +263,17 @@ class WholeAppTest {
         see("Hall B", part = true)
     }
 
+    @Test fun aSwipeFinishesWhatIsInTheCalendar() {
+        compose.onRoot().performTouchInput { swipeUp() }
+        val box = hasSetTextAction()
+        see(box, "the search box")
+        // "Overlap one" and "Overlap two" are both events; "note" keeps names and Google out of it.
+        compose.onNode(box).performTextInput("note Past ")
+        see(hasContentDescription("Complete: note Past midnight"), "the grey rest of a calendar event")
+        compose.onNode(box).performTouchInput { swipe(Offset(width * 0.3f, centerY), Offset(width * 0.95f, centerY), 300) }
+        wait("the swipe to fill it in") { has(hasSetTextAction() and hasText("note Past midnight")) }
+    }
+
     @Test fun scrollingTheDrawerHidesTheKeyboard() {
         fun keyboard(): Boolean {
             var up = false
