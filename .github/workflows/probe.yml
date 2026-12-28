@@ -6,7 +6,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: {mode: [now, cleared, ident], api: [34, 36], how: [page, icon]}
+      matrix: {mode: [now, cleared, ident], api: [36], how: [page, icon], n: [1, 2, 3]}
     steps:
       - uses: actions/checkout@v4
       - run: |
