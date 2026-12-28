@@ -15,11 +15,11 @@ phone.** What exists:
 - `reader/`: Sidekit's screen reading and interpretation (borrowed, see PARTS.md).
 - `app/`: a Compose app. YouTube and Instagram open as words; tapping a row shows the real app so you can watch, with a small "Calm" button to return. A session-scoped accessibility service launches the real app, draws a
   black, text-only screen over it (an accessibility overlay), and sends taps and typing back.
-  Every app opens normally until you tick it under Settings, "Calm apps". Apps open calmly only when opened from Calm ports, with Accessibility on.
+  Every app opens normally until you switch on "Opens as plain text" for it under Settings > Apps. Apps open calmly only when opened from Calm ports, with Accessibility on.
 
 Next:
 
-1. Install the CI APK, switch on "Calm ports" in Accessibility, tick WhatsApp under Settings > Calm apps, open it, and
+1. Install the CI APK, switch on "Calm ports" in Accessibility, switch on "Opens as plain text" for WhatsApp under Settings > Apps, open it, and
    see what the generic interpreter makes of it.
 2. Write a WhatsApp recipe from real screen dumps (an export button is not built yet).
 3. Optional: notifications for "who messaged" without opening anything.
@@ -33,7 +33,8 @@ Next:
 - **To read**: links, text, PDFs and pictures. Pick "To read" in any app's Share sheet, type `read …` in the Apps search, or add them on the screen. It is a plain checklist in your Kula folder (`Read/To read.md`, files in `Read/Files/`).
 - **Kula**: quick capture for **Note**, **To Do** (with due day and `Todo/_lists.md` list picker), **Read**, and **Memo** (records `.m4a` voice memos locally to `Inbox/Audio/` with a paired `Inbox/` note and optional transcript); tap a to-do in the Calendar to move its day; **Kula inbox** (top of Search) lists recent captures; an inbox row can be saved to Kula as a follow-up.
 - **Your days** (off until you tap Start on Home or switch it on in Settings): saves which app was open and when, your calendar, ticked to-dos and your answers, one small file a day in the app's private storage. Home makes at most one suggestion a day from exams, quizzes and dated to-dos (or rest, when nothing is close), and asks one question from 20:00. Pause, share as text or delete it all in Settings > Your days.
-- **Setup** (first run) and **Settings** (top of Search and app-icon shortcut): permissions, pinned apps (top of app drawer), **Hidden apps** (hidden from the drawer list, still in Search and in the pull-down shelf), inbox apps, **Google Drives** (multiple local sync folders + optional multi-account OAuth), modes. Settings is grouped into Apps, Every day, Connected and Phone, and each row shows how it is set now. The Pixel gesture, swipe-up and Google search switches are under Swipes and search.
+- **Modes** (tap the mode name on Home): pick a mode and how long it lasts, and it ends by itself. One the schedule started can be kept going. Each mode has one short page: when it starts by itself (days and times), gray screen, a daily limit, and one rule for each app: Open, Wait (a pause first), Hide (off the app list) or Block. Wait and Block work wherever the app is opened from, with Accessibility on. New phones start with Study and Wind-down; modes set up earlier are kept.
+- **Setup** (first run) and **Settings** (top of Search and app-icon shortcut): Modes, **Apps** (every app once; narrow the list to Pinned, Inbox, Plain or Hidden; tap one to pin it, show it in Inbox, open it as plain text or hide it from the app list; hidden apps are still found by name and in the pull-down shelf), Calendar, Your days, **Connections** (Kula folder, Google Drives with multiple local sync folders + optional multi-account OAuth, AI apps), Swipes and search, and Setup, which moves to the top when something is off.
 
 `./gradlew :app:testDebugUnitTest` also draws each screen into `app/build/screenshots`.
 
@@ -52,9 +53,11 @@ service on: App info, the three-dot menu, "Allow restricted settings".
 
 ## Rules
 
-- Reading happens only while a calm app is open. The service watches nothing otherwise.
+- Reading happens only while a calm app is open. If a mode blocks, delays or caps apps, the service is also told which
+  app comes to the front (its name, not what is on screen) so it can stop it wherever it was opened from. Otherwise it
+  watches nothing.
 - Contacts, Calendar, call log, messages, Kula notes/OCR, local Drive folders, and microphone recordings stay on the phone. Optional `RECORD_AUDIO` is used only when you record a voice memo, saved locally to your Kula folder (`Inbox/Audio/`). Network requests are only optional Home weather from Open-Meteo using
-  rounded (~1 km) approximate coordinates, and optional Google Drive OAuth metadata search (`drive.metadata.readonly`) if you connect accounts in Settings > Google Drives (tokens managed by Google Play Services), and Google suggestions: what you type in Search is sent to Google without an account, except to-dos, notes, sums, numbers, links and `call`/`text` when a contact matches (Settings > Google suggestions while you type turns it off). What search learns from your picks stays on the phone. The inbox holds text and links in memory while the
+  rounded (~1 km) approximate coordinates, and optional Google Drive OAuth metadata search (`drive.metadata.readonly`) if you connect accounts in Settings > Connections > Google Drives (tokens managed by Google Play Services), and Google suggestions: what you type in Search is sent to Google without an account, except to-dos, notes, sums, numbers, links and `call`/`text` when a contact matches (Settings > Google suggestions while you type turns it off). What search learns from your picks stays on the phone. The inbox holds text and links in memory while the
   notification shows, shows text only when you open a row, and does not store it unless you ask. "Read later" saves a
   link; "Add to To read" saves the sender, the newest first line and any link to your Kula folder; "Add to
   calendar" hands the row's text to your calendar app, which keeps (and may sync) it if you save the event.

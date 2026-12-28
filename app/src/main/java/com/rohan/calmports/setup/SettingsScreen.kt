@@ -36,36 +36,37 @@ import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.SectionLabel
 import com.rohan.calmports.ui.Space
 
-/** What the Settings page shows. A null count is not known yet, so nothing is shown for it. */
+/** What the Settings page shows. */
 data class SettingsUi(
     val setup: SetupSummary = SetupSummary("Permissions and home screen"),
-    val calmCount: Int? = null,
-    val pinnedCount: Int? = null,
-    val hiddenCount: Int? = null,
-    val inboxCount: Int? = null,
     val mode: String? = null,
-    val kulaConnected: Boolean = false,
-    val driveCount: Int = 0,
     val daysOn: Boolean = false,
+    // How each of these is set now. Null while it is still being read.
+    val apps: String? = null,
+    val calendar: String? = null,
+    val connections: String? = null,
+    val gestures: String? = null,
 )
+
+/** "6 pinned, 3 hidden", leaving out what there is none of. */
+fun countsText(vararg counts: Pair<Int, String>, none: String): String =
+    counts.filter { it.first > 0 }.joinToString { "${it.first} ${it.second}" }.ifEmpty { none }
 
 interface SettingsActions {
     fun back() {}
     fun setup() {}
-    fun calmApps() {}
-    fun pinnedApps() {}
-    fun hiddenApps() {}
-    fun inboxApps() {}
     fun modes() {}
+    fun apps() {}
     fun calendar() {}
     fun days() {}
-    fun disconnectKula() {}
-    fun drives() {}
-    fun aiApps() {}
+    fun connections() {}
     fun gestures() {}
 }
 
-data class SetupSummary(val detail: String, val trailing: String? = null)
+data class SetupSummary(val detail: String, val trailing: String? = null) {
+    /** Something is off or broken, so Setup goes to the top. */
+    val needsYou: Boolean get() = trailing == "Check"
+}
 
 /** Setup in one line: what is broken first, then what is still off, then nothing to do. */
 fun setupSummary(done: Set<Step>, trouble: Set<Step>): SetupSummary {
@@ -79,54 +80,25 @@ fun setupSummary(done: Set<Step>, trouble: Set<Step>): SetupSummary {
 
 private val Step.short get() = title.removeSuffix(" (optional)")
 
-private fun count(n: Int?) = when (n) {
-    null -> null
-    0 -> "None"
-    else -> "$n"
-}
-
-/** Grouped by what you came to change. Each row says how it is set now, on the right. */
+/** One short list. Setup is last while all is well, and first when it needs you. */
 @Composable
 fun SettingsContent(ui: SettingsUi, actions: SettingsActions) {
-    var kulaOpen by remember { mutableStateOf(false) }
     Screen {
         Header("Settings", onBack = actions::back)
         Rule()
         LazyColumn(Modifier.fillMaxSize()) {
-            item { ListRow("Setup", detail = ui.setup.detail, trailing = ui.setup.trailing, onClick = actions::setup) }
-            item {
-                SectionLabel("Apps")
-                ListRow("Calm apps", trailing = count(ui.calmCount), onClick = actions::calmApps)
-                ListRow("Pinned apps", trailing = count(ui.pinnedCount), onClick = actions::pinnedApps)
-                ListRow("Hidden apps", trailing = count(ui.hiddenCount), onClick = actions::hiddenApps)
+            if (ui.setup.needsYou) item {
+                ListRow("Setup", detail = ui.setup.detail, trailing = ui.setup.trailing, onClick = actions::setup)
+                Rule()
             }
             item {
-                SectionLabel("Every day")
-                ListRow("Inbox apps", trailing = count(ui.inboxCount), onClick = actions::inboxApps)
-                ListRow("Calendar", onClick = actions::calendar)
+                ListRow("Modes", detail = "Quiet the phone for a while", trailing = ui.mode ?: "No mode", onClick = actions::modes)
+                ListRow("Apps", detail = ui.apps ?: "Pin, hide, plain text, Inbox", onClick = actions::apps)
+                ListRow("Calendar", detail = ui.calendar ?: "What shows, and its colors", onClick = actions::calendar)
                 ListRow("Your days", detail = "Time in each app, day by day", trailing = if (ui.daysOn) "On" else "Off", onClick = actions::days)
-                ListRow("Modes", trailing = ui.mode ?: "No mode now", onClick = actions::modes)
-            }
-            item {
-                SectionLabel("Connected")
-                ListRow(
-                    "Kula folder",
-                    trailing = if (ui.kulaConnected) "On" else "Off",
-                    onClick = { if (ui.kulaConnected) kulaOpen = !kulaOpen else actions.setup() },
-                )
-                // Behind a second tap, so a stray one can't cut Kula off.
-                if (kulaOpen && ui.kulaConnected) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                        Action("Change in Setup", actions::setup, color = Calm.Quiet)
-                        Action("Disconnect", { kulaOpen = false; actions.disconnectKula() }, color = Calm.Quiet)
-                    }
-                }
-                ListRow("Google Drives", trailing = count(ui.driveCount), onClick = actions::drives)
-                ListRow("AI apps", trailing = "Test", onClick = actions::aiApps)
-            }
-            item {
-                SectionLabel("Phone")
-                ListRow("Swipes and search", detail = "Pixel gestures, swipe up, Google search", onClick = actions::gestures)
+                ListRow("Connections", detail = ui.connections ?: "Kula, Google Drive, AI apps", onClick = actions::connections)
+                ListRow("Swipes and search", detail = ui.gestures ?: "Pixel gestures, swipe up, Google search", onClick = actions::gestures)
+                if (!ui.setup.needsYou) ListRow("Setup", detail = ui.setup.detail, trailing = ui.setup.trailing, onClick = actions::setup)
             }
         }
     }
@@ -367,48 +339,6 @@ fun HomeAppsContent(apps: List<PortedApp>, onBack: () -> Unit, onMove: (PortedAp
                 Action("Remove", { onRemove(app) })
             }
         }
-        Note("Up to six. Long-press an app in Search to pin it to the top.")
-    }
-}
-
-@Composable
-fun CalmAppsContent(apps: List<PortedApp>, calm: Set<String>, onBack: () -> Unit, onToggle: (PortedApp) -> Unit) {
-    Screen {
-        Header("Calm apps", onBack = onBack)
-        Rule()
-        LazyColumn(Modifier.fillMaxSize()) {
-            item { Note("Apps open normally. Tick one to open it as plain text from Calm ports. Money, password and system apps are not listed.") }
-            items(apps, key = { it.packageName }) { app ->
-                CheckRow(app.label, app.packageName in calm, { onToggle(app) })
-            }
-        }
-    }
-}
-
-@Composable
-fun InboxAppsContent(apps: List<PortedApp>, chosen: Set<String>, onBack: () -> Unit, onToggle: (PortedApp) -> Unit) {
-    Screen {
-        Header("Inbox apps", onBack = onBack)
-        Rule()
-        LazyColumn(Modifier.fillMaxSize()) {
-            item { Note("Ticked apps are listed exactly when your phone shows their notification. Missed calls come from the call log.") }
-            items(apps, key = { it.packageName }) { app ->
-                CheckRow(app.label, app.packageName in chosen, { onToggle(app) })
-            }
-        }
-    }
-}
-
-@Composable
-fun HiddenAppsContent(apps: List<PortedApp>, hidden: Set<String>, onBack: () -> Unit, onToggle: (PortedApp) -> Unit) {
-    Screen {
-        Header("Hidden apps", onBack = onBack)
-        Rule()
-        LazyColumn(Modifier.fillMaxSize()) {
-            item { Note("Ticked apps are hidden from the app drawer and pinned row. You can still find them by typing their name in Search.") }
-            items(apps, key = { it.packageName }) { app ->
-                CheckRow(app.label, app.packageName in hidden, { onToggle(app) })
-            }
-        }
+        Note("Up to six. Pin more under Settings > Apps, or by long-pressing an app in Search.")
     }
 }

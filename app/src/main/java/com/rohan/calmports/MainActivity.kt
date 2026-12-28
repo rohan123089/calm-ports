@@ -134,11 +134,9 @@ import com.rohan.calmports.ports.PortedApps
 import com.rohan.calmports.ports.Safety
 import com.rohan.calmports.read.ToReadScreen
 import com.rohan.calmports.service.CalmService
-import com.rohan.calmports.setup.CalmAppsContent
 import com.rohan.calmports.setup.CalmOffContent
 import com.rohan.calmports.setup.DriveAccountsContent
 import com.rohan.calmports.setup.ESSENTIAL
-import com.rohan.calmports.setup.HiddenAppsContent
 import com.rohan.calmports.agents.Agent
 import com.rohan.calmports.agents.AgentActions
 import com.rohan.calmports.agents.AgentJob
@@ -163,9 +161,12 @@ import com.rohan.calmports.memo.Part
 import com.rohan.calmports.memo.Place
 import com.rohan.calmports.memo.PlacePick
 import com.rohan.calmports.setup.HomeAppsContent
-import com.rohan.calmports.setup.InboxAppsContent
 import com.rohan.calmports.setup.GesturesContent
+import com.rohan.calmports.setup.AppSwitch
+import com.rohan.calmports.setup.AppsSettingsContent
+import com.rohan.calmports.setup.AppSettingsUi
 import com.rohan.calmports.setup.SettingsActions
+import com.rohan.calmports.setup.countsText
 import com.rohan.calmports.setup.SettingsContent
 import com.rohan.calmports.setup.SettingsUi
 import com.rohan.calmports.setup.SetupScreen
@@ -185,7 +186,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, CalendarSettings, Days, Gestures }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, AppSettings, Connections, ToRead, KulaInbox, DriveAccounts, CalendarSettings, Days, Gestures }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -197,6 +198,9 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SEARCH = "search"
         /** Open straight into Calm ports Settings (e.g. from the search overlay More sheet). */
         const val EXTRA_SETTINGS = "settings"
+
+        /** The package of an app a mode just stopped. */
+        const val EXTRA_STOPPED = "stopped"
     }
 
     /** Bumped whenever something on the phone may have changed. */
@@ -304,6 +308,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openTarget(intent: Intent) {
+        intent.getStringExtra(EXTRA_STOPPED)?.let { pkg ->
+            intent.removeExtra(EXTRA_STOPPED)
+            showStop(PortedApp(pkg, appLabel(pkg), pkg), null)
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_SETTINGS, false)) {
             pages.add(Page.Settings)
             return
@@ -406,6 +415,7 @@ class MainActivity : ComponentActivity() {
                 canOpen = g.canOpen,
                 onOpen = {
                     ModeEngine.recordOpen(this, g.app.packageName)
+                    ModeEngine.pass.allow(g.app.packageName)
                     gate = null
                     launch(g.app, g.openAt)
                 },
@@ -459,40 +469,58 @@ class MainActivity : ComponentActivity() {
                 // Looked at again every few seconds, so the name changes when a window starts or ends.
                 var mode by remember(refresh) { mutableStateOf(ModeEngine.currentMode(this)?.name) }
                 LaunchedEffect(refresh) { while (true) { delay(5_000); mode = ModeEngine.currentMode(this@MainActivity)?.name } }
-                val inboxApps = remember(refresh) { InboxPrefs(this).sources() }
-                // Only apps still on the phone are counted, the same ones each page lists.
-                fun known(packages: Collection<String>) = if (apps.isEmpty()) null else packages.count { it in byPackage }
-                SettingsContent(
+                var shownCalendars by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(refresh) {
+                    shownCalendars = withContext(Dispatchers.IO) {
+                        if (!CalendarReader.granted(applicationContext)) "Not allowed yet"
+                        else runCatching { CalendarList.read(applicationContext) }.getOrNull()?.let { list -> "${list.count { it.shown }} of ${list.size} calendars shown" }
+                    }
+                }
+                val settingsUi = remember(refresh, apps, favorites, calm, hidden, connected) {
+                    // Only apps still on the phone are counted, the same ones the Apps page lists.
+                    fun known(packages: Collection<String>) = packages.count { it in byPackage }
+                    val drives = com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
                     SettingsUi(
-                        setup = setup,
-                        calmCount = known(calm.filter { !Safety.blocked(it) }),
-                        pinnedCount = known(favorites),
-                        hiddenCount = known(hidden),
-                        inboxCount = known(inboxApps),
-                        mode = mode,
-                        kulaConnected = remember(refresh) { vault.hasVault() },
-                        driveCount = remember(refresh) {
-                            com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
-                        },
-                        daysOn = remember(refresh) { DayKeeper.on(this) },
-                    ),
+                        daysOn = DayKeeper.on(this),
+                        apps = if (apps.isEmpty()) null else countsText(
+                            known(favorites) to "pinned", known(InboxPrefs(this).sources()) to "in Inbox",
+                            known(calm.filter { !Safety.blocked(it) }) to "plain text", known(hidden) to "hidden", none = "Nothing changed yet",
+                        ),
+                        connections = listOfNotNull(
+                            if (vault.hasVault()) "Kula" else null,
+                            if (drives == 0) null else if (drives == 1) "1 Google Drive" else "$drives Google Drives",
+                        ).joinToString().ifEmpty { "Nothing connected" },
+                        gestures = listOfNotNull(
+                            if (connected && CalmService.pixelHomeEnabled(this)) "Pixel gestures" else null,
+                            if (connected && CalmService.swipeEnabled(this)) "swipe up" else null,
+                            if (connected && CalmService.overlaySearchEnabled(this)) "calm Google search" else null,
+                            if (SearchMemoryStore.googleOn(this)) "Google suggestions" else null,
+                        ).joinToString().ifEmpty { "All off" }.replaceFirstChar { it.uppercase() },
+                    )
+                }
+                SettingsContent(
+                    settingsUi.copy(setup = setup, mode = mode, calendar = shownCalendars),
                     object : SettingsActions {
                         override fun back() = pop()
                         override fun setup() = push(Page.Setup)
-                        override fun calmApps() = push(Page.CalmApps)
-                        override fun pinnedApps() = push(Page.HomeApps)
-                        override fun hiddenApps() = push(Page.HiddenApps)
-                        override fun inboxApps() = push(Page.InboxApps)
                         override fun modes() = push(Page.Modes)
+                        override fun apps() = push(Page.AppSettings)
                         override fun calendar() = push(Page.CalendarSettings)
                         override fun days() = push(Page.Days)
-                        override fun disconnectKula() { vault.disconnect(); refresh++ }
-                        override fun drives() = push(Page.DriveAccounts)
-                        override fun aiApps() = startActivity(Intent(this@MainActivity, com.rohan.calmports.agents.AgentTestActivity::class.java))
+                        override fun connections() = push(Page.Connections)
                         override fun gestures() = push(Page.Gestures)
                     },
                 )
             }
+            Page.Connections -> com.rohan.calmports.setup.ConnectionsContent(
+                kulaConnected = remember(refresh) { vault.hasVault() },
+                driveCount = remember(refresh) { com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size },
+                onBack = ::pop,
+                onSetup = { push(Page.Setup) },
+                onDisconnectKula = { vault.disconnect(); refresh++ },
+                onDrives = { push(Page.DriveAccounts) },
+                onAiApps = { startActivity(Intent(this, com.rohan.calmports.agents.AgentTestActivity::class.java)) },
+            )
             Page.Gestures -> {
                 val connected by CalmService.connected.collectAsState()
                 val swipe = remember(refresh) { CalmService.swipeEnabled(this) }
@@ -670,37 +698,31 @@ class MainActivity : ComponentActivity() {
                 onMove = { app, by -> Favorites.save(this, Favorites.move(favorites, app.packageName, by)); refresh++ },
                 onRemove = { app -> Favorites.save(this, favorites - app.packageName); refresh++ },
             )
-            Page.HiddenApps -> {
-                // Ticked (hidden) apps first as they were when the screen opened, so rows do not jump as you tap.
-                val ordered = remember(apps) {
-                    val initial = HiddenApps.list(this)
-                    apps.sortedBy { it.packageName !in initial }
-                }
-                HiddenAppsContent(ordered, hidden, onBack = ::pop) { app ->
-                    HiddenApps.save(this, HiddenApps.toggle(hidden, app.packageName))
-                    refresh++
-                }
-            }
-            Page.CalmApps -> {
-                // Ticked apps first, as they were when the screen opened, so rows do not jump as you tap.
-                val ordered = remember(apps) {
-                    val ticked = PortedApps.chosenPackages(this)
-                    apps.filter { !Safety.blocked(it.packageName) }.sortedBy { it.packageName !in ticked }
-                }
-                CalmAppsContent(ordered, calm, onBack = ::pop) { app ->
-                    PortedApps.choose(this, app.packageName, app.packageName !in calm)
-                    refresh++
-                }
-            }
-            Page.InboxApps -> {
+            Page.AppSettings -> {
                 val prefs = remember { InboxPrefs(this) }
-                var chosen by remember { mutableStateOf(prefs.sources()) }
-                // Ticked apps first, as they were when the screen opened, so rows do not jump as you tap.
-                val ordered = remember(apps) { apps.sortedBy { it.packageName !in prefs.sources() } }
-                InboxAppsContent(ordered, chosen, onBack = ::pop) { app ->
-                    chosen = if (app.packageName in chosen) chosen - app.packageName else chosen + app.packageName
-                    prefs.saveSources(chosen)
-                    MessageListener.instance?.reload()
+                var inbox by remember { mutableStateOf(prefs.sources()) }
+                AppsSettingsContent(
+                    AppSettingsUi(
+                        apps = apps,
+                        on = mapOf(AppSwitch.Pinned to favorites.toSet(), AppSwitch.Inbox to inbox, AppSwitch.Calm to calm, AppSwitch.Hidden to hidden),
+                        noCalm = remember(apps) { apps.map { it.packageName }.filter { Safety.blocked(it) }.toSet() },
+                        pinsFull = favorites.size >= Favorites.MAX,
+                    ),
+                    onBack = ::pop,
+                    onOrder = { push(Page.HomeApps) },
+                ) { app, switch ->
+                    val pkg = app.packageName
+                    when (switch) {
+                        AppSwitch.Pinned -> Favorites.save(this, Favorites.toggle(favorites, pkg))
+                        AppSwitch.Hidden -> HiddenApps.save(this, HiddenApps.toggle(hidden, pkg))
+                        AppSwitch.Calm -> PortedApps.choose(this, pkg, pkg !in calm)
+                        AppSwitch.Inbox -> {
+                            inbox = if (pkg in inbox) inbox - pkg else inbox + pkg
+                            prefs.saveSources(inbox)
+                            MessageListener.instance?.reload()
+                        }
+                    }
+                    refresh++
                 }
             }
         }
@@ -1701,10 +1723,9 @@ class MainActivity : ComponentActivity() {
                 "page:settings" to { push(Page.Settings) },
                 "page:setup" to { push(Page.Setup) },
                 "page:gestures" to { push(Page.Gestures) },
-                "page:calm-apps" to { push(Page.CalmApps) },
+                "page:app-settings" to { push(Page.AppSettings) },
                 "page:home-apps" to { push(Page.HomeApps) },
-                "page:hidden-apps" to { push(Page.HiddenApps) },
-                "page:inbox-apps" to { push(Page.InboxApps) },
+                "page:connections" to { push(Page.Connections) },
                 "page:calendar-settings" to { push(Page.CalendarSettings) },
                 "page:drive-accounts" to { push(Page.DriveAccounts) },
             )
@@ -1716,14 +1737,13 @@ class MainActivity : ComponentActivity() {
                 SearchEntry("page:calendar-settings", SearchKind.Shortcut, "Calendar settings", "Google, Outlook and Kula, and what shows"),
                 SearchEntry("page:to-read", SearchKind.Shortcut, "To read", "Saved links, notes, and files"),
                 SearchEntry("page:kula-inbox", SearchKind.Shortcut, "Kula inbox", "Recent quick captures"),
-                SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Pauses, limits, grayscale"),
+                SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Study, Wind-down, blocked apps, pauses, gray screen"),
                 SearchEntry("page:settings", SearchKind.Shortcut, "Settings", "Setup, search, calm apps"),
                 SearchEntry("page:setup", SearchKind.Shortcut, "Setup", "Permissions and home screen"),
                 SearchEntry("page:gestures", SearchKind.Shortcut, "Swipes and search", "Pixel gestures, swipe up, Google search"),
-                SearchEntry("page:calm-apps", SearchKind.Shortcut, "Calm apps", "Choose apps that open as plain text"),
+                SearchEntry("page:app-settings", SearchKind.Shortcut, "App settings", "Calm apps, hidden apps, Inbox apps, pinned apps"),
                 SearchEntry("page:home-apps", SearchKind.Shortcut, "Pinned apps", "Top of app drawer"),
-                SearchEntry("page:hidden-apps", SearchKind.Shortcut, "Hidden apps", "Hide apps from the drawer"),
-                SearchEntry("page:inbox-apps", SearchKind.Shortcut, "Inbox apps", "Notification sources"),
+                SearchEntry("page:connections", SearchKind.Shortcut, "Connections", "Kula, Google Drive, AI apps"),
                 SearchEntry("page:drive-accounts", SearchKind.Shortcut, "Google Drives", "Local sync folders and optional OAuth"),
             )
         }
@@ -2130,11 +2150,22 @@ class MainActivity : ComponentActivity() {
 
     /** Opens an app, after the current mode has had its say. */
     private fun open(app: PortedApp, openAt: (() -> Boolean)? = null) {
-        when (val d = ModeEngine.decide(this, app.packageName)) {
-            is OpenDecision.Open -> launch(app, openAt)
-            is OpenDecision.Wait -> gate = Gate(app, d.seconds, d.note, true, openAt)
-        }
+        if (!showStop(app, openAt)) launch(app, openAt)
     }
+
+    /** Shows the pause screen if the current mode blocks or delays [app]. False if it may just open. */
+    private fun showStop(app: PortedApp, openAt: (() -> Boolean)?): Boolean {
+        gate = when (val d = ModeEngine.decide(this, app.packageName)) {
+            is OpenDecision.Open -> return false
+            is OpenDecision.Wait -> Gate(app, d.seconds, d.note, true, openAt)
+            is OpenDecision.Block -> Gate(app, 0, d.note, false, openAt)
+        }
+        return true
+    }
+
+    private fun appLabel(pkg: String): String = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
 
     /** Apps marked calm open calmly (once Accessibility is on); everything else opens normally. */
     private fun launch(app: PortedApp, openAt: (() -> Boolean)?) {

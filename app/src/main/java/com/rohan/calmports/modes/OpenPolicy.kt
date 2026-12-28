@@ -3,6 +3,7 @@ package com.rohan.calmports.modes
 /** What happens when you try to open an app. Pure, so it can be tested. */
 sealed interface OpenDecision {
     data object Open : OpenDecision
+    data class Block(val note: String) : OpenDecision
     data class Wait(val seconds: Int, val note: String = "") : OpenDecision
 }
 
@@ -14,7 +15,8 @@ object OpenPolicy {
     /**
      * Past the daily cap, apps wait a full minute (calls, messages, Settings and safety apps never reach here).
      */
-    fun decide(delaySeconds: Int, capReached: Boolean): OpenDecision = when {
+    fun decide(delaySeconds: Int, capReached: Boolean, blocked: Boolean = false, modeName: String = ""): OpenDecision = when {
+        blocked -> OpenDecision.Block(if (modeName.isBlank()) "Blocked right now." else "Blocked while $modeName is on.")
         capReached -> OpenDecision.Wait(maxOf(delaySeconds, LIMIT_WAIT_SECONDS), "Today's limit is reached.")
         delaySeconds > 0 -> OpenDecision.Wait(delaySeconds)
         else -> OpenDecision.Open

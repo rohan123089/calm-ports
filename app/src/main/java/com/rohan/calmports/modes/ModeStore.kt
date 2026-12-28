@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Thin SharedPreferences persistence for modes, schedule, override and open log. */
+/** Thin SharedPreferences persistence for modes, schedule, the mode picked by hand and open log. */
 class ModeStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -20,14 +20,18 @@ class ModeStore(context: Context) {
     }
 
     fun modes(): List<Mode> {
-        val raw = prefs.getString("modes", null) ?: return Modes.defaults()
+        val raw = prefs.getString("modes", null) ?: return untouched()
         return try {
             val arr = JSONArray(raw)
             (0 until arr.length()).map { modeFrom(arr.getJSONObject(it)) }.take(Modes.MAX_MODES)
         } catch (_: Exception) {
-            Modes.defaults()
+            untouched()
         }
     }
+
+    /** Modes nobody edited yet. A schedule or pick saved by an earlier version still means its Work, Personal and Wind-down. */
+    private fun untouched(): List<Mode> =
+        if (prefs.contains("schedule") || prefs.contains("override")) Modes.firstDefaults() else Modes.defaults()
 
     fun saveModes(modes: List<Mode>) {
         val arr = JSONArray()
@@ -41,7 +45,11 @@ class ModeStore(context: Context) {
             val arr = JSONArray(raw)
             Schedule((0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
-                TimeWindow(o.getInt("start"), o.getInt("end"), o.getInt("mode"))
+                val days = o.optJSONArray("days")
+                TimeWindow(
+                    o.getInt("start"), o.getInt("end"), o.getInt("mode"),
+                    if (days == null) Modes.EVERY_DAY else (0 until days.length()).map { i -> days.getInt(i) }.toSet(),
+                )
             }.take(Schedule.MAX_WINDOWS))
         } catch (_: Exception) {
             Schedule()
@@ -49,19 +57,29 @@ class ModeStore(context: Context) {
     }
 
     fun saveSchedule(s: Schedule) {
+        if (!prefs.contains("modes")) saveModes(modes())
         val arr = JSONArray()
         s.windows.take(Schedule.MAX_WINDOWS).forEach {
-            arr.put(JSONObject().put("start", it.startMinute).put("end", it.endMinute).put("mode", it.modeId))
+            arr.put(JSONObject().put("start", it.startMinute).put("end", it.endMinute).put("mode", it.modeId).put("days", JSONArray(it.days.sorted())))
         }
         prefs.edit().putString("schedule", arr.toString()).apply()
     }
 
-    /** Manual override mode id, or null for "follow the schedule". */
-    fun override(): Int? = if (prefs.contains("override")) prefs.getInt("override", 0) else null
+    /** The mode turned on by hand, or null to follow the schedule. One whose time is up is not returned. */
+    fun pick(): Pick? {
+        if (!prefs.contains("override")) return null
+        val until = if (prefs.contains("override_until")) prefs.getLong("override_until", 0) else null
+        return Pick(prefs.getInt("override", 0), until).takeIf { it.live(System.currentTimeMillis()) }
+    }
 
-    fun setOverride(id: Int?) {
-        val e = prefs.edit()
-        if (id == null) e.remove("override") else e.putInt("override", id)
+    fun setPick(pick: Pick?) {
+        // Written out first: which modes an untouched phone has depends on whether anything was saved before.
+        if (!prefs.contains("modes")) saveModes(modes())
+        val e = prefs.edit().remove("override").remove("override_until")
+        if (pick != null) {
+            e.putInt("override", pick.modeId)
+            pick.untilMs?.let { e.putLong("override_until", it) }
+        }
         e.apply()
     }
 
@@ -79,6 +97,8 @@ class ModeStore(context: Context) {
         .put("gray", m.grayscale)
         .put("delayPackages", JSONArray(m.delayPackages.toList()))
         .put("delaySeconds", m.delaySeconds)
+        .put("block", JSONArray(m.blockPackages.toList()))
+        .put("hide", JSONArray(m.hidePackages.toList()))
 
     private fun modeFrom(o: JSONObject) = Mode(
         id = o.getInt("id"),
@@ -88,6 +108,8 @@ class ModeStore(context: Context) {
         grayscale = o.optBoolean("gray", false),
         delayPackages = strings(o.optJSONArray("delayPackages")),
         delaySeconds = o.optInt("delaySeconds", 0),
+        blockPackages = strings(o.optJSONArray("block")),
+        hidePackages = strings(o.optJSONArray("hide")),
     )
 
     private fun strings(a: JSONArray?): Set<String> =

@@ -64,6 +64,7 @@ class WholeAppTest {
         ctx.getSharedPreferences("calm_home", 0).edit().putBoolean("setup_done", true).commit()
         ctx.getSharedPreferences("calm_calendar", 0).edit().clear().commit()
         ctx.getSharedPreferences("calm_days", 0).edit().clear().commit()
+        ctx.getSharedPreferences("calm_modes", 0).edit().clear().commit()
         java.io.File(ctx.filesDir, "days").deleteRecursively()
         app = ActivityScenario.launch(MainActivity::class.java)
         see("Memo")
@@ -199,7 +200,7 @@ class WholeAppTest {
     private fun calendarSettings(then: () -> Unit) {
         compose.onRoot().performTouchInput { swipeUp() }
         tap("Settings")
-        see("Pinned apps")
+        see("Swipes and search")
         tap("Calendar")
         see("Mine")
         then()
@@ -296,13 +297,70 @@ class WholeAppTest {
     @Test fun everySettingsPageOpens() {
         app.close()
         app = ActivityScenario.launch(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_SETTINGS, true))
-        for (page in listOf("Setup", "Calm apps", "Pinned apps", "Hidden apps", "Calendar", "Inbox apps", "Google Drives", "Modes", "Your days", "Swipes and search")) {
-            see("Pinned apps")
+        for (page in listOf("Setup", "Modes", "Apps", "Calendar", "Your days", "Connections", "Swipes and search")) {
+            see("Swipes and search")
             scrollTo(page)
             tap(page)
             compose.waitForIdle()
             back()
         }
-        see("Pinned apps")
+        see("Swipes and search")
+    }
+
+    @Test fun modeTurnsOnForAWhileAndStaysOnHome() {
+        val saved = ctx.getSharedPreferences("calm_modes", 0)
+        tap("No mode")
+        see("WHAT EACH ONE DOES")
+        tap("Study")
+        wait("an end time to be saved") { saved.getInt("override", 0) == 1 && saved.getLong("override_until", 0) > System.currentTimeMillis() }
+        tap("Until I stop")
+        wait("no end time") { !saved.contains("override_until") }
+        tap("30 min")
+        wait("an end time again") { saved.contains("override_until") }
+        back()
+        see("Study")
+        // Its time runs out while you are elsewhere.
+        saved.edit().putLong("override_until", 1).commit()
+        app.recreate()
+        see("No mode")
+    }
+
+    @Test fun aModeIsMadeAndDeleted() {
+        val saved = ctx.getSharedPreferences("calm_modes", 0)
+        fun modes() = saved.getString("modes", "").orEmpty()
+        tap("No mode")
+        // Backing out of a new mode leaves nothing behind.
+        tap("New mode")
+        see("What apps do")
+        back()
+        see("WHAT EACH ONE DOES")
+        assertFalse(modes().contains("New mode"))
+        tap("New mode")
+        tap("When")
+        tap("Add a time")
+        wait("the time to be saved") { modes().contains("New mode") && saved.getString("schedule", "").orEmpty().contains("\"mode\":3") }
+        back()
+        tap("Gray screen")
+        wait("gray to be saved") { modes().split("\"gray\":true").size == 3 }   // Wind-down is gray already
+        tap("What apps do")
+        see("Every app opens as normal.")
+        back()
+        tap("Delete this mode")
+        tap("Tap again to delete", part = true)
+        see("WHAT EACH ONE DOES")
+        wait("it to be gone") { !modes().contains("New mode") && !saved.getString("schedule", "").orEmpty().contains("\"mode\":3") }
+    }
+
+    @Test fun aScheduledModeCanKeepGoing() {
+        val saved = ctx.getSharedPreferences("calm_modes", 0)
+        // Study all day, every day, so it is on whenever this runs.
+        saved.edit().putString("modes", "[{\"id\":1,\"name\":\"Study\"}]").putString("schedule", "[{\"start\":1,\"end\":0,\"mode\":1}]").commit()
+        app.recreate()
+        tap("Study")
+        tap("30 min more")
+        wait("a later end") { saved.getInt("override", 0) == 1 && saved.getLong("override_until", 0) > System.currentTimeMillis() }
+        tap("No mode")
+        wait("no mode, with an end") { saved.getInt("override", 9) == 0 && saved.contains("override_until") }
+        assertFalse(has(hasText("Until I stop")))
     }
 }
