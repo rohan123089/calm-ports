@@ -229,7 +229,7 @@ object SearchWidgetHost {
         }
         for (intent in intents) {
             try {
-                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(WebSearch.launching(intent))
                 return true
             } catch (_: ActivityNotFoundException) {
             } catch (_: SecurityException) {

@@ -15,8 +15,8 @@ object AssistantHandoff {
 
     fun send(ctx: Context, command: String): Boolean {
         val search = Intent(Intent.ACTION_WEB_SEARCH).setPackage(GOOGLE)
-            .putExtra(SearchManager.QUERY, command).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try { ctx.startActivity(search); return true } catch (_: ActivityNotFoundException) {}
+            .putExtra(SearchManager.QUERY, command)
+        try { ctx.startActivity(WebSearch.launching(search)); return true } catch (_: ActivityNotFoundException) {}
         val listen = Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try { ctx.startActivity(listen); true } catch (_: ActivityNotFoundException) { false }
     }

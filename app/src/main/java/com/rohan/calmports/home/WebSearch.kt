@@ -83,10 +83,19 @@ object WebSearch {
         return startFirst(ctx, ways)
     }
 
+    /**
+     * Android does not look at the words when it compares two searches. If the last one is still open it takes the new one for the
+     * same thing, brings the old page forward and drops the new words. So a search for one app starts that app's page over.
+     */
+    fun launching(intent: Intent): Intent {
+        val search = intent.`package` != null && intent.hasExtra(SearchManager.QUERY)
+        return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (search) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0)
+    }
+
     private fun startFirst(ctx: Context, intents: List<Intent>): Boolean {
         for (intent in intents) {
             try {
-                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                ctx.startActivity(launching(intent))
                 return true
             } catch (_: ActivityNotFoundException) {
             } catch (_: SecurityException) {
