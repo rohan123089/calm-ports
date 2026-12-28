@@ -122,6 +122,7 @@ private val TileBorder = Color(0xFF2B2B2B)
 fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = object : DayActions {}) {
     val current by rememberUpdatedState(actions)
     Screen(
+        keyboard = false,
         // Messages and Apps are only a swipe away, so a screen reader gets them as actions.
         edges = Modifier.semantics {
             customActions = listOf(

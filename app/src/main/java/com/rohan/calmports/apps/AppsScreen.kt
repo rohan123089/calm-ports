@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -182,8 +185,8 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
     val grouped = remember(nonAppResults) {
         nonAppResults.groupBy { it.entry.kind }.toList().sortedBy { it.first.priority }
     }
-    val away = rememberSwipeAway { keyboard?.hide(); actions.back() }
-    Screen(Modifier.swipesAway(away)) {
+    val away = rememberSwipeAway(begin = { keyboard?.hide() }) { actions.back() }
+    Screen(whole = Modifier.swipesAway(away), keyboard = false) {
         // The Pixel search bar, in black and white: one pill. The keyboard has its own microphone.
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)
@@ -483,6 +486,8 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                 Rule()
                 Note("Long-press an app to pin, hide or archive it. Pull the short line under the pinned apps to see those. Swipe down to go Home.")
             }
+            // The list runs on under the keyboard; this lets its end be scrolled clear of it.
+            item(key = "keyboard") { Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime)) }
         }
     }
 }

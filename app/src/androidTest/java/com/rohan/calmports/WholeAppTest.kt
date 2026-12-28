@@ -286,6 +286,12 @@ class WholeAppTest {
             see("Memo")
             wait("the drawer to go after swiping down on $from") { !has(hasSetTextAction()) }
         }
+        // Back works the same with Home waiting behind.
+        compose.onRoot().performTouchInput { swipeUp() }
+        see(hasSetTextAction(), "the search box")
+        assertFalse("Home can be reached behind the drawer", has(hasText("Memo")))
+        back()
+        see("Memo")
         // A small pull springs back.
         compose.onRoot().performTouchInput { swipeUp() }
         see(hasSetTextAction(), "the search box")
