@@ -39,10 +39,10 @@ class WordsTest {
     }
 
     @Test fun capitalsAreThoseOfTheWordNotOfTheLine() {
-        val w = words("Review cardiology notes", "send Kiana the photos")
+        val w = words("Review cardiology notes", "send Kiana the photos", "Send Kiana the address")
         assertEquals("iew", w.rest("please rev").take(3))
         assertEquals("a", w.rest("with Kia").drop(1))
-        assertEquals("Kiana", w.rest("please send ").take(5))
+        assertEquals("Kiana the", w.rest("please send "))
     }
 
     @Test fun privateLinesAreNotLearned() {
