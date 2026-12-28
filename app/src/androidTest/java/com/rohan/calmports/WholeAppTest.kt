@@ -313,6 +313,9 @@ class WholeAppTest {
         see("Save")
         compose.onNode(hasContentDescription("First")).performTextInput("Approach to Edema")
         compose.onNode(hasContentDescription("Then")).performTextInput("Ten questions")
+        // The buttons ride up with the keyboard. One tap has to be enough once it has stopped moving.
+        val typed = System.currentTimeMillis()
+        wait("the keyboard to settle") { System.currentTimeMillis() - typed > 2_000 }
         tap("Save")
         val plans = ctx.getSharedPreferences("calm_plans", 0)
         wait("the plan to be saved") { plans.all.any { it.key.startsWith("day:") && "${it.value}".contains("Approach to Edema") } }
