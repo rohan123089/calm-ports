@@ -124,7 +124,7 @@ class Vault(private val app: Context) {
         if (saved != SaveResult.Saved) return Filed(saved, "")
         if (to.isEmpty()) return Filed(SaveResult.Saved, rel)
         val r = runCatching { send(rel) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
-        if (r == SaveResult.Saved) changeFile(rel, "sent on") { InboxCard.sent(it, to, to.lowercase(), line, CaptureFormat.localCreatedIso()) }
+        if (r == SaveResult.Saved) changeFile(rel, "sent on") { InboxCard.sent(it, to, line, CaptureFormat.localCreatedIso()) }
         return Filed(r, rel)
     }
 
@@ -135,7 +135,7 @@ class Vault(private val app: Context) {
         if (to.isEmpty()) return changeFile(card.rel, "back to inbox") { InboxCard.waiting(it) }
         val r = runCatching { send(card.rel) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
         if (r != SaveResult.Saved) { changeFile(card.rel, "back to inbox") { InboxCard.waiting(it) }; return r }
-        return changeFile(card.rel, "sent on") { InboxCard.sent(it, to, to.lowercase(), line, CaptureFormat.localCreatedIso()) }
+        return changeFile(card.rel, "sent on") { InboxCard.sent(it, to, line, CaptureFormat.localCreatedIso()) }
     }
 
     /** Removes what a card became. Something already changed or finished is left as it is, and the move does not happen. */

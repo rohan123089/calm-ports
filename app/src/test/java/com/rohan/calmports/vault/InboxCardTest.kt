@@ -17,7 +17,7 @@ class InboxCardTest {
         val c = InboxCard.parse(rel, memo)!!
         assertEquals("Needs a place", c.tag("2026-12-27", emptySet()))
         assertEquals("Buy milk: tomorrow\nand eggs", c.words)
-        val sent = InboxCard.sent(memo, "To-do", "to-do", line, at)
+        val sent = InboxCard.sent(memo, "To-do", line, at)
         val s = InboxCard.parse(rel, sent)!!
         assertEquals("To-do", s.to)
         assertEquals(line, s.line)
@@ -29,7 +29,7 @@ class InboxCardTest {
     }
 
     @Test fun theLastPlaceIsTheOneShown() {
-        val twice = InboxCard.sent(InboxCard.sent(memo, "To-do", "to-do", line, at), "Keep", "keep", "", at)
+        val twice = InboxCard.sent(InboxCard.sent(memo, "To-do", line, at), "Keep", "", at)
         val c = InboxCard.parse(rel, twice)!!
         assertEquals("Keep", c.to)
         assertEquals("", c.line)
