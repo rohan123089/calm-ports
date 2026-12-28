@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 enum class Keep(val label: String, val detail: String) {
     Home("Show on Home the next day", "One line at a time, with Done"),
     Todo("Add each line to To-do", "In Kula, like any other to-do"),
-    Note("Save as a note", "In your Kula Inbox"),
+    Note("Save as a note", "In Keep"),
 }
 
 /** A few named lines to fill in. An event in your calendar with the same name opens it from Home. */

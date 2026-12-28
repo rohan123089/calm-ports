@@ -36,6 +36,15 @@ class InboxCardTest {
         assertEquals(2, Regex("- \\{ to:").findAll(twice).count())
     }
 
+    @Test fun aLinkIsSortedInToReadAndNowhereElse() {
+        fun card(extra: String, body: String) = InboxCard.parse(rel, "---\nstatus: new\n$extra---\n\n$body\n")
+        assertEquals("To read", card("kind: link\nurl: \"https://instagram.com/reel/AbC\"\n", "https://instagram.com/reel/AbC")!!.to)
+        assertEquals("To read", card("labels: [recipe]\n", "dal https://example.com/dal")!!.to)
+        assertNull(card("labels: [let-go]\n", "https://example.com/dal"))
+        // Words with a link in them may still be something to do.
+        assertEquals("", card("", "ask Sam about https://example.com/dal")!!.to)
+    }
+
     @Test fun cardsSentByKulaOrSatchelReadTheSame() {
         fun by(to: String) = InboxCard.parse(rel, "---\nstatus: routed\nrouted:\n  - { to: $to, as: x, ts: \"$at\", by: human }\n---\n\nhello { to: Nowhere, as: y }\n")!!.to
         assertEquals("To-do", by("Todo/To-do.md"))

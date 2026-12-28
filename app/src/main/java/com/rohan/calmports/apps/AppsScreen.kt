@@ -380,7 +380,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                                         Modifier.fillMaxWidth().padding(horizontal = Space.Side),
                                         horizontalArrangement = Arrangement.spacedBy(24.dp),
                                     ) {
-                                        Action("Open Kula inbox", { actions.openResult(hit) }, color = Calm.Quiet)
+                                        Action("Open Inbox", { actions.openResult(hit) }, color = Calm.Quiet)
                                     }
                                     Rule()
                                 }

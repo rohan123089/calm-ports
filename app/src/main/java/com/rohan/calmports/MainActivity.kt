@@ -843,7 +843,9 @@ class MainActivity : ComponentActivity() {
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { vault.remember(uri); refresh++ } }
         LaunchedEffect(refresh, tick) {
             withContext(Dispatchers.IO) { runCatching { vault.inboxCards() }.getOrNull() }?.let { cards = it }
-            withContext(Dispatchers.IO) { runCatching { vault.keepCards() to vault.readList().count { !it.done } }.getOrNull() }?.let { (k, r) -> keep = k; reading = r }
+            withContext(Dispatchers.IO) { runCatching { vault.keepCards() }.getOrNull() }?.let { keep = it }
+            // The same things To read lists: links from anywhere, then files and titles.
+            withContext(Dispatchers.IO) { runCatching { vault.savedLinks().size + vault.readList().count { !it.done && it.url.isEmpty() } }.getOrNull() }?.let { reading = it }
         }
         fun run(done: String, back: (() -> SaveResult)?, work: () -> SaveResult) {
             scope.launch {
@@ -1123,7 +1125,9 @@ class MainActivity : ComponentActivity() {
             else vault.throughInbox(text, to, line) { rel -> sendOn(vault, to, line, text, rel) }
         }.getOrElse { Filed(SaveResult.IoError(it.message.orEmpty()), "") }
 
-        fun saveTo(place: Place, text: String, unsure: Boolean): SaveResult = fileMemo(place, text, unsure).result
+        /** Once the words are in the Inbox they are safe, so asking to save them again would only make a second card. */
+        fun saveTo(place: Place, text: String, unsure: Boolean): SaveResult =
+            fileMemo(place, text, unsure).let { if (it.rel.isNotEmpty()) SaveResult.Saved else it.result }
 
         fun openEvent(text: String): Boolean {
             val t = MemoParser.todo(text, TodoFormat.today())

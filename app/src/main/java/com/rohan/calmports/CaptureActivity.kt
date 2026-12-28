@@ -565,7 +565,7 @@ class CaptureActivity : ComponentActivity() {
                             CaptureMode.Read -> "Saves to To read"
                             else -> {
                                 val kind = if (text.isBlank()) "" else CaptureFormat.guessKind(text.trim())
-                                if (kind.isEmpty()) "Saves to Kula Inbox" else "Saves to Kula Inbox \u00B7 $kind"
+                                if (kind.isEmpty()) "Saves to your Inbox" else "Saves to your Inbox \u00B7 $kind"
                             }
                         }
                         Column(

@@ -3,6 +3,7 @@ package com.rohan.calmports.vault
 import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.kula.Frontmatter
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.read.Links
 
 /**
  * One card in the Inbox: what came in, and where it went. This is Kula's own `Inbox/` note with Kula's own trail,
@@ -42,11 +43,14 @@ data class InboxCard(
             val item = CaptureFormat.parseCaptureItem(text, rel)
             if (item.status == "archived") return null
             val (fm, body) = Frontmatter.split(text)
+            // Links are shown and sorted in To read, so one here already has its place. Finished there means finished here.
+            val mark = item.labels.firstOrNull { it in Links.marks }
+            if (mark == Links.LET_GO) return null
             val sent = item.status == "routed"
             val words = body.lines().filterNot { it.trim().startsWith("![[") }.joinToString("\n").trim()
             return InboxCard(
                 rel, item.title, words,
-                to = if (sent) named(TRAIL.findAll(text.removeSuffix(body)).lastOrNull()?.groupValues?.get(1)?.trim().orEmpty()) else "",
+                to = if (sent) named(TRAIL.findAll(text.removeSuffix(body)).lastOrNull()?.groupValues?.get(1)?.trim().orEmpty()) else if (item.url.isNotEmpty() || mark != null) READ else "",
                 line = if (sent) fm["filed_line"].orEmpty() else "",
                 created = item.created,
             )

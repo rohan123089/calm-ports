@@ -435,7 +435,7 @@ class Vault(private val app: Context) {
      * Every link still waiting: unread ones on To read, plus any card among the newest [cards] in Kula's Inbox with a link in it,
      * whether it was saved as a link or as words around one. Cards already sent somewhere are left out.
      */
-    fun savedLinks(cards: Int = 60): List<SavedLink> = Links.merge(
+    fun savedLinks(cards: Int = 120): List<SavedLink> = Links.merge(
         readList(),
         recentCaptures(cards).mapNotNull { (rel, item) ->
             val url = item.url.ifEmpty { ReadList.linkIn(item.body) }

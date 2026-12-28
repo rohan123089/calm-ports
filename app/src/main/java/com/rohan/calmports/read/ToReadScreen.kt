@@ -180,7 +180,7 @@ fun ToReadScreen(onClose: () -> Unit) {
                         l.name,
                         detail = listOf(
                             if (l.named) Links.plainName(l.url).removePrefix("Page on ") else "No title yet",
-                            if (l.entry == null) "Kula inbox" else "",
+                            if (l.entry == null) "From your Inbox" else "",
                             if (l.chosen == null && l.group != null) "Looks like this group" else "",
                             l.added,
                         ).filter { it.isNotEmpty() }.joinToString(" \u00B7 "),
