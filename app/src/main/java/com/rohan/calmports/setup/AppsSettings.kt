@@ -117,7 +117,7 @@ fun AppsSettingsContent(
 
 /** Where Calm ports gets things from, outside the phone's own apps. */
 @Composable
-fun ConnectionsContent(kulaConnected: Boolean, driveCount: Int, onBack: () -> Unit, onSetup: () -> Unit, onDisconnectKula: () -> Unit, onDrives: () -> Unit, onAiApps: () -> Unit) {
+fun ConnectionsContent(kulaConnected: Boolean, syncState: String, onSync: () -> Unit, driveCount: Int, onBack: () -> Unit, onSetup: () -> Unit, onDisconnectKula: () -> Unit, onDrives: () -> Unit, onAiApps: () -> Unit) {
     var kulaOpen by remember { mutableStateOf(false) }
     Screen {
         Header("Connections", onBack = onBack)
@@ -133,6 +133,7 @@ fun ConnectionsContent(kulaConnected: Boolean, driveCount: Int, onBack: () -> Un
                 ListRow("Disconnect", color = Calm.Quiet, onClick = { kulaOpen = false; onDisconnectKula() })
             }
         }
+        ListRow("Sync with laptop", detail = "Without Satchel", trailing = syncState, onClick = onSync)
         ListRow("Google Drives", detail = "Files that Search can find", trailing = if (driveCount == 0) "None" else "$driveCount", onClick = onDrives)
         ListRow("AI apps", detail = "Check what works with each one", trailing = "Test", onClick = onAiApps)
     }

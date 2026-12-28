@@ -136,7 +136,7 @@ interface KeepActions {
 
 /** Keep, the same notes and the same wall as Kula and Satchel, read from the folder on this phone. */
 @Composable
-fun KeepScreen(vault: Vault, onClose: () -> Unit) {
+fun KeepScreen(vault: Vault, arrived: Int, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var notes by remember { mutableStateOf<List<KeepNote>?>(null) }
@@ -146,7 +146,7 @@ fun KeepScreen(vault: Vault, onClose: () -> Unit) {
     /** Null is the wall. A new note has no file until something is written in it. */
     var editing by remember { mutableStateOf<Editing?>(null) }
 
-    LaunchedEffect(tick) { withContext(Dispatchers.IO) { runCatching { vault.keepNotes() }.getOrNull() }?.let { notes = it } }
+    LaunchedEffect(tick, arrived) { withContext(Dispatchers.IO) { runCatching { vault.keepNotes() }.getOrNull() }?.let { notes = it } }
 
     fun work(done: String, back: (() -> SaveResult)?, op: () -> SaveResult) {
         scope.launch {
@@ -242,7 +242,7 @@ fun KeepScreen(vault: Vault, onClose: () -> Unit) {
                     }
                     override fun openFile(rel: String) {
                         scope.launch {
-                            val uri = withContext(Dispatchers.IO) { vault.fileUri(rel) }
+                            val uri = withContext(Dispatchers.IO) { vault.noteFile(rel) }
                             val ok = uri != null && runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, context.contentResolver.getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                             }.isSuccess
@@ -574,7 +574,7 @@ private fun VaultPhoto(vault: Vault, rel: String, modifier: Modifier) {
 }
 
 private fun decode(context: Context, vault: Vault, rel: String): Bitmap? {
-    val uri = vault.fileUri(rel) ?: return null
+    val uri = vault.noteFile(rel) ?: return null
     return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
         val most = maxOf(info.size.width, info.size.height)
         if (most > 960) d.setTargetSize((info.size.width * 960L / most).toInt().coerceAtLeast(1), (info.size.height * 960L / most).toInt().coerceAtLeast(1))

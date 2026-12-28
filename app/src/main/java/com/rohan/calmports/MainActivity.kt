@@ -188,6 +188,8 @@ import com.rohan.calmports.vault.VaultStatus
 import com.rohan.calmports.memo.MemoInboxActions
 import com.rohan.calmports.memo.MemoInboxContent
 import com.rohan.calmports.memo.MemoInboxUi
+import com.rohan.calmports.sync.KulaSync
+import com.rohan.calmports.sync.SyncContent
 import com.rohan.calmports.vault.Filed
 import com.rohan.calmports.vault.InboxCard
 import kotlinx.coroutines.Dispatchers
@@ -200,7 +202,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, AppSettings, Connections, ToRead, MemoInbox, Keep, DriveAccounts, CalendarSettings, Days, Gestures, Templates }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, AppSettings, Connections, ToRead, MemoInbox, Keep, Sync, DriveAccounts, CalendarSettings, Days, Gestures, Templates }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -219,6 +221,8 @@ class MainActivity : ComponentActivity() {
 
     /** Bumped whenever something on the phone may have changed. */
     private var refresh by mutableIntStateOf(0)
+    /** Goes up when sync brought something in. */
+    private var arrived by mutableIntStateOf(0)
     /** Bumped when Home is pressed while we are already showing. */
     private var goHome by mutableIntStateOf(0)
     private val pages = mutableStateListOf<Page>()
@@ -272,6 +276,11 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                // While you are looking, the laptop's changes come in within the minute.
+                launch {
+                    KulaSync.onArrived = { runOnUiThread { arrived++; refresh++ } }
+                    try { while (true) { KulaSync.soon(this@MainActivity, 0); delay(60_000) } } finally { KulaSync.onArrived = null }
+                }
                 ModeEngine.applyGrayscale(this@MainActivity)
                 withContext(Dispatchers.IO) { MessageListener.syncOrRebind(this@MainActivity) }
                 attachSearchWidget()
@@ -530,6 +539,8 @@ class MainActivity : ComponentActivity() {
             }
             Page.Connections -> com.rohan.calmports.setup.ConnectionsContent(
                 kulaConnected = remember(refresh) { vault.hasVault() },
+                syncState = remember(refresh) { KulaSync.status(this).let { if (!it.paired) "Off" else if (it.error.isNotEmpty()) "Check" else "On" } },
+                onSync = { push(Page.Sync) },
                 driveCount = remember(refresh) { com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size },
                 onBack = ::pop,
                 onSetup = { push(Page.Setup) },
@@ -708,7 +719,29 @@ class MainActivity : ComponentActivity() {
             Page.Days -> DaysPage(apps, ::pop)
             Page.Templates -> TemplatesPage(::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
-            Page.Keep -> KeepScreen(vault, onClose = ::pop)
+            Page.Keep -> KeepScreen(vault, arrived, onClose = ::pop)
+            Page.Sync -> {
+                val scope = rememberCoroutineScope()
+                var busy by remember { mutableStateOf(false) }
+                var notice by remember { mutableStateOf("") }
+                var times by remember { mutableIntStateOf(0) }
+                fun work(op: () -> String) {
+                    if (busy) return
+                    busy = true
+                    scope.launch {
+                        notice = withContext(Dispatchers.IO) { runCatching(op).getOrElse { it.message.orEmpty() } }
+                        busy = false
+                        times++
+                        refresh++
+                    }
+                }
+                SyncContent(
+                    remember(refresh, times) { KulaSync.status(this) }, System.currentTimeMillis(), remember(refresh) { vault.hasVault() }, busy, notice, onBack = ::pop,
+                    onPair = { code -> work { KulaSync.pair(this, code).ifEmpty { KulaSync.runOnce(this); "Connected." } } },
+                    onSync = { work { KulaSync.runOnce(this); "" } },
+                    onUnpair = { work { KulaSync.unpair(this); "Disconnected." } },
+                )
+            }
             Page.MemoInbox -> MemoInboxPage(vault, data, pager, ::push, ::pop)
             Page.HomeApps -> HomeAppsContent(
                 apps = favorites.mapNotNull { pkg -> byPackage[pkg] ?: archived.firstOrNull { it.packageName == pkg } },
@@ -1952,6 +1985,7 @@ class MainActivity : ComponentActivity() {
                 "page:to-read" to { push(Page.ToRead) },
                 "page:kula-inbox" to { push(Page.MemoInbox) },
                 "page:keep" to { push(Page.Keep) },
+                "page:sync" to { push(Page.Sync) },
                 "page:modes" to { push(Page.Modes) },
                 "page:settings" to { push(Page.Settings) },
                 "page:setup" to { push(Page.Setup) },
@@ -1974,6 +2008,7 @@ class MainActivity : ComponentActivity() {
                 SearchEntry("page:to-read", SearchKind.Shortcut, "To read", "Saved links, notes, and files"),
                 SearchEntry("page:kula-inbox", SearchKind.Shortcut, "Inbox", "Everything Memo took in, and where it went"),
                 SearchEntry("page:keep", SearchKind.Shortcut, "Keep", "Your notes and lists"),
+                SearchEntry("page:sync", SearchKind.Shortcut, "Sync with laptop", "Inbox, To-do, Keep, To read"),
                 SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Study, Wind-down, blocked apps, pauses, gray screen"),
                 SearchEntry("page:settings", SearchKind.Shortcut, "Settings", "Setup, search, calm apps"),
                 SearchEntry("page:setup", SearchKind.Shortcut, "Setup", "Permissions and home screen"),

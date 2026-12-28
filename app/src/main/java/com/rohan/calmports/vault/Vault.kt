@@ -20,6 +20,8 @@ import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.read.ReadList
 import com.rohan.calmports.read.Reading
 import com.rohan.calmports.read.SavedLink
+import com.rohan.calmports.sync.KulaSync
+import com.rohan.calmports.sync.engine.CardSync
 import java.time.OffsetDateTime
 
 /**
@@ -168,7 +170,7 @@ class Vault(private val app: Context) {
     }
 
     /** A photo or file a note points to. Some notes hold only its name, for a file beside the note. */
-    fun fileUri(rel: String): Uri? = uriFor(rel) ?: uriFor("Keep/$rel") ?: uriFor("Inbox/$rel")
+    fun noteFile(rel: String): Uri? = uriFor(rel) ?: uriFor("Keep/$rel") ?: uriFor("Inbox/$rel")
 
     /**
      * How a memo gets anywhere: it is written to the Inbox first, then [send] puts it in its place and the card records that.
@@ -624,7 +626,7 @@ class Vault(private val app: Context) {
         val created = DocumentsContract.createDocument(app.contentResolver, parent, "text/markdown", parts.last()) ?: return@runCatching false
         app.contentResolver.openOutputStream(created, "w")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "create", reason = reason, before = null, after = text, created = true, tool = TOOL, device = deviceTag))
-        tellSatchel(rel)
+        tellSync(rel)
         true
     }.getOrDefault(false)
 
@@ -632,13 +634,14 @@ class Vault(private val app: Context) {
         val uri = uriFor(rel) ?: return@runCatching false
         app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "edit", reason = reason, before = before, after = text, tool = TOOL, device = deviceTag))
-        tellSatchel(rel)
+        tellSync(rel)
         true
     }.getOrDefault(false)
 
-    /** Satchel does the live syncing: tell it a card changed so the laptop and the online copy get it now. Nothing happens if Satchel isn't installed. */
-    private fun tellSatchel(rel: String) {
+    /** A card changed: send it to the laptop now. Satchel is told too, for its own list; nothing happens if it isn't installed. */
+    private fun tellSync(rel: String) {
         if (rel.substringBefore('/') !in SYNCED) return
+        KulaSync.soon(app)
         runCatching { app.sendBroadcast(Intent("com.rohanw.kulasatchel.CARDS_CHANGED").setPackage("com.rohanw.kulasatchel")) }
     }
 
@@ -674,6 +677,72 @@ class Vault(private val app: Context) {
         }
         writeBytesCreate(rel, chunk.toByteArray(Charsets.UTF_8))
     }
+
+    // ---- For sync: whole files, no History entry (the other device already wrote one). A folder that can't be listed is an
+    // error, never "empty": empty would be read as every note having been deleted.
+
+    fun folderId(): String? = treeUri?.toString()
+
+    fun syncScan(roots: List<String>): List<CardSync.Found> {
+        val tree = checkNotNull(treeUri) { "Choose your Kula folder again in Setup." }
+        val out = mutableListOf<CardSync.Found>()
+        found.clear()
+        fun list(dir: Uri): List<Array<String>> {
+            val c = checkNotNull(
+                app.contentResolver.query(
+                    DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir)),
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE,
+                    ),
+                    null, null, null,
+                ),
+            ) { "The Kula folder couldn't be read just now." }
+            return c.use { buildList { while (it.moveToNext()) add(Array(5) { i -> it.getString(i).orEmpty() }) } }
+        }
+        fun walk(dir: Uri, rel: String) {
+            for ((id, name, mime, modified, size) in list(dir)) {
+                if (name.isEmpty() || name.startsWith(".") || name.startsWith("~")) continue
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) walk(DocumentsContract.buildDocumentUriUsingTree(tree, id), "$rel/$name")
+                else {
+                    found["$rel/$name"] = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                    out += CardSync.Found("$rel/$name", modified.toLongOrNull() ?: 0, size.toLongOrNull() ?: 0)
+                }
+            }
+        }
+        for ((id, name, mime) in list(root(tree))) {
+            if (name in roots && mime == DocumentsContract.Document.MIME_TYPE_DIR) walk(DocumentsContract.buildDocumentUriUsingTree(tree, id), name)
+        }
+        return out
+    }
+
+    /** Where the last scan saw each file, so a first sync of many notes doesn't search the folder again for every one. */
+    private val found = HashMap<String, Uri>()
+
+    fun syncRead(rel: String): ByteArray? {
+        fun bytes(uri: Uri) = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        found[rel]?.let { at -> runCatching { bytes(at) }.getOrNull()?.let { return it } }
+        return uriFor(rel)?.let(::bytes)
+    }
+
+    fun syncWrite(rel: String, bytes: ByteArray): CardSync.Found? = synchronized(writeLock) {
+        val existing = uriFor(rel)
+        val uri = existing ?: run {
+            val tree = treeUri ?: return null
+            val parent = ensureDir(tree, rel.substringBeforeLast('/')) ?: return null
+            val name = rel.substringAfterLast('/')
+            val made = DocumentsContract.createDocument(app.contentResolver, parent, "application/octet-stream", name) ?: return null
+            // Android adds "(1)" when the name is taken after all. That would be a second copy of the note, so undo it.
+            if (childNamed(tree, parent, name) != made) { runCatching { DocumentsContract.deleteDocument(app.contentResolver, made) }; return null }
+            made
+        }
+        app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: return null
+        app.contentResolver.query(
+            uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE), null, null, null,
+        )?.use { c -> if (c.moveToFirst()) CardSync.Found(rel, c.getLong(0), c.getLong(1)) else null }
+    }
+
+    fun syncDelete(rel: String): Boolean = synchronized(writeLock) { uriFor(rel)?.let { DocumentsContract.deleteDocument(app.contentResolver, it) } ?: false }
 
     private fun uriFor(rel: String): Uri? = treeUri?.let { findChild(it, rel) }
 

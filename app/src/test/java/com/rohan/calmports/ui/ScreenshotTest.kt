@@ -310,6 +310,12 @@ class ScreenshotTest {
 
     private fun keep(name: String, color: String, body: String, extra: String = "") = com.rohan.calmports.keep.KeepNote("Keep/$name.md",
         "---\ntype: keep-card\nkind: note\ncolor: $color\npinned: ${name == "a"}\narchived: false\nlabels: [clinic]\n$extra---\n$body\n")
+    private fun sync(name: String, paired: Boolean) = shoot(name) {
+        val at = 1_800_000_000_000L
+        com.rohan.calmports.sync.SyncContent(com.rohan.calmports.sync.KulaSync.Status(paired, at - 180_000, ""), at, folder = true, busy = false, notice = "", onBack = {}, onPair = {}, onSync = {}, onUnpair = {})
+    }
+    @Test fun syncConnect() = sync("sync-connect", false)
+    @Test fun syncOn() = sync("sync-on", true)
     @Test fun keepWall() = shoot("keep-wall") {
         com.rohan.calmports.keep.KeepWall(
             listOf(

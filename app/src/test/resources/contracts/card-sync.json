@@ -1,0 +1,11 @@
+{
+ "recovery": "KULA-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DQ-OBYH-A4DU-XMA",
+ "slot": 3,
+ "ledgerId": "a6109244a1ccea8322508dc93cba1dd4",
+ "fileId": "4a509b817539773dcea6cdcb1642bebf",
+ "fileKeyHex": "18b2af046fc723c32cb0d718ef568c9ec1ac65d70d9eecd7322c73d2ae837b9e",
+ "text": "---\ntype: keep-card\n---\nhello é\n",
+ "sha": "3621836c33d54c375da1fad7ae580180aba63567a5f4b5b12c3b2c3d8a179d28",
+ "ledgerBlobB64": "H2Q0JD1M7kcTCpAdK+xStNVTY5kXafPI7FDOqOP98CndmBb7bzJ3m19zLiU/P+Wa8YDHccgiZh46n/423YM+PU12ze8j7vZVtUgXurRx3Wvj2och0ENxdHY77wr7+osfHwbprGk/rKKr12JxH6ZHMroo8brnOUNC6Z7ydUAGFPL0ZDTNVunbmdXM+y3cdmQZn7a2llhsO9i9c/eiWwHdc2N45PlbN+JDVrwr7zWXpwJstYjYH2WdxaKrA8tmx3cFi/GDU3JzJOqxP/sVsfaCQs8lkc03xAPvDnJsuVOHJp6yqtIdG+tuLYKLuzDF+pnuf3rFJyjFqiVw0g==",
+ "fileBlobB64": "NcV8enJAjuIr6DZi59ixYXbvD7a8fsVR2AkqHSxPTAqgCuzVnVqNdkBqe/W1BtoHDMQtKtHIPsKjPcTstQ=="
+}
