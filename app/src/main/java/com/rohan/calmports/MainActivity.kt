@@ -987,7 +987,7 @@ class MainActivity : ComponentActivity() {
         val sources = remember(cards) { InboxCard.todoSources(cards.orEmpty()) }
         val inPlan = remember(refresh, tick) {
             listOf(LocalDate.now().plusDays(1) to "tomorrow", LocalDate.now() to "today").flatMap { (day, name) ->
-                PlanStore.plan(this, day)?.steps.orEmpty().filter { it.raw.isNotEmpty() }.map { it.raw to "${it.label}, $name" }
+                PlanStore.plan(this, day)?.steps.orEmpty().filter { it.raw.isNotEmpty() }.map { it.raw to "${it.label} in $name's plan" }
             }.toMap()
         }
         reader?.let { l ->
