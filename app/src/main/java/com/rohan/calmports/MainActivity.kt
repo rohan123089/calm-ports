@@ -256,6 +256,7 @@ class MainActivity : ComponentActivity() {
         LearnedWords.start(this)
         if (DayKeeper.on(this)) DaySaver.schedule(this)
         KulaSync.start(this)
+        com.rohan.calmports.read.LinkJob.start(this)
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
@@ -910,8 +911,17 @@ class MainActivity : ComponentActivity() {
         var notice by remember { mutableStateOf("") }
         var undo by remember { mutableStateOf<(() -> SaveResult)?>(null) }
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { vault.remember(uri); refresh++ } }
+        val titles = remember { com.rohan.calmports.read.LinkTitles(applicationContext, vault) }
+        var silent by remember { mutableStateOf(emptySet<String>()) }
+        var reader by remember { mutableStateOf<com.rohan.calmports.read.SavedLink?>(null) }
+        // Links are read while this is open too, and each one shows as soon as it is known.
+        LaunchedEffect(Unit) {
+            withContext(Dispatchers.IO) { runCatching { titles.fill(vault.savedLinks(), TodoFormat.today()) { tick++ } } }
+            tick++
+        }
         LaunchedEffect(refresh, tick) {
-            withContext(Dispatchers.IO) { runCatching { vault.inboxCards() }.getOrNull() }?.let { cards = it }
+            withContext(Dispatchers.IO) { runCatching { vault.inboxCards().let { l -> l to l.filter { !it.named && titles.gaveUp(it.url) }.mapTo(HashSet()) { it.rel } } }.getOrNull() }
+                ?.let { (l, s) -> cards = l; silent = s }
             withContext(Dispatchers.IO) { runCatching { vault.keepNotes().count { !it.card.archived && !it.card.trashed } }.getOrNull() }?.let { keep = it }
             // The same things To read lists: links from anywhere, then files and titles.
             withContext(Dispatchers.IO) { runCatching { vault.savedLinks().size + vault.readList().count { !it.done && it.url.isEmpty() } }.getOrNull() }?.let { reading = it }
@@ -925,6 +935,9 @@ class MainActivity : ComponentActivity() {
                 refresh++
             }
         }
+        /** Gone from the screen at once; the files follow, and whatever could not be deleted comes back. */
+        fun show(rels: Set<String>, to: String) { cards = cards?.map { if (it.rel in rels) it.copy(to = to, line = "") else it } }
+        fun hide(rels: Set<String>) { cards = cards?.filter { it.rel !in rels } }
         fun moveTo(card: InboxCard, to: String): SaveResult {
             val place = Place.notAgents.firstOrNull { it.label == to }
             val line = if (place == null) "" else placeOf(place, card.words).second
@@ -933,15 +946,23 @@ class MainActivity : ComponentActivity() {
         /** The card as it is written now, for taking a move back. */
         fun now(rel: String) = vault.readText(rel)?.let { InboxCard.parse(rel, it) }
         val open = data?.todos.orEmpty() + data?.undated.orEmpty()
+        reader?.let { l ->
+            com.rohan.calmports.read.ReaderScreen(
+                vault, titles, l, onClose = { reader = null },
+                onDone = { reader = null; run("Finished", null) { if (vault.markLink(l, com.rohan.calmports.read.Links.LET_GO)) SaveResult.Saved else SaveResult.Conflict } },
+            )
+            return
+        }
         MemoInboxContent(
             MemoInboxUi(
                 TodoFormat.today(), cards, open, keep, todosKnown = data?.vaultConnected == true,
                 events = data?.agenda.orEmpty().flatMap { it.items }.count { it.kind == com.rohan.calmports.home.Kind.Event },
-                reading = reading, connected = data?.vaultConnected ?: true, notice = notice, canUndo = undo != null,
+                reading = reading, connected = data?.vaultConnected ?: true, notice = notice, canUndo = undo != null, silent = silent,
             ),
             object : MemoInboxActions {
                 override fun back() = pop()
-                override fun move(card: InboxCard, to: String) {
+                override fun move(cards: List<InboxCard>, to: String) {
+                    val card = cards.singleOrNull() ?: return moveAll(cards, to)
                     if (to == InboxCard.CALENDAR) {
                         val t = MemoParser.todo(card.words, TodoFormat.today())
                         val start = runCatching {
@@ -949,10 +970,56 @@ class MainActivity : ComponentActivity() {
                         }.getOrDefault(0)
                         if (!CalendarApp.newEvent(this@MainActivity, t.title, startMs = start)) { notice = "No calendar app could open a new event."; return }
                     }
+                    // Shown in its new place straight away, so the next one can come up.
+                    show(setOf(card.rel), to)
                     run("Moved to $to", { now(card.rel)?.let { moveTo(it, card.to) } ?: SaveResult.Conflict }) { moveTo(card, to) }
                 }
-                override fun letGo(card: InboxCard) =
-                    run("Let go", { vault.changeFile(card.rel, "undo let go", InboxCard::waiting) }) { vault.changeFile(card.rel, "let go", InboxCard::letGo) }
+                private fun moveAll(cards: List<InboxCard>, to: String) {
+                    show(cards.mapTo(HashSet()) { it.rel }, to)
+                    scope.launch {
+                        val went = withContext(Dispatchers.IO) { cards.filter { c -> runCatching { moveTo(c, to) }.getOrNull() == SaveResult.Saved } }
+                        notice = if (went.size == cards.size) "Moved ${went.size} to $to" else "Moved ${went.size}. ${cards.size - went.size} couldn't be moved."
+                        undo = if (went.isEmpty()) null else ({
+                            went.map { c -> now(c.rel)?.let { moveTo(it, c.to) } ?: SaveResult.Conflict }.firstOrNull { it != SaveResult.Saved } ?: SaveResult.Saved
+                        })
+                        tick++
+                        refresh++
+                    }
+                }
+                override fun delete(cards: List<InboxCard>) {
+                    val rels = cards.mapTo(HashSet()) { it.rel }
+                    hide(rels)
+                    scope.launch {
+                        val all = withContext(Dispatchers.IO) { cards.map { c -> c to runCatching { vault.deleteCard(c) }.getOrElse { com.rohan.calmports.vault.Deleted(SaveResult.IoError(it.message.orEmpty())) } } }
+                        val gone = all.filter { it.second.result == SaveResult.Saved }
+                        val one = gone.singleOrNull()?.takeIf { all.size == 1 }
+                        notice = when {
+                            gone.size < all.size -> if (all.size == 1) "Couldn't delete that." else "Deleted ${gone.size}. ${all.size - gone.size} couldn't be deleted."
+                            one == null -> "Deleted ${gone.size}"
+                            one.second.taken -> "Deleted, and taken out of ${one.first.to}"
+                            one.first.to == InboxCard.CALENDAR -> "Deleted here. The event is still in your calendar."
+                            else -> "Deleted"
+                        }
+                        undo = if (gone.isEmpty()) null else ({ gone.map { it.second.back() }.firstOrNull { it != SaveResult.Saved } ?: SaveResult.Saved })
+                        tick++
+                        refresh++
+                    }
+                }
+                override fun open(card: InboxCard) {
+                    lifecycleScope.launch {
+                        val file = if (card.url.isEmpty()) withContext(Dispatchers.IO) { runCatching { vault.noteFile(card.file) }.getOrNull() } else null
+                        val intent = if (file == null) Intent(Intent.ACTION_VIEW, Uri.parse(card.url))
+                        else Intent(Intent.ACTION_VIEW).setDataAndType(file, contentResolver.getType(file)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        if (card.url.isEmpty() && file == null || runCatching { startActivity(intent) }.isFailure) { undo = null; notice = "No app can open this." }
+                    }
+                }
+                override fun read(card: InboxCard) {
+                    scope.launch {
+                        reader = withContext(Dispatchers.IO) { runCatching { vault.savedLinks().firstOrNull { card.rel in it.cards } }.getOrNull() }
+                            ?: com.rohan.calmports.read.SavedLink(card.url, card.title, card.title, cards = listOf(card.rel))
+                    }
+                }
+                override fun seen() { notice = ""; undo = null }
                 override fun tick(todo: AgendaItem) =
                     run("Done", { vault.reopenTodo(todo.sourceRel, TodoFormat.tickedText(todo.rawTaskText), todo.rawTaskText) }) { vault.tickNow(todo.sourceRel, todo.rawTaskText) }
                 override fun keep() = push(Page.Keep)

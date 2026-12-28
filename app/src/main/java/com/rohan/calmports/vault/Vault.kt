@@ -14,6 +14,7 @@ import com.rohan.calmports.kula.RankFormat
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.read.Article
+import com.rohan.calmports.read.LinkJob
 import com.rohan.calmports.read.Links
 import com.rohan.calmports.plan.Templates
 import com.rohan.calmports.read.ReadEntry
@@ -401,6 +402,7 @@ class Vault(private val app: Context) {
             val rel = VaultLogic.uniqueRelPath(baseRel) { uriFor(it) != null }
             if (createNew(rel, note, "quick capture")) {
                 onSaved(rel)
+                if (Links.shared(body).isNotEmpty()) LinkJob.soon(app)
                 SaveResult.Saved
             } else {
                 SaveResult.IoError("Could not create capture")
@@ -448,6 +450,7 @@ class Vault(private val app: Context) {
         val lines = ReadList.linesFor(text, subject, TodoFormat.today())
         if (lines.isEmpty()) return SaveResult.IoError("Nothing to save")
         return if (changeReadList("add to read") { note -> lines.fold(note) { n, line -> ReadList.add(n, line) } }) {
+            if (ReadList.linkIn(text).isNotEmpty()) LinkJob.soon(app)
             SaveResult.Saved
         } else {
             SaveResult.IoError("Could not update To read")
@@ -496,15 +499,18 @@ class Vault(private val app: Context) {
     fun savedLinks(cards: Int = 120): List<SavedLink> = Links.merge(
         readList(),
         recentCaptures(cards).mapNotNull { (rel, item) ->
-            val url = item.url.ifEmpty { ReadList.linkIn(item.body) }
+            val shared = item.url.ifEmpty { Links.shared(item.body) }
+            val url = shared.ifEmpty { ReadList.linkIn(item.body) }
             if (url.isEmpty() || item.status != "new") return@mapNotNull null
             val text = item.body.replace(item.url, " ").replace(url, " ").replace(Regex("\\s+"), " ").trim()
-            val title = if (Links.isBare(item.title, url)) "" else item.title.replace(url, "").trim().trimEnd(':', '-').trim()
+            val bare = item.title.replace(Regex("https?://\\S+"), " ").trim().trimEnd(':', '-').trim()
+            val title = if (bare.isEmpty() || Links.isBare(item.title, url)) "" else if (shared.isEmpty()) bare else Links.face(bare).title
             SavedLink(
                 url, title,
                 words = listOf(title, text.take(600), item.why, item.description).filter { it.isNotBlank() }.joinToString(" "),
                 mark = item.labels.firstOrNull { it in Links.marks }.orEmpty(),
                 added = item.created.take(10), cards = listOf(rel),
+                about = item.description, shared = shared.isNotEmpty(),
                 notes = if (Regex("(?m)^## ").containsMatchIn(item.body)) item.body.replace(url, "").trim() else "",
             )
         },
@@ -554,6 +560,57 @@ class Vault(private val app: Context) {
             }.getOrDefault(false)
         }
         list && cards.all { it }
+    }
+
+    /** Writes down what a link turned out to be, everywhere it is saved. */
+    fun describeLink(link: SavedLink, url: String, title: String?, who: String, about: String): Boolean = synchronized(writeLock) {
+        val list = link.entry == null || title == null ||
+            changeReadList("name link") { it?.let { note -> ReadList.mark(note, link.url, link.mark.ifEmpty { null }, title) } }
+        val cards = !link.shared || link.cards.map { rel ->
+            changeFile(rel, "name link") { VaultLogic.describeCard(it, url, title, who, about) } == SaveResult.Saved
+        }.all { it }
+        list && cards
+    }
+
+    /**
+     * Deletes a card and what it became, as long as that is still as it was sent: something finished or edited since is left.
+     * The card's note is only put away in the vault, so it can be brought back with [Deleted.back].
+     */
+    fun deleteCard(card: InboxCard): Deleted = synchronized(writeLock) {
+        val before = readText(card.rel) ?: return Deleted(SaveResult.Conflict)
+        val listed = if (card.url.isEmpty()) emptyList() else readList().filter { !it.done && it.url.isNotEmpty() && Links.key(it.url) == Links.key(card.url) }
+        val mine = card.to == InboxCard.TODO || card.to == InboxCard.KEEP || card.to == InboxCard.READ && card.line.isNotEmpty()
+        val out = if (mine) takeBack(card) else SaveResult.Conflict
+        if (out != SaveResult.Saved && out != SaveResult.Conflict) return Deleted(out)
+        val taken = out == SaveResult.Saved
+        val put = changeFile(card.rel, "delete", InboxCard::letGo)
+        if (put != SaveResult.Saved) { if (taken) putBack(card); return Deleted(put) }
+        val gone = listed.filter { it.raw != card.line && removeFromRead(it) }
+        Deleted(SaveResult.Saved, taken) {
+            val r = changeFile(card.rel, "undo delete") { before }
+            gone.forEach { e -> changeReadList("undo delete") { ReadList.add(it, e.raw) } }
+            if (r == SaveResult.Saved && taken) putBack(card) else r
+        }
+    }
+
+    private fun putBack(card: InboxCard): SaveResult = when (card.to) {
+        InboxCard.TODO -> addTodoLineResult(card.line)
+        InboxCard.KEEP -> changeFile("Keep/" + card.rel.substringAfterLast('/'), "undo delete") { KeepFormat.withArchived(it, false) }
+        else -> if (changeReadList("undo delete") { ReadList.add(it, card.line) }) SaveResult.Saved else SaveResult.IoError("Could not update To read")
+    }
+
+    /** Deletes a link everywhere it is saved: its line on the list, and every Inbox card holding it. */
+    fun deleteLink(link: SavedLink): Deleted = synchronized(writeLock) {
+        val before = link.cards.associateWith { readText(it) }
+        val gone = before.filter { (rel, text) -> text != null && changeFile(rel, "delete", InboxCard::letGo) == SaveResult.Saved }
+        val listed = link.entry != null && removeFromRead(link.entry)
+        val back = {
+            gone.forEach { (rel, text) -> changeFile(rel, "undo delete") { text!! } }
+            if (!listed || changeReadList("undo delete") { ReadList.add(it, link.entry!!.raw) }) SaveResult.Saved else SaveResult.IoError("Could not update To read")
+        }
+        if (gone.size == link.cards.size && (listed || link.entry == null)) return Deleted(SaveResult.Saved, listed, back)
+        back()
+        Deleted(SaveResult.Conflict)
     }
 
     /** Takes the line off the list. A dropped file stays in the vault. */
@@ -808,6 +865,9 @@ data class VaultOcrDoc(
     val body: String,
     val sourceRel: String = "",
 )
+
+/** What came of deleting something. [taken]: it was removed from the place it had gone to as well. */
+class Deleted(val result: SaveResult, val taken: Boolean = false, val back: () -> SaveResult = { SaveResult.Conflict })
 
 /** What happened to a memo, and the Inbox card that holds it. */
 data class Filed(val result: SaveResult, val rel: String)

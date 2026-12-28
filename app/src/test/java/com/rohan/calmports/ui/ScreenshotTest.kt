@@ -334,10 +334,12 @@ class ScreenshotTest {
             com.rohan.calmports.memo.MemoInboxUi(
                 "2026-12-21",
                 listOf(
-                    card("something about the green one", ""), card("Buy milk", "To-do", "- [ ] Buy milk 📅 2026-12-22"), card("Lab code is on the door", "Keep"),
+                    com.rohan.calmports.vault.InboxCard("Inbox/v.md", "Ask about the green one", "", about = "The one by the lab door, before Thursday"), card("Renal notes.pdf", ""),
+                    com.rohan.calmports.vault.InboxCard("Inbox/r.md", "Internet treasures, and all of my resources", "", "To read", created = "2026-12-21T10:00:00", url = "https://www.instagram.com/reel/a/", from = "london jackson, instagram.com", group = com.rohan.calmports.read.LinkGroup.Idea),
+                    card("Buy milk", "To-do", "- [ ] Buy milk 📅 2026-12-22"), card("Lab code is on the door", "Keep"),
                     card("Plan the quiz page", "Claude", day = "2026-12-20"),
                 ),
-                todos = listOf(AgendaItem("2026-12-22", "", "Buy milk", Kind.Todo, sourceRel = "Todo/To-do.md", rawTaskText = "Buy milk 📅 2026-12-22")), events = 5, reading = 12,
+                todos = listOf(AgendaItem("2026-12-22", "", "Buy milk", Kind.Todo, sourceRel = "Todo/To-do.md", rawTaskText = "Buy milk 📅 2026-12-22")), events = 5, reading = 12, notice = "Deleted", canUndo = true,
             ),
             object : com.rohan.calmports.memo.MemoInboxActions {},
         )

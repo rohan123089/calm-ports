@@ -8,14 +8,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -32,6 +31,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.rohan.calmports.ui.Calm
+import com.rohan.calmports.ui.CardActions
+import com.rohan.calmports.ui.RaisedCard
 import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.Rule
@@ -46,7 +47,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Things kept for later: links, lines of text and files, saved in the Kula vault. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToReadScreen(onClose: () -> Unit) {
     val context = LocalContext.current
@@ -64,6 +64,7 @@ fun ToReadScreen(onClose: () -> Unit) {
     var moving by remember { mutableStateOf<String?>(null) }
     var reader by remember { mutableStateOf<SavedLink?>(null) }
     var sorting by remember { mutableStateOf(false) }
+    var undo by remember { mutableStateOf<(() -> com.rohan.calmports.vault.SaveResult)?>(null) }
     val titles = remember { LinkTitles(context.applicationContext, vault) }
 
     if (sorting) {
@@ -106,7 +107,20 @@ fun ToReadScreen(onClose: () -> Unit) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching(work).getOrDefault(false) }
             notice = if (ok) "" else failure
+            undo = null
             if (ok) onDone()
+            tick++
+        }
+    }
+
+    fun delete(l: SavedLink) {
+        links = links.filter { it.url != l.url }
+        expanded = null
+        scope.launch {
+            val d = withContext(Dispatchers.IO) { runCatching { vault.deleteLink(l) }.getOrNull() }
+            val ok = d?.result == com.rohan.calmports.vault.SaveResult.Saved
+            notice = if (ok) "Deleted ${l.name}" else "Couldn't delete that."
+            undo = if (ok) d?.back else null
             tick++
         }
     }
@@ -144,13 +158,16 @@ fun ToReadScreen(onClose: () -> Unit) {
             Action("Add", { add() }, color = if (text.isBlank()) Calm.Quiet else Calm.Text)
         }
         Rule()
-        if (notice.isNotEmpty()) Note(notice)
+        if (notice.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(end = Space.Side), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Note(notice, Modifier.weight(1f))
+            undo?.let { back -> Action("Undo", { change("Could not undo.") { back() == com.rohan.calmports.vault.SaveResult.Saved } }) }
+        }
         LazyColumn(Modifier.fillMaxSize()) {
             if (entries != null && unread.isEmpty() && links.isEmpty()) item {
                 Note("Nothing to read. Share a link, a PDF or a picture from any app and pick \u201CTo read\u201D.")
             }
-            fun rows(list: List<ReadEntry>) = items(list) { e ->
-                Column(Modifier.fillMaxWidth()) {
+            fun rows(list: List<ReadEntry>) = itemsIndexed(list, key = { i, e -> "row:${e.done}:$i:${e.raw}" }) { _, e ->
+                OpenCard(expanded == e.raw) {
                     val kind = when {
                         e.file.isNotEmpty() -> "File"
                         e.url.isNotEmpty() -> Uri.parse(e.url).host?.removePrefix("www.") ?: "Link"
@@ -162,46 +179,37 @@ fun ToReadScreen(onClose: () -> Unit) {
                         color = if (e.done) Calm.Quiet else Calm.Text,
                         onClick = { expanded = if (expanded == e.raw) null else e.raw },
                     )
-                    if (expanded == e.raw) Row(
-                        Modifier.fillMaxWidth().padding(horizontal = Space.Side),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    ) {
-                        if (e.url.isNotEmpty() || e.file.isNotEmpty()) Action("Open", { scope.launch { notice = open(context, vault, e) } })
-                        Action(if (e.done) "Unread" else "Done", { change("Could not save.") { vault.setRead(e, !e.done) } })
-                        Action("Remove", { change("Could not save.") { vault.removeFromRead(e) } })
-                    }
-                    Rule()
+                    if (expanded == e.raw) CardActions(listOfNotNull(
+                        ("Open" to { scope.launch { notice = open(context, vault, e) }; Unit }).takeIf { e.url.isNotEmpty() || e.file.isNotEmpty() },
+                        (if (e.done) "Unread" else "Done") to { change("Could not save.", { expanded = null }) { vault.setRead(e, !e.done) } },
+                        "Delete" to { change("Could not save.", { expanded = null }) { vault.removeFromRead(e) } },
+                    ))
                 }
             }
             fun linkRows(list: List<SavedLink>) = items(list, key = { "link:" + Links.key(it.url) }) { l ->
-                Column(Modifier.fillMaxWidth()) {
+                com.rohan.calmports.ui.SwipeToDelete({ delete(l) }, Modifier.animateItem()) { OpenCard(expanded == Links.key(l.url)) {
                     val id = Links.key(l.url)
                     ListRow(
                         l.name,
                         detail = listOf(
-                            if (l.named) Links.plainName(l.url).removePrefix("Page on ") else "No title yet",
+                            if (l.named) Links.plainName(l.url).removePrefix("Page on ") else if (titles.gaveUp(l.url)) "It wouldn't say what this is" else "Not read yet",
                             if (l.entry == null) "From your Inbox" else "",
                             if (l.chosen == null && l.group != null) "Looks like this group" else "",
                             l.added,
                         ).filter { it.isNotEmpty() }.joinToString(" \u00B7 "),
                         onClick = { expanded = if (expanded == id) null else id; moving = null },
                     )
-                    if (expanded == id) FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        if (Links.page(l.url) || l.notes.isNotEmpty()) Action("Read", { reader = l })
-                        Action("Open", { notice = if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(l.url))) }.isSuccess) "" else "No app can open this." })
-                        Action("Move", { moving = if (moving == id) null else id })
-                        if (l.entry != null) {
-                            Action("Done", { change("Could not save.") { vault.setRead(l.entry, true) } })
-                            Action("Remove", { change("Could not save.") { vault.removeFromRead(l.entry) } })
-                        } else {
-                            Action("Let go", { change("Could not save.") { vault.markLink(l, Links.LET_GO) } })
-                        }
-                    }
+                    if (expanded == id) CardActions(listOfNotNull(
+                        ("Read" to { reader = l }).takeIf { Links.page(l.url) || l.notes.isNotEmpty() },
+                        "Open" to { notice = if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(l.url))) }.isSuccess) "" else "No app can open this." },
+                        "Group" to { moving = if (moving == id) null else id },
+                        ("Done" to { change("Could not save.", { expanded = null }) { vault.setRead(l.entry!!, true) } }).takeIf { l.entry != null },
+                        "Delete" to { delete(l) },
+                    ))
                     if (moving == id) LinkGroup.entries.filter { it != l.chosen }.forEach { g ->
                         ListRow(g.label, color = Calm.Quiet, onClick = { change("Could not save.", { moving = null; expanded = null; notice = "Moved to ${g.label}." }) { vault.markLink(l, g.tag) } })
                     }
-                    Rule()
-                }
+                } }
             }
             val unsorted = links.filter { it.group == null }
             if (unsorted.isNotEmpty()) item(key = "sort") {
@@ -232,6 +240,12 @@ fun ToReadScreen(onClose: () -> Unit) {
         }
     }
 }
+
+/** A plain row in the list, until it is opened: then it lifts off the page with what can be done to it inside. */
+@Composable
+private fun OpenCard(open: Boolean, content: @Composable () -> Unit) =
+    if (open) RaisedCard(true, Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) { content() }
+    else Column(Modifier.fillMaxWidth()) { content(); Rule() }
 
 /** Opens a link or dropped file in another app. Returns a message when it can't. */
 private suspend fun open(context: Context, vault: Vault, e: ReadEntry): String {

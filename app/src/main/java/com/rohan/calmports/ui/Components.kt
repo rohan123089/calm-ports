@@ -187,10 +187,10 @@ fun Rule() = HorizontalDivider(color = Calm.Line)
 
 /** A drawn tick box: filled when on. */
 @Composable
-fun CheckBox(on: Boolean, enabled: Boolean = true) {
+fun CheckBox(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val ink = if (enabled) Calm.Text else Calm.Quiet
     Box(
-        Modifier.size(18.dp).border(1.5.dp, if (on) ink else Calm.Quiet).background(if (on) ink else Color.Transparent),
+        modifier.size(18.dp).border(1.5.dp, if (on) ink else Calm.Quiet).background(if (on) ink else Color.Transparent),
     )
 }
 
@@ -198,7 +198,7 @@ fun CheckBox(on: Boolean, enabled: Boolean = true) {
 fun CheckRow(label: String, on: Boolean, onToggle: () -> Unit, enabled: Boolean = true, detail: String? = null) =
     ListRow(
         label, detail = detail, color = if (enabled) Calm.Text else Calm.Quiet, enabled = enabled, onClick = onToggle,
-        leading = { CheckBox(on, enabled) },
+        leading = { CheckBox(on, enabled = enabled) },
     )
 
 /** A text field with a hint and an optional quiet underline. */

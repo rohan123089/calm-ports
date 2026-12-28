@@ -17,6 +17,8 @@ object Calm {
     val Text = Color(0xFFE6E6E6)
     val Quiet = Color(0xFF8A8A8A)
     val Line = Color(0xFF1F1F1F)
+    /** Something that is there but cannot be used just now. */
+    val Dim = Color(0xFF4A4A4A)
     /** Only the day dots use it, for an hour lost to a distracting app. */
     val Red = Color(0xFFD64545)
 }
