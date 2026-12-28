@@ -83,10 +83,19 @@ object WebSearch {
         return startFirst(ctx, ways)
     }
 
+    /**
+     * A search sent to one app starts that app over, closing whatever page it had open. Android may otherwise only bring the
+     * open page forward, because it does not compare the words of two searches. Seen on a phone, not reproduced on an emulator.
+     */
+    fun launching(intent: Intent): Intent {
+        val search = intent.`package` != null && intent.hasExtra(SearchManager.QUERY)
+        return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (search) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0)
+    }
+
     private fun startFirst(ctx: Context, intents: List<Intent>): Boolean {
         for (intent in intents) {
             try {
-                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                ctx.startActivity(launching(intent))
                 return true
             } catch (_: ActivityNotFoundException) {
             } catch (_: SecurityException) {

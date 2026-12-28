@@ -3,6 +3,7 @@ package com.rohan.calmports.apps
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -185,6 +187,10 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
     val grouped = remember(nonAppResults) {
         nonAppResults.groupBy { it.entry.kind }.toList().sortedBy { it.first.priority }
     }
+    // Scrolling means reading, not typing, so the keyboard gets out of the way. A tap on the search box brings it back.
+    val list = rememberLazyListState()
+    val scrolling by list.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(scrolling) { if (scrolling) keyboard?.hide() }
     val away = rememberSwipeAway(begin = { keyboard?.hide() }) { actions.back() }
     Screen(whole = Modifier.swipesAway(away), keyboard = false) {
         // The Pixel search bar, in black and white: one pill. The keyboard has its own microphone.
@@ -223,7 +229,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             }
         }
         if (ui.notice.isNotEmpty()) Note(ui.notice)
-        LazyColumn(Modifier.fillMaxSize().pullsShelf(shelf, enabled = blank)) {
+        LazyColumn(Modifier.fillMaxSize().pullsShelf(shelf, enabled = blank), state = list) {
             ui.command?.let { c ->
                 item(key = "command") {
                     ListRow(c, onClick = actions::runCommand)

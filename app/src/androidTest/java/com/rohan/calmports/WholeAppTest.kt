@@ -263,6 +263,20 @@ class WholeAppTest {
         see("Hall B", part = true)
     }
 
+    @Test fun scrollingTheDrawerHidesTheKeyboard() {
+        fun keyboard(): Boolean {
+            var up = false
+            app.onActivity { up = androidx.core.view.ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true }
+            return up
+        }
+        compose.onRoot().performTouchInput { swipeUp() }
+        see(hasSetTextAction(), "the search box")
+        wait("the keyboard to come up") { keyboard() }
+        compose.onRoot().performTouchInput { swipe(Offset(centerX, height * 0.45f), Offset(centerX, height * 0.3f), 300) }
+        wait("the keyboard to go") { !keyboard() }
+        see(hasSetTextAction(), "the search box after scrolling")
+    }
+
     @Test fun pullingUnderThePinnedAppsOpensTheShelf() {
         compose.onRoot().performTouchInput { swipeUp() }
         see(hasSetTextAction(), "the search box")
