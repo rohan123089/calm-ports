@@ -43,6 +43,9 @@ object KulaSync {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** Called when the app starts: a restart of the phone forgets the background round. */
+    fun start(ctx: Context) { if (paired(ctx)) SyncJob.schedule(ctx.applicationContext) }
+
     fun paired(ctx: Context) = prefs(ctx).contains("code")
     fun status(ctx: Context) = prefs(ctx).let { Status(it.contains("code"), it.getLong("ok", 0), it.getString("error", "").orEmpty()) }
 
@@ -106,8 +109,10 @@ object KulaSync {
     }
 
     private fun problem(e: Exception) = when {
+        e is SecurityException -> "Calm ports can't open your Kula folder any more. Choose it again in Setup."
         e is java.io.IOException -> "No connection just now. It will try again."
         "401" in e.message.orEmpty() || "403" in e.message.orEmpty() -> "The online copy no longer accepts this phone. Connect again."
+        "->" in e.message.orEmpty() -> "The online copy had a problem just now. It will try again."
         else -> e.message.orEmpty().ifEmpty { "Sync stopped. It will try again." }
     }
 
@@ -117,13 +122,17 @@ object KulaSync {
     }
 
     private class VaultFiles(private val vault: Vault) : CardSync.Files {
+        // The engine always reads a file just before replacing or deleting it. If you edit it in between, it is left for the next round.
+        private var last: Pair<String, ByteArray?>? = null
+        private fun seen(rel: String) = last?.takeIf { it.first == rel }?.second
+
         override fun scan() = vault.syncScan(CardSync.ROOTS)
-        override fun read(rel: String) = vault.syncRead(rel)
-        override fun write(rel: String, bytes: ByteArray, mtime: Long) = vault.syncWrite(rel, bytes)
-        override fun delete(rel: String) = vault.syncDelete(rel)
+        override fun read(rel: String) = vault.syncRead(rel).also { last = rel to it }
+        override fun write(rel: String, bytes: ByteArray, mtime: Long) = vault.syncWrite(rel, bytes, seen(rel))
+        override fun delete(rel: String) = seen(rel)?.let { vault.syncDelete(rel, it) } ?: false
         override fun stash(sub: String, rel: String, bytes: ByteArray, now: Long) {
             val stamp = java.time.Instant.ofEpochMilli(now).toString().replace(":", "-").replace(".", "-")
-            check(vault.syncWrite("_Quarantine/$sub/${stamp}__${rel.replace("/", "__")}", bytes) != null) { "Couldn't keep a copy of a changed note, so it was left alone." }
+            check(vault.syncWrite("_Quarantine/$sub/${stamp}__${rel.replace("/", "__")}", bytes, null) != null) { "Couldn't keep a copy of a changed note, so it was left alone." }
         }
     }
 }

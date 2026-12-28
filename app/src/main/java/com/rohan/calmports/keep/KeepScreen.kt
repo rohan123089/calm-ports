@@ -53,6 +53,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,6 +86,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.rohan.calmports.kula.KeepFormat
 import com.rohan.calmports.read.Links
 import com.rohan.calmports.ui.Action
@@ -97,7 +100,9 @@ import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
 import com.rohan.calmports.vault.SaveResult
 import com.rohan.calmports.vault.Vault
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -134,6 +139,9 @@ interface KeepActions {
     fun undo() {}
 }
 
+/** Saving goes on when you leave Keep or press Home right after writing. */
+private val saver = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
 /** Keep, the same notes and the same wall as Kula and Satchel, read from the folder on this phone. */
 @Composable
 fun KeepScreen(vault: Vault, arrived: Int, onClose: () -> Unit) {
@@ -148,8 +156,13 @@ fun KeepScreen(vault: Vault, arrived: Int, onClose: () -> Unit) {
 
     LaunchedEffect(tick, arrived) { withContext(Dispatchers.IO) { runCatching { vault.keepNotes() }.getOrNull() }?.let { notes = it } }
 
+    /** What this screen last wrote in each note, so two quick changes are not mistaken for one made somewhere else. */
+    val wrote = remember { java.util.concurrent.ConcurrentHashMap<String, String>() }
+    /** The file a new note got, by its place in [Editing], so saving it twice never makes two. */
+    val made = remember { HashMap<Long, String>() }
+
     fun work(done: String, back: (() -> SaveResult)?, op: () -> SaveResult) {
-        scope.launch {
+        saver.launch {
             val r = withContext(Dispatchers.IO) { runCatching(op).getOrElse { SaveResult.IoError(it.message.orEmpty()) } }
             notice = if (r == SaveResult.Saved) done else "That didn't save. The note may have changed somewhere else."
             undo = if (r == SaveResult.Saved) back else null
@@ -175,13 +188,31 @@ fun KeepScreen(vault: Vault, arrived: Int, onClose: () -> Unit) {
         work(done, if (done.isEmpty()) null else ({ vault.swapNote(note.rel, after, before) })) {
             val r = vault.changeFile(note.rel, "keep") { now ->
                 val n = KeepNote(note.rel, now)
-                clash = changed && (n.title != note.title || n.rest != note.rest)
+                clash = changed && wrote[note.rel] != now && (n.title != note.title || n.rest != note.rest)
                 before = now
                 after = op(if (changed && !clash) KeepNote.written(now, title, rest) else now)
+                wrote[note.rel] = after
                 after
             }
-            if (clash && r == SaveResult.Saved) vault.newKeepNote(KeepFormat.composeBody(title, rest)) else r
+            // The same goes for a note that was deleted somewhere else while you wrote in it.
+            if (clash && r == SaveResult.Saved || changed && r == SaveResult.Conflict) {
+                var own = ""
+                val saved = vault.newKeepNote(KeepFormat.composeBody(title, rest)) { own = it }
+                val all = if (own.isEmpty()) null else runCatching { vault.keepNotes() }.getOrNull()
+                // Still writing? Then you go on in your own note, not over the other one.
+                if (all != null && all.any { it.rel == own }) saver.launch {
+                    notes = all
+                    editing?.let { if (it.rel == note.rel) editing = it.copy(rel = own) }
+                }
+                saved
+            } else r
         }
+    }
+
+    fun saveNew(key: Long, title: String, rest: String): SaveResult = synchronized(made) {
+        val rel = made[key]
+        if (rel != null) vault.changeFile(rel, "keep") { KeepNote.written(it, title, rest) }
+        else vault.newKeepNote(KeepFormat.composeBody(title, rest)) { made[key] = it }
     }
 
     AnimatedContent(
@@ -224,10 +255,21 @@ fun KeepScreen(vault: Vault, arrived: Int, onClose: () -> Unit) {
                         if (!changed) return
                         if (note == null) {
                             if (title.isBlank() && rest.isBlank()) return
-                            work("Kept", null) { vault.newKeepNote(KeepFormat.composeBody(title, rest)) }
+                            work("Kept", null) { saveNew(e.key, title, rest) }
                             return
                         }
                         save(note, title, rest, true, "", { it })
+                    }
+                    override fun keep(title: String, rest: String) {
+                        if (note != null) return save(note, title, rest, true, "", { it })
+                        if (title.isBlank() && rest.isBlank()) return
+                        saver.launch {
+                            val all = withContext(Dispatchers.IO) { runCatching { saveNew(e.key, title, rest); vault.keepNotes() }.getOrNull() }
+                            val rel = synchronized(made) { made[e.key] }
+                            if (all == null || all.none { it.rel == rel }) return@launch
+                            notes = all
+                            if (editing?.key == e.key) editing = e.copy(rel = rel)
+                        }
                     }
                     override fun change(title: String, rest: String, changed: Boolean, op: (String) -> String) {
                         if (note != null) save(note, title, rest, changed, "", op)
@@ -449,6 +491,8 @@ private fun Face(n: KeepNote, browsing: Boolean, photo: @Composable (String, Mod
 
 interface EditorActions {
     fun close(title: String, rest: String, changed: Boolean) {}
+    /** Saves the words without leaving, because the screen is going away by itself. */
+    fun keep(title: String, rest: String) {}
     /** Changes the note and stays in it. Unsaved words go along. */
     fun change(title: String, rest: String, changed: Boolean, op: (String) -> String) {}
     /** Puts the note away and goes back to the wall. */
@@ -475,24 +519,35 @@ fun KeepEditor(note: KeepNote?, photo: @Composable (String, Modifier) -> Unit, a
     var label by remember { mutableStateOf<String?>(null) }
     val changed = title != base.first || rest != base.second
     fun change(op: (String) -> String) = act.change(title, rest, changed, op)
+    var left by remember { mutableStateOf(false) }
+    fun away(done: String, op: (String) -> String) { left = true; act.away(title, rest, changed, done, op) }
     fun close() {
         // An item typed but not added yet is still something you wrote.
-        if (note != null && item.isNotBlank()) act.away(title, rest, changed, "") { KeepNote.withItem(KeepNote(note.rel, it), item) }
-        else act.close(title, rest, changed)
+        if (note != null && item.isNotBlank()) away("") { KeepNote.withItem(KeepNote(note.rel, it), item) }
+        else { left = true; act.close(title, rest, changed) }
     }
+    // Home, a call or another app can take this screen away without Back, so what you wrote is saved then too.
+    fun keep() {
+        if (left) return
+        if (note != null && item.isNotBlank()) { val t = item; item = ""; change { KeepNote.withItem(KeepNote(note.rel, it), t) } }
+        else if (changed) act.keep(title, rest)
+    }
+    val keepNow by rememberUpdatedState(::keep)
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keepNow() }
+    DisposableEffect(Unit) { onDispose { keepNow() } }
     BackHandler(onBack = ::close)
     Column(Modifier.fillMaxSize().background(tint(note?.card?.color ?: "plain")).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
             Action("Back", ::close, Modifier.weight(1f), color = Soft)
             if (note != null) {
-                if (note.card.trashed) Action("Restore", { act.away(title, rest, changed, "Restored") { KeepFormat.withTrashed(it, false) } })
+                if (note.card.trashed) Action("Restore", { away("Restored") { KeepFormat.withTrashed(it, false) } })
                 else {
                     Action(if (note.card.pinned) "Unpin" else "Pin", { change { KeepFormat.withPinned(it, !note.card.pinned) } }, color = Soft)
                     Action(
                         if (note.card.archived) "Unarchive" else "Archive",
-                        { act.away(title, rest, changed, if (note.card.archived) "Back on the wall" else "Archived") { KeepFormat.withArchived(it, !note.card.archived) } }, color = Soft,
+                        { away(if (note.card.archived) "Back on the wall" else "Archived") { KeepFormat.withArchived(it, !note.card.archived) } }, color = Soft,
                     )
-                    Action("Trash", { act.away(title, rest, changed, "Moved to Trash") { KeepFormat.withTrashed(it, true) } }, color = Soft)
+                    Action("Trash", { away("Moved to Trash") { KeepFormat.withTrashed(it, true) } }, color = Soft)
                 }
             }
         }

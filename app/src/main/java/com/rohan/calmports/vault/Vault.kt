@@ -157,7 +157,7 @@ class Vault(private val app: Context) {
         }
     }
 
-    fun newKeepNote(body: String): SaveResult {
+    fun newKeepNote(body: String, onSaved: (rel: String) -> Unit = {}): SaveResult {
         statusErrorOrNull()?.let { return it }
         return synchronized(writeLock) {
             val now = java.time.OffsetDateTime.now()
@@ -165,7 +165,7 @@ class Vault(private val app: Context) {
             val kind = if (KeepFormat.checklistPreview(body).isNotEmpty()) "list" else "note"
             val text = KeepFormat.newCardText(kind = kind, rank = rank, created = CaptureFormat.localCreatedIso(now), body = body).replaceFirst("source: satchel", "source: calm-ports")
             val rel = VaultLogic.uniqueRelPath("Keep/${CaptureFormat.captureStamp(now)}-${CaptureFormat.captureSlug(body, 24)}.md") { uriFor(it) != null }
-            if (createNew(rel, text, "new note")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
+            if (createNew(rel, text, "new note")) SaveResult.Saved.also { onSaved(rel) } else SaveResult.IoError("Could not save to Keep")
         }
     }
 
@@ -632,6 +632,7 @@ class Vault(private val app: Context) {
 
     private fun writeExisting(rel: String, text: String, reason: String, before: String): Boolean = runCatching {
         val uri = uriFor(rel) ?: return@runCatching false
+        keepRead.remove(rel)
         app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "edit", reason = reason, before = before, after = text, tool = TOOL, device = deviceTag))
         tellSync(rel)
@@ -725,8 +726,11 @@ class Vault(private val app: Context) {
         return uriFor(rel)?.let(::bytes)
     }
 
-    fun syncWrite(rel: String, bytes: ByteArray): CardSync.Found? = synchronized(writeLock) {
+    /** Replaces the file only while it still holds [before] (null: only while there is none). */
+    fun syncWrite(rel: String, bytes: ByteArray, before: ByteArray?): CardSync.Found? = synchronized(writeLock) {
         val existing = uriFor(rel)
+        if (existing == null != (before == null) || before != null && !before.contentEquals(syncRead(rel))) return null
+        keepRead.remove(rel)
         val uri = existing ?: run {
             val tree = treeUri ?: return null
             val parent = ensureDir(tree, rel.substringBeforeLast('/')) ?: return null
@@ -742,7 +746,10 @@ class Vault(private val app: Context) {
         )?.use { c -> if (c.moveToFirst()) CardSync.Found(rel, c.getLong(0), c.getLong(1)) else null }
     }
 
-    fun syncDelete(rel: String): Boolean = synchronized(writeLock) { uriFor(rel)?.let { DocumentsContract.deleteDocument(app.contentResolver, it) } ?: false }
+    fun syncDelete(rel: String, before: ByteArray): Boolean = synchronized(writeLock) {
+        if (!before.contentEquals(syncRead(rel))) return false
+        uriFor(rel)?.let { DocumentsContract.deleteDocument(app.contentResolver, it) } ?: false
+    }
 
     private fun uriFor(rel: String): Uri? = treeUri?.let { findChild(it, rel) }
 

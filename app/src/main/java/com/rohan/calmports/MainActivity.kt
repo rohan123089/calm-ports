@@ -255,6 +255,7 @@ class MainActivity : ComponentActivity() {
         JobStore.load(this)
         LearnedWords.start(this)
         if (DayKeeper.on(this)) DaySaver.schedule(this)
+        KulaSync.start(this)
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
