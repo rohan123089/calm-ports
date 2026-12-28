@@ -9,5 +9,6 @@ jobs:
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - run: sudo apt-get update -q && sudo apt-get install -yq tesseract-ocr
       - uses: reactivecircus/android-emulator-runner@v2
-        with: {api-level: 34, target: google_apis_playstore, arch: x86_64, profile: pixel_6, script: bash probe.sh}
+        with: {api-level: 34, target: google_apis_playstore, arch: x86_64, profile: pixel_6, ram-size: 6144M, cores: 4, script: bash probe.sh}
