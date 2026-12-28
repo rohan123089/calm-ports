@@ -19,6 +19,10 @@
          optional Claude Code test request you start yourself (no message text ever leaves the phone). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Archiving an app from the drawer, and downloading it again. Android asks you each time. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Lets the app see which apps can be opened, to list them. -->
     <queries>
         <intent>
@@ -43,6 +47,7 @@
         <package android:name="com.google.android.googlequicksearchbox" />
         <package android:name="com.google.android.apps.docs" />
         <package android:name="com.google.ar.lens" />
+        <package android:name="com.android.vending" />
         <package android:name="com.google.android.gm" />
         <package android:name="com.microsoft.office.outlook" />
         <package android:name="com.google.android.dialer" />

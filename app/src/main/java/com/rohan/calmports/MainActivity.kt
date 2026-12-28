@@ -31,6 +31,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -46,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.rohan.calmports.apps.AppsActions
+import com.rohan.calmports.apps.AppArchive
 import com.rohan.calmports.apps.AppsContent
 import com.rohan.calmports.apps.AppsUi
 import com.rohan.calmports.apps.Favorites
@@ -162,7 +164,10 @@ import com.rohan.calmports.memo.Place
 import com.rohan.calmports.memo.PlacePick
 import com.rohan.calmports.setup.HomeAppsContent
 import com.rohan.calmports.setup.InboxAppsContent
+import com.rohan.calmports.setup.GesturesContent
+import com.rohan.calmports.setup.SettingsActions
 import com.rohan.calmports.setup.SettingsContent
+import com.rohan.calmports.setup.SettingsUi
 import com.rohan.calmports.setup.SetupScreen
 import com.rohan.calmports.setup.doneSteps
 import com.rohan.calmports.ui.CalmTheme
@@ -180,7 +185,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, CalendarSettings, Days }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, HiddenApps, InboxApps, CalmApps, ToRead, KulaInbox, DriveAccounts, CalendarSettings, Days, Gestures }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -308,6 +313,19 @@ class MainActivity : ComponentActivity() {
         pages.add(Page.Apps)
     }
 
+    /** Apps being downloaded again, until they are back or it did not work. */
+    private var restoring by mutableStateOf<Set<String>>(emptySet())
+    /** Something to say in the drawer about an app being removed or fetched. */
+    private var archiveNotice by mutableStateOf("")
+
+    private fun restore(app: PortedApp) {
+        archiveNotice = when (AppArchive.restore(this, app)) {
+            AppArchive.Restore.Asked -> { restoring = restoring + app.packageName; "" }
+            AppArchive.Restore.Store -> ""
+            AppArchive.Restore.Failed -> "The Play Store could not open for ${app.label}."
+        }
+    }
+
     private fun homePrefs() = getSharedPreferences("calm_home", MODE_PRIVATE)
 
     @Composable
@@ -347,7 +365,24 @@ class MainActivity : ComponentActivity() {
         }
         val apps = remember(refresh) { PortedApps.launchable(this) }
         val calm = remember(refresh) { PortedApps.chosen(this).map { it.packageName }.toSet() }
-        val favorites = remember(refresh) { Favorites.list(this, apps.map { it.packageName }.toSet(), PortedApps.homeSuggestions) }
+        val archived = remember(refresh) { AppArchive.shelf(this, apps.mapTo(HashSet()) { it.packageName }) }
+        val favorites = remember(refresh) { Favorites.list(this, (apps + archived).map { it.packageName }.toSet(), PortedApps.homeSuggestions) }
+        LaunchedEffect(apps) { restoring = restoring - apps.mapTo(HashSet()) { it.packageName } }
+        // Android does not say when its own question was turned down, so a download is not waited for forever.
+        LaunchedEffect(restoring) {
+            if (restoring.isNotEmpty()) { delay(3 * 60_000L); restoring = emptySet() }
+        }
+        DisposableEffect(Unit) {
+            val stop = AppArchive.watch(
+                this@MainActivity,
+                changed = { refresh++ },
+                failed = { pkg, wasRestoring, cancelled ->
+                    if (wasRestoring) restoring = restoring - pkg
+                    if (!cancelled) archiveNotice = if (wasRestoring) "Could not download that app. Try its Play Store page." else "Android could not archive that app."
+                },
+            )
+            onDispose { stop() }
+        }
         val hidden = remember(refresh) { HiddenApps.list(this) }
         val byPackage = remember(apps) { apps.associateBy { it.packageName } }
 
@@ -413,15 +448,56 @@ class MainActivity : ComponentActivity() {
         when (pages.lastOrNull()) {
             null -> Main(pager, vault, now, data, apps, calm, favorites, byPackage, ::push)
             // Keyed, so each swipe up starts with an empty search box.
-            Page.Apps -> key(goHome) { Apps(pager, vault, data, apps, byPackage, calm, favorites, hidden, ::push, ::pop) }
+            Page.Apps -> key(goHome) { Apps(pager, vault, data, apps, archived, byPackage, calm, favorites, hidden, ::push, ::pop) }
             Page.Setup -> SetupScreen(refresh, changed = { refresh++ }, onDone = ::pop)
             Page.Settings -> {
+                val connected by CalmService.connected.collectAsState()
+                val hears by MessageListener.connected.collectAsState()
+                val setup = remember(refresh, connected, hears) {
+                    com.rohan.calmports.setup.setupSummary(com.rohan.calmports.setup.doneSteps(this), com.rohan.calmports.setup.stepTrouble(this).keys)
+                }
+                // Looked at again every few seconds, so the name changes when a window starts or ends.
+                var mode by remember(refresh) { mutableStateOf(ModeEngine.currentMode(this)?.name) }
+                LaunchedEffect(refresh) { while (true) { delay(5_000); mode = ModeEngine.currentMode(this@MainActivity)?.name } }
+                val inboxApps = remember(refresh) { InboxPrefs(this).sources() }
+                // Only apps still on the phone are counted, the same ones each page lists.
+                fun known(packages: Collection<String>) = if (apps.isEmpty()) null else packages.count { it in byPackage }
+                SettingsContent(
+                    SettingsUi(
+                        setup = setup,
+                        calmCount = known(calm.filter { !Safety.blocked(it) }),
+                        pinnedCount = known(favorites),
+                        hiddenCount = known(hidden),
+                        inboxCount = known(inboxApps),
+                        mode = mode,
+                        kulaConnected = remember(refresh) { vault.hasVault() },
+                        driveCount = remember(refresh) {
+                            com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
+                        },
+                        daysOn = remember(refresh) { DayKeeper.on(this) },
+                    ),
+                    object : SettingsActions {
+                        override fun back() = pop()
+                        override fun setup() = push(Page.Setup)
+                        override fun calmApps() = push(Page.CalmApps)
+                        override fun pinnedApps() = push(Page.HomeApps)
+                        override fun hiddenApps() = push(Page.HiddenApps)
+                        override fun inboxApps() = push(Page.InboxApps)
+                        override fun modes() = push(Page.Modes)
+                        override fun calendar() = push(Page.CalendarSettings)
+                        override fun days() = push(Page.Days)
+                        override fun disconnectKula() { vault.disconnect(); refresh++ }
+                        override fun drives() = push(Page.DriveAccounts)
+                        override fun aiApps() = startActivity(Intent(this@MainActivity, com.rohan.calmports.agents.AgentTestActivity::class.java))
+                        override fun gestures() = push(Page.Gestures)
+                    },
+                )
+            }
+            Page.Gestures -> {
                 val connected by CalmService.connected.collectAsState()
                 val swipe = remember(refresh) { CalmService.swipeEnabled(this) }
                 val pixelHome = remember(refresh) { CalmService.pixelHomeEnabled(this) }
                 val overlaySearch = remember(refresh) { CalmService.overlaySearchEnabled(this) }
-                val widgetBound = remember(refresh) { SearchWidgetHost.isBound(this) }
-                val defaultIsCalm = remember(refresh) { HomeMode.isDefault(this) }
                 val bindWidget = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                     val id = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId)
                         ?: pendingWidgetId
@@ -434,26 +510,22 @@ class MainActivity : ComponentActivity() {
                     pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
                     refresh++
                 }
-                SettingsContent(
-                    swipeOn = swipe,
+                GesturesContent(
                     accessibilityOn = connected,
+                    swipeOn = swipe,
+                    pixelHomeOn = pixelHome,
+                    defaultIsCalm = remember(refresh) { HomeMode.isDefault(this) },
+                    overlaySearchOn = overlaySearch,
+                    widgetBound = remember(refresh) { SearchWidgetHost.isBound(this) },
                     onBack = ::pop,
                     onSetup = { push(Page.Setup) },
-                    onHomeApps = { push(Page.HomeApps) },
-                    onInboxApps = { push(Page.InboxApps) },
-                    onModes = { push(Page.Modes) },
-                    onCalmApps = { push(Page.CalmApps) },
                     onSwipe = { CalmService.setSwipe(this, !swipe); refresh++ },
-                    pixelHomeOn = pixelHome,
-                    defaultIsCalm = defaultIsCalm,
                     onPixelHome = {
                         val next = !pixelHome
                         if (next && HomeMode.isOn(this)) HomeMode.set(this, false)
                         CalmService.setPixelHome(this, next)
                         refresh++
                     },
-                    overlaySearchOn = overlaySearch,
-                    widgetBound = widgetBound,
                     onOverlaySearch = { CalmService.setOverlaySearch(this, !overlaySearch); refresh++ },
                     onBindWidget = {
                         val provider = SearchWidgetHost.findGoogleSearchProvider(this)
@@ -471,20 +543,8 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    kulaConnected = remember(refresh) { vault.hasVault() },
-                    onDisconnectKula = { vault.disconnect(); refresh++ },
-                    driveCount = remember(refresh) {
-                        com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
-                    },
-                    onDriveAccounts = { push(Page.DriveAccounts) },
-                    hiddenCount = hidden.size,
-                    onHiddenApps = { push(Page.HiddenApps) },
-                    onCalendar = { push(Page.CalendarSettings) },
                     googleSuggestOn = remember(refresh) { SearchMemoryStore.googleOn(this) },
                     onGoogleSuggest = { SearchMemoryStore.setGoogle(this, !SearchMemoryStore.googleOn(this)); refresh++ },
-                    daysOn = remember(refresh) { DayKeeper.on(this) },
-                    onDays = { push(Page.Days) },
-                    onAgentTest = { startActivity(Intent(this, com.rohan.calmports.agents.AgentTestActivity::class.java)) },
                 )
             }
             Page.DriveAccounts -> {
@@ -605,7 +665,7 @@ class MainActivity : ComponentActivity() {
             Page.ToRead -> ToReadScreen(onClose = ::pop)
             Page.KulaInbox -> KulaInboxScreen(vault, onClose = ::pop)
             Page.HomeApps -> HomeAppsContent(
-                apps = favorites.mapNotNull { byPackage[it] },
+                apps = favorites.mapNotNull { pkg -> byPackage[pkg] ?: archived.firstOrNull { it.packageName == pkg } },
                 onBack = ::pop,
                 onMove = { app, by -> Favorites.save(this, Favorites.move(favorites, app.packageName, by)); refresh++ },
                 onRemove = { app -> Favorites.save(this, favorites - app.packageName); refresh++ },
@@ -885,6 +945,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(goHome) { hold.cancel(); memo.close() }
+        // Leaving Search just as its keyboard is opening can let the keyboard arrive late and stay over Home.
+        LaunchedEffect(Unit) {
+            val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            val keyboard = androidx.core.view.WindowInsetsCompat.Type.ime()
+            repeat(20) {
+                val up = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(keyboard) == true
+                if (up && pager.currentPage == HOME && !memo.open && shownItem == null) bars.hide(keyboard)
+                delay(150)
+            }
+        }
 
         // Sending takes over the screen, so it only starts while you are here, a few seconds after you ask.
         val queued = jobs.filter { it.state == JobState.Queued }.map { it.id }
@@ -1401,6 +1471,7 @@ class MainActivity : ComponentActivity() {
         vault: Vault,
         data: HomeData?,
         apps: List<PortedApp>,
+        archived: List<PortedApp>,
         byPackage: Map<String, PortedApp>,
         calm: Set<String>,
         favorites: List<String>,
@@ -1629,6 +1700,7 @@ class MainActivity : ComponentActivity() {
                 "page:modes" to { push(Page.Modes) },
                 "page:settings" to { push(Page.Settings) },
                 "page:setup" to { push(Page.Setup) },
+                "page:gestures" to { push(Page.Gestures) },
                 "page:calm-apps" to { push(Page.CalmApps) },
                 "page:home-apps" to { push(Page.HomeApps) },
                 "page:hidden-apps" to { push(Page.HiddenApps) },
@@ -1647,6 +1719,7 @@ class MainActivity : ComponentActivity() {
                 SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Pauses, limits, grayscale"),
                 SearchEntry("page:settings", SearchKind.Shortcut, "Settings", "Setup, search, calm apps"),
                 SearchEntry("page:setup", SearchKind.Shortcut, "Setup", "Permissions and home screen"),
+                SearchEntry("page:gestures", SearchKind.Shortcut, "Swipes and search", "Pixel gestures, swipe up, Google search"),
                 SearchEntry("page:calm-apps", SearchKind.Shortcut, "Calm apps", "Choose apps that open as plain text"),
                 SearchEntry("page:home-apps", SearchKind.Shortcut, "Pinned apps", "Top of app drawer"),
                 SearchEntry("page:hidden-apps", SearchKind.Shortcut, "Hidden apps", "Hide apps from the drawer"),
@@ -1655,8 +1728,8 @@ class MainActivity : ComponentActivity() {
             )
         }
         val systemEntries = remember { SystemSettingsSearch.entries() }
-        val appEntries = remember(apps) {
-            apps.map { SearchEntry("app:${it.packageName}", SearchKind.App, it.label, keywords = it.packageName) }
+        val appEntries = remember(apps, archived) {
+            (apps + archived).map { SearchEntry("app:${it.packageName}", SearchKind.App, it.label, keywords = it.packageName) }
         }
         val inboxData = remember(conversations, data?.calls, refresh) {
             val inboxPrefs = InboxPrefs(this@MainActivity)
@@ -1798,6 +1871,38 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        // Plain words that read like a to-do, a note or a link. Someone to call or text by that name comes first.
+        val guess = remember(query, people) { if (people.isEmpty()) ActionParser.guess(query, TodoFormat.today()) else null }
+        val offer = when (guess) {
+            is QuickAction.Todo -> guess.describe(TodoFormat.today())
+            is QuickAction.Note -> guess.describe()
+            is QuickAction.Read -> guess.describe()
+            else -> null
+        }
+
+        fun carryOut(a: QuickAction) {
+            if (a is QuickAction.Assistant) {
+                notice = if (AssistantHandoff.send(this@MainActivity, a.command)) "" else "No Google app found to ask."
+                query = ""
+                return
+            }
+            lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        when (a) {
+                            is QuickAction.Todo -> vault.addTodoLineResult(a.line())
+                            is QuickAction.Note -> vault.addCaptureResult(a.text)
+                            is QuickAction.Read -> vault.addToReadResult(a.text)
+                            is QuickAction.Assistant -> SaveResult.IoError()
+                        }
+                    }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
+                }
+                if (result == SaveResult.Saved) query = ""
+                notice = saveNotice(result, saved = "Saved to Kula")
+                refresh++
+            }
+        }
+
         val command = when (action) {
             is QuickAction.Todo -> action.describe(TodoFormat.today())
             is QuickAction.Note -> action.describe()
@@ -1812,13 +1917,16 @@ class MainActivity : ComponentActivity() {
         AppsContent(
             AppsUi(
                 apps = visible,
-                searchable = apps,
+                searchable = apps + archived,
+                archived = archived,
+                restoring = restoring,
+                offer = offer,
                 calm = calm,
                 favorites = favorites,
                 hidden = hidden,
                 query = query,
                 command = command,
-                notice = notice,
+                notice = notice.ifEmpty { archiveNotice },
                 localResults = localResults,
                 indexing = indexing,
                 calcResult = calcResult,
@@ -1836,10 +1944,18 @@ class MainActivity : ComponentActivity() {
             ),
             object : AppsActions {
                 override fun back() = pop()
-                override fun query(text: String) { query = text; notice = "" }
+                override fun query(text: String) { query = text; notice = ""; archiveNotice = "" }
                 override fun open(app: PortedApp) {
                     if (query.isNotBlank()) learn("app:${app.packageName}", app.label)
-                    this@MainActivity.open(app)
+                    if (archived.any { it.packageName == app.packageName }) restore(app) else this@MainActivity.open(app)
+                }
+                override fun removal(app: PortedApp) = AppArchive.removal(this@MainActivity, app.packageName)
+                override fun remove(app: PortedApp) {
+                    archiveNotice = if (AppArchive.remove(this@MainActivity, app)) "" else "${app.label} cannot be removed."
+                }
+                override fun forgetApp(app: PortedApp) {
+                    AppArchive.forget(this@MainActivity, app)
+                    refresh++
                 }
                 override fun searchFor(text: String) {
                     learn(SearchMemory.webKey(text), text)
@@ -1981,29 +2097,8 @@ class MainActivity : ComponentActivity() {
                     HiddenApps.save(this@MainActivity, HiddenApps.toggle(hidden, app.packageName))
                     refresh++
                 }
-                override fun runCommand() {
-                    val a = action ?: return
-                    if (a is QuickAction.Assistant) {
-                        notice = if (AssistantHandoff.send(this@MainActivity, a.command)) "" else "No Google app found to ask."
-                        query = ""
-                        return
-                    }
-                    lifecycleScope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                when (a) {
-                                    is QuickAction.Todo -> vault.addTodoLineResult(a.line())
-                                    is QuickAction.Note -> vault.addCaptureResult(a.text)
-                                    is QuickAction.Read -> vault.addToReadResult(a.text)
-                                    is QuickAction.Assistant -> SaveResult.IoError()
-                                }
-                            }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
-                        }
-                        if (result == SaveResult.Saved) query = ""
-                        notice = saveNotice(result, saved = "Saved to Kula")
-                        refresh++
-                    }
-                }
+                override fun runCommand() { action?.let { carryOut(it) } }
+                override fun takeOffer() { guess?.let { carryOut(it) } }
             },
         )
     }
