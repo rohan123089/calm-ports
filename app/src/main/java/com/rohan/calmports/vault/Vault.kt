@@ -418,6 +418,7 @@ class Vault(private val app: Context) {
         val created = DocumentsContract.createDocument(app.contentResolver, parent, "text/markdown", parts.last()) ?: return@runCatching false
         app.contentResolver.openOutputStream(created, "w")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "create", reason = reason, before = null, after = text, created = true, tool = TOOL, device = deviceTag))
+        tellSatchel(rel)
         true
     }.getOrDefault(false)
 
@@ -425,8 +426,15 @@ class Vault(private val app: Context) {
         val uri = uriFor(rel) ?: return@runCatching false
         app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "edit", reason = reason, before = before, after = text, tool = TOOL, device = deviceTag))
+        tellSatchel(rel)
         true
     }.getOrDefault(false)
+
+    /** Satchel does the live syncing: tell it a card changed so the laptop and the online copy get it now. Nothing happens if Satchel isn't installed. */
+    private fun tellSatchel(rel: String) {
+        if (rel.substringBefore('/') !in SYNCED) return
+        runCatching { app.sendBroadcast(Intent("com.rohanw.kulasatchel.CARDS_CHANGED").setPackage("com.rohanw.kulasatchel")) }
+    }
 
     /** One journal line plus blobs. Never throws: history must not block the save. */
     private fun recordJournal(entry: Journal.Entry): Boolean = synchronized(journalLock) {
@@ -498,6 +506,9 @@ class Vault(private val app: Context) {
     }.getOrNull()
 
     private companion object {
+        /** The folders Satchel keeps in step live. */
+        private val SYNCED = setOf("Inbox", "Todo", "Keep", "Read")
+
         const val KEY = "tree_uri"
         const val TOOL = "calm-ports"
         // Shared by every Vault: capture, To read and the home screen each make their own.
