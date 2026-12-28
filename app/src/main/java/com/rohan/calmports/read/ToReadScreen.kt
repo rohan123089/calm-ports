@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Things kept for later: links, lines of text and files, saved in the Kula vault. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ToReadScreen(onClose: () -> Unit) {
     val context = LocalContext.current
@@ -56,6 +59,30 @@ fun ToReadScreen(onClose: () -> Unit) {
     var notice by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf<String?>(null) }
     var showDone by remember { mutableStateOf(false) }
+    var links by remember { mutableStateOf<List<SavedLink>>(emptyList()) }
+    var openGroup by remember { mutableStateOf<String?>(null) }
+    var moving by remember { mutableStateOf<String?>(null) }
+    var reader by remember { mutableStateOf<SavedLink?>(null) }
+    var sorting by remember { mutableStateOf(false) }
+    val titles = remember { LinkTitles(context.applicationContext, vault) }
+
+    if (sorting) {
+        SortLinksScreen(vault, links.filter { it.group == null }) { sorting = false; tick++ }
+        return
+    }
+
+    reader?.let { l ->
+        ReaderScreen(
+            vault, titles, l, onClose = { reader = null; tick++ },
+            onDone = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { runCatching { if (l.entry != null) vault.setRead(l.entry, true) else vault.markLink(l, Links.LET_GO) } }
+                    reader = null; tick++
+                }
+            },
+        )
+        return
+    }
 
     BackHandler(onBack = onClose)
     LaunchedEffect(tick) {
@@ -64,6 +91,13 @@ fun ToReadScreen(onClose: () -> Unit) {
         connected = there
         entries = list
         if (there && list == null) notice = "Couldn't read your list just now."
+        if (!there) return@LaunchedEffect
+        // The list shows at once; Kula Inbox cards are many small files and follow.
+        links = Links.merge(list.orEmpty(), links.filter { it.entry == null })
+        withContext(Dispatchers.IO) { runCatching { vault.savedLinks() }.getOrNull() }?.let { links = it }
+        val today = java.time.LocalDate.now().toString()
+        val found = withContext(Dispatchers.IO) { runCatching { titles.fill(links, today) }.getOrDefault(false) }
+        if (found) withContext(Dispatchers.IO) { runCatching { vault.readList() to vault.savedLinks() }.getOrNull() }?.let { (l, k) -> entries = l; links = k }
     }
     // Something may have been shared in, or ticked on the desktop, while away.
     LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose { } }
@@ -90,7 +124,7 @@ fun ToReadScreen(onClose: () -> Unit) {
         if (uri != null) change("Could not copy that file.") { vault.addFileToRead(uri) }
     }
 
-    val unread = entries.orEmpty().filter { !it.done }.asReversed()
+    val unread = entries.orEmpty().filter { !it.done && it.url.isEmpty() }.asReversed()
     val done = entries.orEmpty().filter { it.done }.asReversed()
 
     Screen {
@@ -112,7 +146,7 @@ fun ToReadScreen(onClose: () -> Unit) {
         Rule()
         if (notice.isNotEmpty()) Note(notice)
         LazyColumn(Modifier.fillMaxSize()) {
-            if (entries != null && unread.isEmpty()) item {
+            if (entries != null && unread.isEmpty() && links.isEmpty()) item {
                 Note("Nothing to read. Share a link, a PDF or a picture from any app and pick \u201CTo read\u201D.")
             }
             fun rows(list: List<ReadEntry>) = items(list) { e ->
@@ -139,6 +173,52 @@ fun ToReadScreen(onClose: () -> Unit) {
                     Rule()
                 }
             }
+            fun linkRows(list: List<SavedLink>) = items(list, key = { "link:" + Links.key(it.url) }) { l ->
+                Column(Modifier.fillMaxWidth()) {
+                    val id = Links.key(l.url)
+                    ListRow(
+                        l.name,
+                        detail = listOf(
+                            if (l.named) Links.plainName(l.url).removePrefix("Page on ") else "No title yet",
+                            if (l.entry == null) "Kula inbox" else "",
+                            if (l.chosen == null && l.group != null) "Looks like this group" else "",
+                            l.added,
+                        ).filter { it.isNotEmpty() }.joinToString(" \u00B7 "),
+                        onClick = { expanded = if (expanded == id) null else id; moving = null },
+                    )
+                    if (expanded == id) FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        if (Links.page(l.url) || l.notes.isNotEmpty()) Action("Read", { reader = l })
+                        Action("Open", { notice = if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(l.url))) }.isSuccess) "" else "No app can open this." })
+                        Action("Move", { moving = if (moving == id) null else id })
+                        if (l.entry != null) {
+                            Action("Done", { change("Could not save.") { vault.setRead(l.entry, true) } })
+                            Action("Remove", { change("Could not save.") { vault.removeFromRead(l.entry) } })
+                        } else {
+                            Action("Let go", { change("Could not save.") { vault.markLink(l, Links.LET_GO) } })
+                        }
+                    }
+                    if (moving == id) LinkGroup.entries.filter { it != l.chosen }.forEach { g ->
+                        ListRow(g.label, color = Calm.Quiet, onClick = { change("Could not save.", { moving = null; expanded = null; notice = "Moved to ${g.label}." }) { vault.markLink(l, g.tag) } })
+                    }
+                    Rule()
+                }
+            }
+            val unsorted = links.filter { it.group == null }
+            if (unsorted.isNotEmpty()) item(key = "sort") {
+                ListRow("Sort a few links", detail = "${unsorted.size} waiting. Five at a time.", onClick = { sorting = true })
+                Rule()
+            }
+            // Closed until asked for: a count is easier to look at than forty links.
+            fun group(key: String, label: String, list: List<SavedLink>) {
+                if (list.isEmpty()) return
+                item(key = "group:$key") {
+                    ListRow(label, trailing = "${list.size}", onClick = { openGroup = if (openGroup == key) null else key })
+                    Rule()
+                }
+                if (openGroup == key) linkRows(list)
+            }
+            LinkGroup.entries.forEach { g -> group(g.tag, g.label, links.filter { it.group == g }) }
+            group("unsorted", "Not sorted yet", unsorted)
             rows(unread)
             if (done.isNotEmpty()) item {
                 ListRow(
