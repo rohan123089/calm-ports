@@ -1,7 +1,6 @@
 package com.rohan.calmports
 
 import android.appwidget.AppWidgetManager
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -1892,10 +1891,6 @@ class MainActivity : ComponentActivity() {
             is QuickAction.Read -> action.describe()
             is QuickAction.Assistant -> action.describe()
             null -> null
-        }
-        val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!heard.isNullOrBlank()) { query = heard; notice = "" }
         }
         AppsContent(
             AppsUi(
