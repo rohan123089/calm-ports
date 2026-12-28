@@ -63,4 +63,63 @@ class KeepNoteTest {
         assertTrue(all[0].has("CLINIC"))
         assertFalse(all[0].has("zzz"))
     }
+
+    @Test fun addingToAListMakesItemsAndTakesThemBack() {
+        val n = note("Groceries\n\n- [ ] milk\n- [x] eggs\n")
+        val more = KeepNote.withAdded(n.text, "rice\n- dal\n")
+        assertEquals(n.text + "- [ ] rice\n- [ ] dal\n", more)
+        assertEquals(n.text, KeepNote.withoutAdded(more, "rice\n- dal\n"))
+        // Ticked since: it is yours now, so it stays.
+        assertEquals(null, KeepNote.withoutAdded(KeepFormat.tickChecklistItem(more, "dal")!!, "rice\n- dal"))
+    }
+
+    @Test fun addingToWordsKeepsThemAsTheyAre() {
+        val n = note("Clinic\n\nDoor code on the card\n")
+        val more = KeepNote.withAdded(n.text, "Ask Mary\nabout Friday")
+        assertEquals(n.text + "\nAsk Mary\nabout Friday\n", more)
+        assertEquals(n.text, KeepNote.withoutAdded(more, "Ask Mary\nabout Friday"))
+        val later = more + "\nand more\n"
+        assertEquals(n.text + "\nand more\n", KeepNote.withoutAdded(later, "Ask Mary\nabout Friday"))
+        assertEquals(n.text, KeepNote.withAdded(n.text, "  \n"))
+    }
+
+    @Test fun aRecordingGoesAlong() {
+        val more = KeepNote("Keep/a.md", KeepNote.withAdded(note("Shop\n\n- [ ] milk\n").text, "rice\n\n![[Inbox/Audio/a.m4a]]"))
+        assertEquals(listOf("milk", "rice"), more.items.map { it.text })
+        assertEquals(listOf("Inbox/Audio/a.m4a"), more.files.map { it.rel })
+        assertEquals(listOf("milk", "rice", "dal"), KeepNote("Keep/a.md", KeepNote.withAdded(more.text, "dal")).items.map { it.text })
+    }
+
+    @Test fun theNoteYouNamedComesFirst() {
+        val list = listOf(note("Clinic\n", "a"), note("Grocery list\n", "b"), note("Groceries\n", "c"), note("\n", "d"))
+        assertEquals("Keep/c.md", KeepNote.likelyFirst(list, "add eggs to groceries").first().rel)
+        assertEquals(list.map { it.rel }, KeepNote.likelyFirst(list, "hello").map { it.rel })
+    }
+
+    @Test fun wordsArePutRightWhereTheyAre() {
+        val n = note("Groceries\n\n- [ ] mlk\n- [ ] eggs\n")
+        assertEquals(note("Groceries\n\n- [ ] milk\n- [ ] eggs\n").text, KeepNote.replaced(n.text, "mlk", "milk"))
+        val own = note("Ask Mry\nabout Friday\n\nadded later\n")
+        assertEquals(note("Ask Mary\nabout Friday\n\nadded later\n").text, KeepNote.replaced(own.text, "Ask Mry\nabout Friday", "Ask Mary\nabout Friday"))
+        assertEquals(null, KeepNote.replaced(own.text, "gone", "x"))
+    }
+
+    @Test fun emptyBoxesStayEmptyBoxes() {
+        val n = note("Shop\n\n- [ ] milk\n- [ ] \n- [x] eggs ✅ 2026-12-19\n- [ ] \n")
+        assertEquals(listOf("milk", "eggs ✅ 2026-12-19"), n.items.map { it.text })
+        assertEquals("", n.aside)
+        val more = KeepNote.withAdded(n.text, "rice")
+        assertEquals(note("Shop\n\n- [ ] milk\n- [ ] \n- [x] eggs ✅ 2026-12-19\n- [ ] rice\n- [ ] \n").text, more)
+        assertEquals(n.text, KeepNote.withoutAdded(more, "rice"))
+        assertEquals(more, KeepNote.withItem(n, " rice "))
+        val renamed = KeepNote("Keep/a.md", KeepNote.written(n.text, "Shopping", n.rest))
+        assertEquals("", renamed.aside)
+        assertEquals(listOf("milk", "eggs ✅ 2026-12-19"), renamed.items.map { it.text })
+        assertEquals(note("Shop\n\n- [ ] rice\n- [ ] \n").text, KeepNote.withAdded(note("Shop\n\n- [ ] \n").text, "rice"))
+    }
+
+    @Test fun anItemGoesWithTheOthersNotAfterAPhoto() {
+        val n = note("Shop\n\n- [ ] milk\n\n![[Keep/pic.jpg]]\n")
+        assertEquals(note("Shop\n\n- [ ] milk\n- [ ] rice\n\n![[Keep/pic.jpg]]\n").text, KeepNote.withAdded(n.text, "rice"))
+    }
 }

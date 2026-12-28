@@ -27,11 +27,12 @@ class KeepEditorTest {
     @get:Rule val compose = createComposeRule()
     private val log = mutableListOf<String>()
     private lateinit var back: OnBackPressedDispatcher
+    private var labelled = false
     private var open by mutableStateOf(true)
     private val act = object : EditorActions {
         override fun close(title: String, rest: String, changed: Boolean) { log += "close $title $changed" }
         override fun keep(title: String, rest: String) { log += "keep $title" }
-        override fun change(title: String, rest: String, changed: Boolean, op: (String) -> String) { log += "change " + op(LIST).lines().last { it.isNotBlank() } }
+        override fun change(title: String, rest: String, changed: Boolean, op: (String) -> String) { val t = op(LIST); labelled = "labels: [Shopping]" in t; log += "change " + t.lines().last { it.isNotBlank() } }
     }
 
     private fun show(note: KeepNote?) {
@@ -74,6 +75,13 @@ class KeepEditorTest {
         show(KeepNote("Keep/a.md", LIST))
         goAway()
         assertEquals(emptyList<String>(), log)
+    }
+
+    @Test fun aSuggestedLabelIsOneTap() {
+        show(KeepNote("Keep/a.md", LIST.replace("milk", "buy milk")))
+        compose.onNodeWithText("+ Shopping").performClick()
+        assertEquals(1, log.size)
+        assertEquals(true, labelled)
     }
 
     private companion object { const val LIST = "---\ntype: keep-card\nkind: list\ncolor: plain\n---\nShop\n\n- [ ] milk\n" }

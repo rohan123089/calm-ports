@@ -10,8 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +27,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rohan.calmports.ui.Action
+import com.rohan.calmports.ui.ActionBar
+import com.rohan.calmports.ui.BarButton
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.Header
 import com.rohan.calmports.ui.Input
@@ -98,7 +98,7 @@ fun SortLinksScreen(vault: Vault, links: List<SavedLink>, onClose: () -> Unit) {
         more = end < queue.size,
         words = words, onWords = { words = it }, notice = notice,
         onPut = { put(it.tag, it.label) },
-        onLetGo = { put(Links.LET_GO, "Let go") },
+        onLetGo = { put(Links.LET_GO, "Deleted") },
         onSkip = { if (!busy && at < end) { at++; words = "" } },
         onOpen = { url -> notice = if (runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.isSuccess) "" else "No app can open this." },
         onUndo = ::undo,
@@ -108,7 +108,6 @@ fun SortLinksScreen(vault: Vault, links: List<SavedLink>, onClose: () -> Unit) {
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SortLinksContent(
     link: SavedLink?,
@@ -148,10 +147,13 @@ fun SortLinksContent(
         Input(words, onWords, if (link.named) link.title else "Name it, if you like", Modifier.weight(1f))
         Action("Open", { onOpen(link.url) }, color = Calm.Quiet)
     }
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        LinkGroup.entries.forEach { g -> Action(g.label, { onPut(g) }) }
-        Action("Let go", onLetGo, color = Calm.Quiet)
-        Action("Skip", onSkip, color = Calm.Quiet)
+    Rule()
+    val groups = LinkGroup.entries
+    ActionBar { groups.take(4).forEach { g -> BarButton(g.label, { onPut(g) }) } }
+    ActionBar {
+        groups.drop(4).forEach { g -> BarButton(g.label, { onPut(g) }) }
+        BarButton("Skip", onSkip)
+        BarButton("Delete", onLetGo)
     }
     Spacer(Modifier.padding(4.dp))
 }

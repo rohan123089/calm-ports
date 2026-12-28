@@ -171,6 +171,7 @@ fun placeLabel(p: Part, parts: List<Part>, readiness: Map<Agent, Readiness>, job
         p.place.agent != null && readiness[p.place.agent] != Readiness.Ready -> "$name, kept until it's ready"
         chat != null -> "$name, in \u201C${chat.title}\u201D"
         p.lostChat.isNotEmpty() -> "$name, new chat. No \u201C${p.lostChat}\u201D found"
+        p.into != null -> "$name, ${p.into.name}"
         p.unsure -> "$name for now, not sure"
         p.after != null && p.place.agent != null && parts.getOrNull(p.after)?.place?.agent != null ->
             if (p.after == parts.indexOf(p) - 1) "$name, after the one above" else "$name, after part ${p.after + 1}"
@@ -387,7 +388,7 @@ private fun HoldRow(act: MemoActions, hold: String = "Hold to speak", ink: Color
 
 private fun pickFor(s: MemoState, i: Int, jobs: List<AgentJob>): PlacePick {
     val part = s.parts[i]
-    fun moved(p: Part, to: Place) = p.copy(place = to, picked = false, unsure = false, named = true, chat = null, lostChat = "")
+    fun moved(p: Part, to: Place) = p.copy(place = to, picked = false, unsure = false, named = true, chat = null, lostChat = "", into = null)
     return PlacePick(
         current = part.place.takeIf { part.chat == null },
         all = s.parts.count { it.place.agent != null } > 1,

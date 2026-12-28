@@ -168,6 +168,7 @@ import com.rohan.calmports.memo.MemoAsk
 import com.rohan.calmports.memo.MemoContent
 import com.rohan.calmports.memo.MemoHold
 import com.rohan.calmports.memo.MemoParser
+import com.rohan.calmports.memo.NoteName
 import com.rohan.calmports.memo.MemoStage
 import com.rohan.calmports.memo.MemoState
 import com.rohan.calmports.memo.Part
@@ -243,6 +244,8 @@ class MainActivity : ComponentActivity() {
 
     /** The event or to-do shown on top of whatever you were looking at. */
     private var shownItem by mutableStateOf<AgendaItem?>(null)
+    /** The note Keep opens with, when you came from something that is in it. */
+    private var keepStart by mutableStateOf<String?>(null)
     private val calendarPrefs by lazy { CalendarPrefs(applicationContext) }
     /** Kept here so the calendar is where you left it after opening another page. */
     private val calendarGrid by lazy { CalendarGridState(calendarPrefs.mode, calendarPrefs.hourDp) }
@@ -256,6 +259,7 @@ class MainActivity : ComponentActivity() {
         LearnedWords.start(this)
         if (DayKeeper.on(this)) DaySaver.schedule(this)
         KulaSync.start(this)
+        com.rohan.calmports.read.LinkJob.start(this)
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         if (!homePrefs().getBoolean("setup_done", false)) pages.add(Page.Setup)
@@ -754,7 +758,7 @@ class MainActivity : ComponentActivity() {
             Page.Days -> DaysPage(apps, ::pop)
             Page.Templates -> TemplatesPage(::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
-            Page.Keep -> KeepScreen(vault, arrived, onClose = ::pop)
+            Page.Keep -> KeepScreen(vault, arrived, start = keepStart, onClose = ::pop)
             Page.Sync -> {
                 val scope = rememberCoroutineScope()
                 var busy by remember { mutableStateOf(false) }
@@ -893,26 +897,47 @@ class MainActivity : ComponentActivity() {
         else -> place.label to ""
     }
 
-    private fun sendOn(vault: Vault, to: String, line: String, text: String, rel: String): SaveResult = when (to) {
+    private fun sendOn(vault: Vault, to: String, line: String, text: String, rel: String, into: String = "", labels: List<String>? = null): SaveResult = when (to) {
         InboxCard.TODO -> vault.addTodoLineResult(line)
         InboxCard.READ -> vault.addToReadResult(MemoParser.message(text))
-        InboxCard.KEEP -> vault.keepFromInbox(rel)
+        InboxCard.KEEP -> if (into.isEmpty()) vault.keepFromInbox(rel, labels) else vault.addToKeepNote(into, rel, InboxCard.spread(line))
         else -> SaveResult.Saved
+    }
+
+    /** What a memo that names a note puts in it, on one line. Empty when that is simply its own words. */
+    private fun addedTo(note: NoteName, text: String): String = MemoParser.toNote(text, listOf(note))?.second.orEmpty().let(InboxCard::oneLine)
+
+    /** Takes a memo that was just filed out of its place again, and puts its card away. */
+    private fun takeBack(vault: Vault, rel: String): Boolean {
+        val card = vault.readText(rel)?.let { InboxCard.parse(rel, it) } ?: return false
+        return vault.moveCard(card, "", "") { SaveResult.Saved } == SaveResult.Saved && vault.changeFile(rel, "undo memo", InboxCard::letGo) == SaveResult.Saved
     }
 
     @Composable
     private fun MemoInboxPage(vault: Vault, data: HomeData?, pager: PagerState, push: (Page) -> Unit, pop: () -> Unit) {
         val scope = rememberCoroutineScope()
         var tick by remember { mutableIntStateOf(0) }
+        /** Every card that was read, older ones too, so a to-do can still find its memo. */
         var cards by remember { mutableStateOf<List<InboxCard>?>(null) }
-        var keep by remember { mutableIntStateOf(0) }
+        var notes by remember { mutableStateOf<List<com.rohan.calmports.keep.KeepNote>>(emptyList()) }
         var reading by remember { mutableIntStateOf(0) }
         var notice by remember { mutableStateOf("") }
         var undo by remember { mutableStateOf<(() -> SaveResult)?>(null) }
+        /** To-dos just deleted, until the lists are read again. */
+        var gone by remember(data) { mutableStateOf(emptySet<String>()) }
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { vault.remember(uri); refresh++ } }
+        val titles = remember { com.rohan.calmports.read.LinkTitles(applicationContext, vault) }
+        var silent by remember { mutableStateOf(emptySet<String>()) }
+        var reader by remember { mutableStateOf<com.rohan.calmports.read.SavedLink?>(null) }
+        // Links are read while this is open too, and each one shows as soon as it is known.
+        LaunchedEffect(Unit) {
+            withContext(Dispatchers.IO) { runCatching { titles.fill(vault.savedLinks(), TodoFormat.today()) { tick++ } } }
+            tick++
+        }
         LaunchedEffect(refresh, tick) {
-            withContext(Dispatchers.IO) { runCatching { vault.inboxCards() }.getOrNull() }?.let { cards = it }
-            withContext(Dispatchers.IO) { runCatching { vault.keepNotes().count { !it.card.archived && !it.card.trashed } }.getOrNull() }?.let { keep = it }
+            withContext(Dispatchers.IO) { runCatching { vault.inboxCards(days = 3650).let { l -> l to l.filter { !it.named && titles.gaveUp(it.url) }.mapTo(HashSet()) { it.rel } } }.getOrNull() }
+                ?.let { (l, s) -> cards = l; silent = s }
+            withContext(Dispatchers.IO) { runCatching { vault.keepNotes() }.getOrNull() }?.let { notes = it }
             // The same things To read lists: links from anywhere, then files and titles.
             withContext(Dispatchers.IO) { runCatching { vault.savedLinks().size + vault.readList().count { !it.done && it.url.isEmpty() } }.getOrNull() }?.let { reading = it }
         }
@@ -925,37 +950,151 @@ class MainActivity : ComponentActivity() {
                 refresh++
             }
         }
-        fun moveTo(card: InboxCard, to: String): SaveResult {
+        /** Gone from the screen at once; the files follow, and whatever could not be deleted comes back. */
+        fun show(rels: Set<String>, to: String, into: String) { cards = cards?.map { if (it.rel in rels) it.copy(to = to, line = "", into = into) else it } }
+        fun say(rel: String, words: String) { cards = cards?.map { if (it.rel == rel) it.copy(title = words.lines().first(), words = words, about = "") else it } }
+        fun hide(rels: Set<String>) { cards = cards?.filter { it.rel !in rels } }
+        fun moveTo(card: InboxCard, to: String, into: String = "", known: String = "", labels: List<String>? = null): SaveResult {
             val place = Place.notAgents.firstOrNull { it.label == to }
-            val line = if (place == null) "" else placeOf(place, card.words).second
-            return vault.moveCard(card, to, line) { rel -> sendOn(vault, to, line, card.words, rel) }
+            val line = known.ifEmpty { if (place == null) "" else placeOf(place, card.words).second }
+            return vault.moveCard(card, to, line, into) { rel -> sendOn(vault, to, line, card.words, rel, into, labels) }
         }
         /** The card as it is written now, for taking a move back. */
         fun now(rel: String) = vault.readText(rel)?.let { InboxCard.parse(rel, it) }
-        val open = data?.todos.orEmpty() + data?.undated.orEmpty()
+        fun putBack(card: InboxCard): SaveResult = now(card.rel)?.let { moveTo(it, card.to, card.into, card.line) } ?: SaveResult.Conflict
+        fun nameOf(rel: String) = notes.firstOrNull { it.rel == rel }?.let { NoteName(it.rel, it.name, it.isList) }
+        fun putRight(card: InboxCard, words: String): SaveResult {
+            val today = TodoFormat.today()
+            val was = MemoParser.todo(card.words, card.day.ifEmpty { today }).title
+            var line = ""
+            val r = vault.reword(
+                card, words,
+                task = { raw, done -> MemoParser.reworded(raw, card.words, words, card.day.ifEmpty { today }, today, done)?.also { line = it } },
+                added = if (card.added.isEmpty()) "" else nameOf(card.into)?.let { MemoParser.toNote(words, listOf(it))?.second } ?: words,
+            )
+            if (r == SaveResult.Saved && line.isNotEmpty()) {
+                val title = MemoParser.todo(words, today).title
+                PlanStore.reworded(this, was, title, line)
+                if (!words.equals(title, ignoreCase = true)) PlanStore.keepSaid(this, title, words)
+            }
+            return r
+        }
+        /** The card with its words put right first, if they were. Null when that could not be saved. */
+        fun ready(card: InboxCard, words: String?): InboxCard? =
+            if (words == null || words == card.words) card else if (putRight(card, words) == SaveResult.Saved) now(card.rel) else null
+        val open = (data?.todos.orEmpty() + data?.undated.orEmpty()).filter { it.rawTaskText !in gone }
+        val recent = LocalDate.now().minusDays(7).toString()
+        val sources = remember(cards) { InboxCard.todoSources(cards.orEmpty()) }
+        val inPlan = remember(refresh, tick) {
+            listOf(LocalDate.now().plusDays(1) to "tomorrow", LocalDate.now() to "today").flatMap { (day, name) ->
+                PlanStore.plan(this, day)?.steps.orEmpty().filter { it.raw.isNotEmpty() }.map { it.raw to "${it.label} in $name's plan" }
+            }.toMap()
+        }
+        reader?.let { l ->
+            com.rohan.calmports.read.ReaderScreen(
+                vault, titles, l, onClose = { reader = null },
+                onDone = { reader = null; run("Finished", null) { if (vault.markLink(l, com.rohan.calmports.read.Links.LET_GO)) SaveResult.Saved else SaveResult.Conflict } },
+            )
+            return
+        }
         MemoInboxContent(
             MemoInboxUi(
-                TodoFormat.today(), cards, open, keep, todosKnown = data?.vaultConnected == true,
+                TodoFormat.today(), cards?.filter { it.to.isEmpty() || it.day >= recent }, open, notes.filter { !it.card.archived && !it.card.trashed }, todosKnown = data?.vaultConnected == true,
                 events = data?.agenda.orEmpty().flatMap { it.items }.count { it.kind == com.rohan.calmports.home.Kind.Event },
-                reading = reading, connected = data?.vaultConnected ?: true, notice = notice, canUndo = undo != null,
+                reading = reading, connected = data?.vaultConnected ?: true, notice = notice, canUndo = undo != null, silent = silent,
+                finished = data?.finished.orEmpty().filter { it.rawTaskText !in gone }, sources = sources, inPlan = inPlan,
+                names = remember(notes) { notes.associate { it.rel to it.name } },
             ),
             object : MemoInboxActions {
                 override fun back() = pop()
-                override fun move(card: InboxCard, to: String) {
+                override fun move(cards: List<InboxCard>, to: String, words: String?, labels: List<String>?) {
+                    val card = cards.singleOrNull() ?: return moveAll(cards, to, "", to, labels)
                     if (to == InboxCard.CALENDAR) {
-                        val t = MemoParser.todo(card.words, TodoFormat.today())
+                        val t = MemoParser.todo(words ?: card.words, TodoFormat.today())
                         val start = runCatching {
                             LocalDate.parse(t.due).atTime(LocalTime.parse(t.at.ifEmpty { "12:00" })).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                         }.getOrDefault(0)
                         if (!CalendarApp.newEvent(this@MainActivity, t.title, startMs = start)) { notice = "No calendar app could open a new event."; return }
                     }
-                    run("Moved to $to", { now(card.rel)?.let { moveTo(it, card.to) } ?: SaveResult.Conflict }) { moveTo(card, to) }
+                    // Shown in its new place straight away, so the next one can come up.
+                    show(setOf(card.rel), to, "")
+                    run("Moved to $to", { putBack(card) }) { ready(card, words)?.let { moveTo(it, to, labels = labels) } ?: SaveResult.Conflict }
                 }
-                override fun letGo(card: InboxCard) =
-                    run("Let go", { vault.changeFile(card.rel, "undo let go", InboxCard::waiting) }) { vault.changeFile(card.rel, "let go", InboxCard::letGo) }
+                override fun addTo(cards: List<InboxCard>, note: com.rohan.calmports.keep.KeepNote, words: String?) {
+                    val card = cards.singleOrNull() ?: return moveAll(cards, InboxCard.KEEP, note.rel, note.name)
+                    show(setOf(card.rel), InboxCard.KEEP, note.rel)
+                    run("Added to ${note.name}", { putBack(card) }) {
+                        ready(card, words)?.let { moveTo(it, InboxCard.KEEP, note.rel, addedTo(NoteName(note.rel, note.name, note.isList), it.words)) } ?: SaveResult.Conflict
+                    }
+                }
+                private fun moveAll(cards: List<InboxCard>, to: String, into: String, name: String, labels: List<String>? = null) {
+                    show(cards.mapTo(HashSet()) { it.rel }, to, into)
+                    scope.launch {
+                        val went = withContext(Dispatchers.IO) { cards.filter { c -> runCatching { moveTo(c, to, into, labels = labels) }.getOrNull() == SaveResult.Saved } }
+                        notice = if (went.size == cards.size) "Moved ${went.size} to $name" else "Moved ${went.size}. ${cards.size - went.size} couldn't be moved."
+                        undo = if (went.isEmpty()) null else ({
+                            // The last one in is the first one out, so each is still where it was put.
+                            went.asReversed().map { putBack(it) }.firstOrNull { it != SaveResult.Saved } ?: SaveResult.Saved
+                        })
+                        tick++
+                        refresh++
+                    }
+                }
+                override fun reword(card: InboxCard, words: String) {
+                    // Shown at once.
+                    say(card.rel, words.trim())
+                    run("Changed", { now(card.rel)?.let { putRight(it, card.words) } ?: SaveResult.Conflict }) { putRight(card, words.trim()) }
+                }
+                override fun delete(cards: List<InboxCard>) {
+                    val rels = cards.mapTo(HashSet()) { it.rel }
+                    hide(rels)
+                    scope.launch {
+                        val all = withContext(Dispatchers.IO) { cards.map { c -> c to runCatching { vault.deleteCard(c) }.getOrElse { com.rohan.calmports.vault.Deleted(SaveResult.IoError(it.message.orEmpty())) } } }
+                        val out = all.filter { it.second.result == SaveResult.Saved }
+                        val one = out.singleOrNull()?.takeIf { all.size == 1 }
+                        notice = when {
+                            out.size < all.size -> if (all.size == 1) "Couldn't delete that." else "Deleted ${out.size}. ${all.size - out.size} couldn't be deleted."
+                            one == null -> "Deleted ${out.size}"
+                            one.second.taken -> "Deleted, and taken out of ${one.first.to}"
+                            one.first.to == InboxCard.CALENDAR -> "Deleted here. The event is still in your calendar."
+                            else -> "Deleted"
+                        }
+                        undo = if (out.isEmpty()) null else ({ out.asReversed().map { it.second.back() }.firstOrNull { it != SaveResult.Saved } ?: SaveResult.Saved })
+                        tick++
+                        refresh++
+                    }
+                }
+                override fun deleteTodo(todo: AgendaItem) {
+                    gone = gone + todo.rawTaskText
+                    var out: com.rohan.calmports.vault.Deleted? = null
+                    run("Deleted", { out?.back?.invoke() ?: SaveResult.Conflict }) {
+                        vault.deleteTodo(todo.sourceRel, todo.rawTaskText, sources[TodoFormat.parseTaskText(todo.rawTaskText).title]).also { out = it }.result
+                    }
+                }
+                override fun open(card: InboxCard) {
+                    lifecycleScope.launch {
+                        val file = if (card.url.isEmpty()) withContext(Dispatchers.IO) { runCatching { vault.noteFile(card.file) }.getOrNull() } else null
+                        val intent = if (file == null) Intent(Intent.ACTION_VIEW, Uri.parse(card.url))
+                        else Intent(Intent.ACTION_VIEW).setDataAndType(file, contentResolver.getType(file)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        if (card.url.isEmpty() && file == null || runCatching { startActivity(intent) }.isFailure) { undo = null; notice = "No app can open this." }
+                    }
+                }
+                override fun read(card: InboxCard) {
+                    scope.launch {
+                        reader = withContext(Dispatchers.IO) { runCatching { vault.savedLinks().firstOrNull { card.rel in it.cards } }.getOrNull() }
+                            ?: com.rohan.calmports.read.SavedLink(card.url, card.title, card.title, cards = listOf(card.rel))
+                    }
+                }
+                override fun seen() { notice = ""; undo = null }
                 override fun tick(todo: AgendaItem) =
                     run("Done", { vault.reopenTodo(todo.sourceRel, TodoFormat.tickedText(todo.rawTaskText), todo.rawTaskText) }) { vault.tickNow(todo.sourceRel, todo.rawTaskText) }
-                override fun keep() = push(Page.Keep)
+                override fun reopen(todo: AgendaItem) {
+                    val raw = TodoFormat.untickedText(todo.rawTaskText)
+                    run("Back on your list", { vault.tickAgain(todo.sourceRel, raw, todo.rawTaskText) }) { vault.reopenTodo(todo.sourceRel, todo.rawTaskText, raw) }
+                }
+                override fun details(todo: AgendaItem) { shownItem = todo }
+                override fun keep() { keepStart = null; push(Page.Keep) }
+                override fun openNote(rel: String) { keepStart = rel; push(Page.Keep) }
                 override fun calendar() { pages.clear(); scope.launch { pager.scrollToPage(CALENDAR) } }
                 override fun toRead() = push(Page.ToRead)
                 override fun undo() { undo?.let { back -> run("Undone", null, back) } }
@@ -1131,6 +1270,12 @@ class MainActivity : ComponentActivity() {
 
         // Memo: hold to record, tap to type, check the pieces, then Go.
         val memo = remember { MemoState() }
+        /** The notes in Keep, so "add eggs to Groceries" knows which one is meant. Read again each time Memo opens. */
+        var noteNames by remember { mutableStateOf<List<NoteName>?>(null) }
+        suspend fun readNames() = withContext(Dispatchers.IO) {
+            runCatching { vault.keepNotes().filter { !it.card.archived && !it.card.trashed && it.title.isNotEmpty() }.map { NoteName(it.rel, it.title, it.isList) } }.getOrDefault(emptyList())
+        }
+        LaunchedEffect(memo.open) { if (memo.open) noteNames = readNames() }
         val hold = remember { MemoHold(this@MainActivity) }
         androidx.compose.runtime.DisposableEffect(Unit) { onDispose { hold.cancel() } }
         val jobs by JobStore.jobs.collectAsState()
@@ -1187,8 +1332,18 @@ class MainActivity : ComponentActivity() {
         }
 
         /** A memo always goes to the Inbox first, and from there to its place. One that isn't clear waits in the Inbox. */
-        fun fileMemo(place: Place, text: String, unsure: Boolean): Filed = runCatching {
+        fun fileMemo(place: Place, text: String, unsure: Boolean, note: NoteName? = null): Filed = runCatching {
+            if (note != null) {
+                val line = addedTo(note, text)
+                return@runCatching vault.throughInbox(text, InboxCard.KEEP, line, note.rel) { rel -> sendOn(vault, InboxCard.KEEP, line, text, rel, note.rel) }
+            }
             val (to, line) = placeOf(place, text)
+            // "#clinic" is a label for something kept; a to-do has its own use for it.
+            if (place == Place.Kula) com.rohan.calmports.keep.LabelSense.tagged(text).let { (bare, tags) ->
+                if (tags.isEmpty()) return@let
+                val sense = com.rohan.calmports.keep.LabelSense(vault.keepNotes())
+                return@runCatching vault.throughInbox(bare, if (unsure) "" else to, line, labels = tags.map(sense::spelled)) { rel -> sendOn(vault, to, line, bare, rel) }
+            }
             if (unsure) vault.throughInbox(text, "") { SaveResult.Saved }
             else vault.throughInbox(text, to, line) { rel -> sendOn(vault, to, line, text, rel) }
         }.getOrElse { Filed(SaveResult.IoError(it.message.orEmpty()), "") }
@@ -1245,7 +1400,7 @@ class MainActivity : ComponentActivity() {
                 val todos = ArrayList<com.rohan.calmports.home.QuickAction.Todo>()
                 val cards = ArrayList<String>()
                 parts.filter { it.place in setOf(Place.Todo, Place.Read, Place.Kula) }.forEach { p ->
-                    val filed = withContext(Dispatchers.IO) { fileMemo(p.place, p.text, p.unsure) }
+                    val filed = withContext(Dispatchers.IO) { fileMemo(p.place, p.text, p.unsure, p.into) }
                     val r = filed.result
                     if (r == SaveResult.Saved) {
                         saved++
@@ -1263,17 +1418,22 @@ class MainActivity : ComponentActivity() {
                 }
                 val sending = made.count { it.state == JobState.Queued } + follow.size
                 val waiting = made.count { it.state == JobState.Stuck } + kept + events.size
-                if (todos.size == parts.size) {
-                    val one = todos[0]
-                    val day = listOf(TodoFormat.dayLabel(one.due, TodoFormat.today()), one.at).filter { it.isNotEmpty() }.joinToString(" ")
-                    say(if (todos.size > 1) "${todos.size} to-dos saved" else "To-do: ${one.title}" + if (day.isEmpty()) "" else ", $day") {
+                if (cards.size == parts.size && MemoParser.clear(parts)) {
+                    val one = todos.singleOrNull()
+                    val note = parts.mapNotNull { it.into }.distinct().singleOrNull()?.takeIf { todos.isEmpty() }
+                    val day = one?.let { listOf(TodoFormat.dayLabel(it.due, TodoFormat.today()), it.at).filter { w -> w.isNotEmpty() }.joinToString(" ") }.orEmpty()
+                    say(
+                        when {
+                            note != null -> "Added to ${note.name}" + if (parts.size == 1) ": " + addedTo(note, parts[0].text).let(InboxCard::spread).replace("\n", ", ").ifEmpty { parts[0].text } else ""
+                            parts.size > 1 -> if (todos.size == parts.size) "${todos.size} to-dos saved" else "${parts.size} things saved"
+                            else -> "To-do: ${one?.title}" + if (day.isEmpty()) "" else ", $day"
+                        },
+                    ) {
                         lifecycleScope.launch {
-                            val back = withContext(Dispatchers.IO) { todos.map { runCatching { vault.removeTodoLine(it.line()) }.getOrNull() }.also { back ->
-                                if (back.all { it == SaveResult.Saved }) cards.forEach { rel -> vault.changeFile(rel, "undo memo", InboxCard::letGo) }
-                            } }
+                            val back = withContext(Dispatchers.IO) { cards.map { rel -> runCatching { takeBack(vault, rel) }.getOrDefault(false) } }
                             refresh++
                             // The words are still here, so they can go somewhere else instead.
-                            if (back.all { it == SaveResult.Saved }) memo.type(words.ifEmpty { parts.joinToString("\n") { it.text } }) else say("Couldn't take that back. It's in your to-dos.")
+                            if (back.all { it }) memo.type(words.ifEmpty { parts.joinToString("\n") { it.text } }) else say("Couldn't take that back. It's still where it was put.")
                         }
                     }
                 } else say(
@@ -1288,8 +1448,12 @@ class MainActivity : ComponentActivity() {
         }
 
         fun review(text: String) {
-            val parts = MemoParser.parse(text, ready, TodoFormat.today(), jobs)
-            if (parts.isEmpty()) memo.close() else if (MemoParser.onlyTodos(parts)) sendOff(parts) else memo.check(parts)
+            lifecycleScope.launch {
+                // Said before the notes were read: wait for them, or a note you named would be missed.
+                val names = noteNames ?: readNames().also { noteNames = it }
+                val parts = MemoParser.parse(text, ready, TodoFormat.today(), jobs, names)
+                if (parts.isEmpty()) memo.close() else if (MemoParser.clear(parts)) sendOff(parts) else memo.check(parts)
+            }
         }
 
         // Templates: opened by an event with the same name, by saying the name, or from Memo.
@@ -1381,7 +1545,7 @@ class MainActivity : ComponentActivity() {
             return false
         }
 
-        fun typedParts() = MemoParser.parse(memo.text, ready, TodoFormat.today(), jobs)
+        fun typedParts() = MemoParser.parse(memo.text, ready, TodoFormat.today(), jobs, noteNames.orEmpty())
         val memoActions = object : MemoActions {
             override fun typed(text: String) { if (memo.ask == null) JobStore.saveDraft(this@MainActivity, text) }
             override fun template(t: Template) = openTemplate(t)
@@ -1451,7 +1615,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     Templates.spoken(text, templates)?.let { (t, rest) -> JobStore.saveDraft(this@MainActivity, ""); return openTemplate(t, rest) }
                     val parts = typedParts()
-                    if (MemoParser.sure(parts, ready) || MemoParser.onlyTodos(parts)) sendOff(parts) else memo.check(parts)
+                    if (MemoParser.sure(parts, ready) || MemoParser.clear(parts)) sendOff(parts) else memo.check(parts)
                 }
             }
             override fun go() = sendOff(memo.parts)
@@ -1695,7 +1859,7 @@ class MainActivity : ComponentActivity() {
         }
         MemoContent(
             memo, hold.words, hold.level, hold.active, readiness, jobs,
-            nextLabel = memo.ask?.button ?: if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready) || MemoParser.onlyTodos(typedParts())) "Send" else "Next",
+            nextLabel = memo.ask?.button ?: if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready) || MemoParser.clear(typedParts())) "Send" else "Next",
             memoActions,
             templates = templates,
         )
@@ -2022,7 +2186,7 @@ class MainActivity : ComponentActivity() {
                 "page:calendar" to { openPagerTab(CALENDAR) },
                 "page:to-read" to { push(Page.ToRead) },
                 "page:kula-inbox" to { push(Page.MemoInbox) },
-                "page:keep" to { push(Page.Keep) },
+                "page:keep" to { keepStart = null; push(Page.Keep) },
                 "page:sync" to { push(Page.Sync) },
                 "page:modes" to { push(Page.Modes) },
                 "page:settings" to { push(Page.Settings) },

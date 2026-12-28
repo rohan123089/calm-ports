@@ -14,6 +14,7 @@ import com.rohan.calmports.kula.RankFormat
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.read.Article
+import com.rohan.calmports.read.LinkJob
 import com.rohan.calmports.read.Links
 import com.rohan.calmports.plan.Templates
 import com.rohan.calmports.read.ReadEntry
@@ -176,30 +177,35 @@ class Vault(private val app: Context) {
      * How a memo gets anywhere: it is written to the Inbox first, then [send] puts it in its place and the card records that.
      * If sending fails the card stays in the Inbox, still needing a place, so nothing said is lost.
      */
-    fun throughInbox(text: String, to: String, line: String = "", send: (rel: String) -> SaveResult): Filed {
+    fun throughInbox(text: String, to: String, line: String = "", into: String = "", labels: List<String> = emptyList(), send: (rel: String) -> SaveResult): Filed {
         var rel = ""
-        val saved = addCaptureResult(text, source = "calm-ports-memo") { rel = it }
+        val saved = addCaptureResult(text, source = "calm-ports-memo", labels = labels) { rel = it }
         if (saved != SaveResult.Saved) return Filed(saved, "")
         if (to.isEmpty()) return Filed(SaveResult.Saved, rel)
         val r = runCatching { send(rel) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
-        if (r == SaveResult.Saved) changeFile(rel, "sent on") { InboxCard.sent(it, to, line, CaptureFormat.localCreatedIso()) }
+        if (r == SaveResult.Saved) changeFile(rel, "sent on") { InboxCard.sent(it, to, line, CaptureFormat.localCreatedIso(), into) }
         return Filed(r, rel)
     }
 
     /** Sends a card that is already in the Inbox to [to], taking it back out of where it went before. */
-    fun moveCard(card: InboxCard, to: String, line: String, send: (rel: String) -> SaveResult): SaveResult {
+    fun moveCard(card: InboxCard, to: String, line: String, into: String = "", send: (rel: String) -> SaveResult): SaveResult {
         val back = takeBack(card)
         if (back != SaveResult.Saved) return back
         if (to.isEmpty()) return changeFile(card.rel, "back to inbox") { InboxCard.waiting(it) }
         val r = runCatching { send(card.rel) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
         if (r != SaveResult.Saved) { changeFile(card.rel, "back to inbox") { InboxCard.waiting(it) }; return r }
-        return changeFile(card.rel, "sent on") { InboxCard.sent(it, to, line, CaptureFormat.localCreatedIso()) }
+        return changeFile(card.rel, "sent on") { InboxCard.sent(it, to, line, CaptureFormat.localCreatedIso(), into) }
     }
 
     /** Removes what a card became. Something already changed or finished is left as it is, and the move does not happen. */
     private fun takeBack(card: InboxCard): SaveResult = when {
         card.to == InboxCard.TODO && card.line.isNotEmpty() -> removeTodoLine(card.line)
         card.to == InboxCard.TODO -> SaveResult.Conflict
+        card.to == InboxCard.KEEP && card.into.isNotEmpty() -> {
+            val now = readText(card.into)
+            val next = now?.let { n -> readText(card.rel)?.let { KeepNote.withoutAdded(n, card.added.ifEmpty { InboxCard.contents(it) }) } }
+            if (now == null || next == null) SaveResult.Conflict else swapNote(card.into, now, next)
+        }
         card.to == InboxCard.KEEP -> {
             val rel = "Keep/" + card.rel.substringAfterLast('/')
             if (uriFor(rel) == null) SaveResult.Conflict else changeFile(rel, "moved out of keep") { KeepFormat.withArchived(it, true) }
@@ -211,13 +217,19 @@ class Vault(private val app: Context) {
         else -> SaveResult.Saved
     }
 
-    /** Makes the Keep card for an Inbox card, or brings back the one it had. */
-    fun keepFromInbox(rel: String): SaveResult {
+    /** Adds what an Inbox card holds, or only [added], to the end of a note that is already in Keep. */
+    fun addToKeepNote(note: String, card: String, added: String = ""): SaveResult {
+        val words = added.ifEmpty { readText(card)?.let(InboxCard::contents) ?: return SaveResult.Conflict }
+        return changeFile(note, "add to note") { KeepNote.withAdded(it, words) }
+    }
+
+    /** Makes the Keep card for an Inbox card, or brings back the one it had. [labels] are the ones chosen for it, if that was asked. */
+    fun keepFromInbox(rel: String, labels: List<String>? = null): SaveResult {
         val text = readText(rel) ?: return SaveResult.Conflict
         val to = "Keep/" + rel.substringAfterLast('/')
-        if (uriFor(to) != null) return changeFile(to, "back in keep") { Frontmatter.setFields(it, mapOf("archived" to "false")) }
+        if (uriFor(to) != null) return changeFile(to, "back in keep") { t -> Frontmatter.setFields(t, mapOf("archived" to "false")).let { if (labels == null) it else KeepFormat.withLabels(it, labels) } }
         return synchronized(writeLock) {
-            if (createNew(to, KeepFormat.withRank(InboxCard.keepText(text, CaptureFormat.localCreatedIso()), RankFormat.nextAfter(keepNotes().map { it.card.rank })), "keep it")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
+            if (createNew(to, KeepFormat.withRank(InboxCard.keepText(text, CaptureFormat.localCreatedIso()).let { if (labels == null) it else KeepFormat.withLabels(it, labels) }, RankFormat.nextAfter(keepNotes().map { it.card.rank })), "keep it")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
         }
     }
 
@@ -334,6 +346,9 @@ class Vault(private val app: Context) {
     /** Opens a to-do again that was just ticked. */
     fun reopenTodo(rel: String, ticked: String, raw: String): SaveResult = changeTodo(rel, "undo tick to-do") { Templates.reopened(it, ticked, raw) }
 
+    /** Ticks a to-do that was just opened again, with the day it had before. */
+    fun tickAgain(rel: String, raw: String, ticked: String): SaveResult = changeTodo(rel, "undo reopen to-do") { Templates.tickedAgain(it, raw, ticked) }
+
     /** Ticks a to-do as it stands now, for when the list was read a while ago. */
     fun tickNow(rel: String, raw: String): SaveResult = changeTodo(rel, "tick to-do") { TodoFormat.tickByText(it, raw) }
 
@@ -401,6 +416,7 @@ class Vault(private val app: Context) {
             val rel = VaultLogic.uniqueRelPath(baseRel) { uriFor(it) != null }
             if (createNew(rel, note, "quick capture")) {
                 onSaved(rel)
+                if (Links.shared(body).isNotEmpty()) LinkJob.soon(app)
                 SaveResult.Saved
             } else {
                 SaveResult.IoError("Could not create capture")
@@ -448,6 +464,7 @@ class Vault(private val app: Context) {
         val lines = ReadList.linesFor(text, subject, TodoFormat.today())
         if (lines.isEmpty()) return SaveResult.IoError("Nothing to save")
         return if (changeReadList("add to read") { note -> lines.fold(note) { n, line -> ReadList.add(n, line) } }) {
+            if (ReadList.linkIn(text).isNotEmpty()) LinkJob.soon(app)
             SaveResult.Saved
         } else {
             SaveResult.IoError("Could not update To read")
@@ -496,15 +513,18 @@ class Vault(private val app: Context) {
     fun savedLinks(cards: Int = 120): List<SavedLink> = Links.merge(
         readList(),
         recentCaptures(cards).mapNotNull { (rel, item) ->
-            val url = item.url.ifEmpty { ReadList.linkIn(item.body) }
+            val shared = item.url.ifEmpty { Links.shared(item.body) }
+            val url = shared.ifEmpty { ReadList.linkIn(item.body) }
             if (url.isEmpty() || item.status != "new") return@mapNotNull null
             val text = item.body.replace(item.url, " ").replace(url, " ").replace(Regex("\\s+"), " ").trim()
-            val title = if (Links.isBare(item.title, url)) "" else item.title.replace(url, "").trim().trimEnd(':', '-').trim()
+            val bare = item.title.replace(Regex("https?://\\S+"), " ").trim().trimEnd(':', '-').trim()
+            val title = if (bare.isEmpty() || Links.isBare(item.title, url)) "" else if (shared.isEmpty()) bare else Links.face(bare).title
             SavedLink(
                 url, title,
                 words = listOf(title, text.take(600), item.why, item.description).filter { it.isNotBlank() }.joinToString(" "),
                 mark = item.labels.firstOrNull { it in Links.marks }.orEmpty(),
                 added = item.created.take(10), cards = listOf(rel),
+                about = item.description, shared = shared.isNotEmpty(),
                 notes = if (Regex("(?m)^## ").containsMatchIn(item.body)) item.body.replace(url, "").trim() else "",
             )
         },
@@ -554,6 +574,103 @@ class Vault(private val app: Context) {
             }.getOrDefault(false)
         }
         list && cards.all { it }
+    }
+
+    /** Writes down what a link turned out to be, everywhere it is saved. */
+    fun describeLink(link: SavedLink, url: String, title: String?, who: String, about: String): Boolean = synchronized(writeLock) {
+        val list = link.entry == null || title == null ||
+            changeReadList("name link") { it?.let { note -> ReadList.mark(note, link.url, link.mark.ifEmpty { null }, title) } }
+        val cards = !link.shared || link.cards.map { rel ->
+            changeFile(rel, "name link") { VaultLogic.describeCard(it, url, title, who, about) } == SaveResult.Saved
+        }.all { it }
+        list && cards
+    }
+
+    /**
+     * Deletes a card and what it became, as long as that is still as it was sent: something finished or edited since is left.
+     * The card's note is only put away in the vault, so it can be brought back with [Deleted.back].
+     */
+    fun deleteCard(card: InboxCard): Deleted = synchronized(writeLock) {
+        val before = readText(card.rel) ?: return Deleted(SaveResult.Conflict)
+        val listed = if (card.url.isEmpty()) emptyList() else readList().filter { !it.done && it.url.isNotEmpty() && Links.key(it.url) == Links.key(card.url) }
+        val mine = card.to == InboxCard.TODO || card.to == InboxCard.KEEP || card.to == InboxCard.READ && card.line.isNotEmpty()
+        val out = if (mine) takeBack(card) else SaveResult.Conflict
+        if (out != SaveResult.Saved && out != SaveResult.Conflict) return Deleted(out)
+        val taken = out == SaveResult.Saved
+        val put = changeFile(card.rel, "delete", InboxCard::letGo)
+        if (put != SaveResult.Saved) { if (taken) putBack(card); return Deleted(put) }
+        val gone = listed.filter { it.raw != card.line && removeFromRead(it) }
+        Deleted(SaveResult.Saved, taken) {
+            val r = changeFile(card.rel, "undo delete") { before }
+            gone.forEach { e -> changeReadList("undo delete") { ReadList.add(it, e.raw) } }
+            if (r == SaveResult.Saved && taken) putBack(card) else r
+        }
+    }
+
+    private fun putBack(card: InboxCard): SaveResult = when (card.to) {
+        InboxCard.TODO -> addTodoLineResult(card.line)
+        InboxCard.KEEP -> if (card.into.isNotEmpty()) addToKeepNote(card.into, card.rel, card.added) else changeFile("Keep/" + card.rel.substringAfterLast('/'), "undo delete") { KeepFormat.withArchived(it, false) }
+        else -> if (changeReadList("undo delete") { ReadList.add(it, card.line) }) SaveResult.Saved else SaveResult.IoError("Could not update To read")
+    }
+
+    /** Takes a to-do off its list with the steps under it, and puts away the memo it came from. */
+    fun deleteTodo(rel: String, raw: String, card: InboxCard?): Deleted = synchronized(writeLock) {
+        val before = readText(rel) ?: return Deleted(SaveResult.Conflict)
+        val after = Templates.withoutTask(before, raw) ?: return Deleted(SaveResult.Conflict)
+        if (!writeExisting(rel, after, "delete to-do", before)) return Deleted(SaveResult.IoError("Write failed"))
+        val memo = card?.let { readText(it.rel) }
+        val put = memo != null && changeFile(card.rel, "delete", InboxCard::letGo) == SaveResult.Saved
+        Deleted(SaveResult.Saved, true) {
+            val r = swapNote(rel, after, before)
+            if (r == SaveResult.Saved && put) changeFile(card!!.rel, "undo delete") { memo!! } else r
+        }
+    }
+
+    /**
+     * Puts a card's words right, here and in what it became: the to-do keeps its day unless the new words name another, and the
+     * note is changed only where these words are. [task] gives the to-do's new line from its old one, [added] what the note gets.
+     */
+    fun reword(card: InboxCard, words: String, task: (raw: String, done: Boolean) -> String?, added: String = ""): SaveResult = synchronized(writeLock) {
+        val text = readText(card.rel) ?: return SaveResult.Conflict
+        var next = InboxCard.withWords(text, words)
+        if (card.to == InboxCard.TODO && card.line.isNotEmpty()) {
+            val raw = card.line.removePrefix("- [ ] ").trim()
+            val title = com.rohan.calmports.home.Agenda.stripMeta(TodoFormat.parseTaskText(raw).title)
+            val all = todoFiles().flatMap { f -> TodoFormat.listTasks(f.text).map { f to it } }
+            val same = all.filter { (_, t) -> com.rohan.calmports.home.Agenda.stripMeta(TodoFormat.parseTaskText(t.text).title) == title }
+            val hits = same.filter { !it.second.done && it.second.text.trim() == raw }.ifEmpty { same.filter { !it.second.done } }.ifEmpty { same }
+            if (hits.size > 1) return SaveResult.Conflict
+            // Taken off the list since: only the memo is left to put right.
+            hits.singleOrNull()?.let { (f, t) ->
+                val new = task(t.text, t.done) ?: return SaveResult.Conflict
+                val lines = f.text.replace("\r\n", "\n").split('\n').toMutableList()
+                lines[t.lineIndex] = "${t.indent}- [${if (t.done) "x" else " "}] $new"
+                if (!writeExisting(f.rel, lines.joinToString("\n"), "reword to-do", f.text)) return SaveResult.IoError("Write failed")
+                next = InboxCard.withLine(next, "- [ ] " + TodoFormat.untickedText(new))
+            }
+        } else if (card.to == InboxCard.KEEP) {
+            val note = readText(card.keepRel) ?: return SaveResult.Conflict
+            val old = card.added.ifEmpty { InboxCard.contents(text) }
+            val new = KeepNote.replaced(note, old, added.ifEmpty { InboxCard.contents(next) }) ?: return SaveResult.Conflict
+            val r = swapNote(card.keepRel, note, new)
+            if (r != SaveResult.Saved) return r
+            next = InboxCard.withLine(next, InboxCard.oneLine(added))
+        }
+        changeFile(card.rel, "reword") { next }
+    }
+
+    /** Deletes a link everywhere it is saved: its line on the list, and every Inbox card holding it. */
+    fun deleteLink(link: SavedLink): Deleted = synchronized(writeLock) {
+        val before = link.cards.associateWith { readText(it) }
+        val gone = before.filter { (rel, text) -> text != null && changeFile(rel, "delete", InboxCard::letGo) == SaveResult.Saved }
+        val listed = link.entry != null && removeFromRead(link.entry)
+        val back = {
+            gone.forEach { (rel, text) -> changeFile(rel, "undo delete") { text!! } }
+            if (!listed || changeReadList("undo delete") { ReadList.add(it, link.entry!!.raw) }) SaveResult.Saved else SaveResult.IoError("Could not update To read")
+        }
+        if (gone.size == link.cards.size && (listed || link.entry == null)) return Deleted(SaveResult.Saved, listed, back)
+        back()
+        Deleted(SaveResult.Conflict)
     }
 
     /** Takes the line off the list. A dropped file stays in the vault. */
@@ -808,6 +925,9 @@ data class VaultOcrDoc(
     val body: String,
     val sourceRel: String = "",
 )
+
+/** What came of deleting something. [taken]: it was removed from the place it had gone to as well. */
+class Deleted(val result: SaveResult, val taken: Boolean = false, val back: () -> SaveResult = { SaveResult.Conflict })
 
 /** What happened to a memo, and the Inbox card that holds it. */
 data class Filed(val result: SaveResult, val rel: String)

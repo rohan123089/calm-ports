@@ -335,9 +335,9 @@ private fun DotBar(dots: List<Dot>, hour: Int) {
     }
 }
 
-private fun DrawScope.stroke() = Stroke(width = size.minDimension * 0.095f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+internal fun DrawScope.stroke() = Stroke(width = size.minDimension * 0.095f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-private fun DrawScope.drawTodoIcon(c: Color) {
+internal fun DrawScope.drawTodoIcon(c: Color) {
     val w = size.width; val h = size.height; val s = stroke()
     listOf(0.28f, 0.52f, 0.76f).forEach { y ->
         drawCircle(c, radius = w * 0.055f, center = Offset(w * 0.2f, h * y))
@@ -345,7 +345,7 @@ private fun DrawScope.drawTodoIcon(c: Color) {
     }
 }
 
-private fun DrawScope.drawEventIcon(c: Color) {
+internal fun DrawScope.drawEventIcon(c: Color) {
     val w = size.width; val h = size.height; val s = stroke()
     drawRoundRect(c, Offset(w * 0.14f, h * 0.22f), Size(w * 0.72f, h * 0.64f), CornerRadius(w * 0.1f), style = s)
     drawLine(c, Offset(w * 0.14f, h * 0.42f), Offset(w * 0.86f, h * 0.42f), s.width)

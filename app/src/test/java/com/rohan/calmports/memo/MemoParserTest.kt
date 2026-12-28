@@ -46,12 +46,12 @@ class MemoParserTest {
     }
 
     @Test fun savesOnlyClearTodosWithoutChecking() {
-        assertTrue(MemoParser.onlyTodos(parse("Remind me to email Dr. Lee tomorrow")))
-        assertTrue(MemoParser.onlyTodos(parse("Buy milk. Call mom tomorrow")))
-        assertFalse(MemoParser.onlyTodos(parse("Buy milk. Ask Claude to plan the page")))
-        assertFalse(MemoParser.onlyTodos(parse("Something about dots breathing")))
-        assertFalse(MemoParser.onlyTodos(parse("Lunch with Sam on Friday at noon")))
-        assertFalse(MemoParser.onlyTodos(emptyList()))
+        assertTrue(MemoParser.clear(parse("Remind me to email Dr. Lee tomorrow")))
+        assertTrue(MemoParser.clear(parse("Buy milk. Call mom tomorrow")))
+        assertFalse(MemoParser.clear(parse("Buy milk. Ask Claude to plan the page")))
+        assertFalse(MemoParser.clear(parse("Something about dots breathing")))
+        assertFalse(MemoParser.clear(parse("Lunch with Sam on Friday at noon")))
+        assertFalse(MemoParser.clear(emptyList()))
     }
 
     @Test fun neverPicksAnAgentThatIsNotReady() =
@@ -112,5 +112,55 @@ class MemoParserTest {
         assertEquals("Lunch with Sam", t.title)
         assertEquals("12:00", t.at)
         assertEquals("2026-12-25", t.due)
+    }
+
+    private val shop = NoteName("Keep/g.md", "Groceries", list = true)
+    private val clinic = NoteName("Keep/c.md", "SEVA clinic")
+    private val notes = listOf(shop, clinic, NoteName("Keep/t1.md", "Trip"), NoteName("Keep/t2.md", "Trips"), NoteName("Keep/n.md", "Notes"))
+
+    @Test fun aNoteYouNameIsWhereItGoes() {
+        fun said(s: String) = MemoParser.toNote(s, notes)?.let { it.first.name to it.second }
+        assertEquals("Groceries" to "Eggs", said("Add eggs to Groceries"))
+        assertEquals("Groceries" to "Eggs", said("please add eggs to my grocery list."))
+        assertEquals("Groceries" to "Eggs and milk", said("add to groceries eggs and milk"))
+        assertEquals("Groceries" to "Eggs\nMilk\nRice", said("Add eggs, milk and rice to the groceries note in Keep"))
+        assertEquals("Groceries" to "Oat milk", said("Groceries: oat milk"))
+        assertEquals("SEVA clinic" to "Talk to Mary, then Sam", said("put talk to Mary, then Sam in SEVA clinic"))
+        // Two notes could be meant, or none.
+        for (no in listOf("add Rome to trip", "add eggs to the basket", "add eggs to notes", "Buy groceries", "Go to groceries", "add groceries", "todo: eggs")) assertNull(no, said(no))
+    }
+
+    @Test fun aNamedNoteIsSavedWithoutChecking() {
+        val p = MemoParser.parse("Add eggs to Groceries. Remind me to call mom tomorrow", phone, today, notes = notes)
+        assertEquals(listOf(shop, null), p.map { it.into })
+        assertEquals(listOf(Place.Kula, Place.Todo), p.map { it.place })
+        assertTrue(MemoParser.clear(p))
+        assertFalse(MemoParser.clear(MemoParser.parse("Add eggs to the basket", phone, today, notes = notes)))
+        assertEquals(Place.Todo, MemoParser.parse("Remind me to add eggs to Groceries", phone, today, notes = notes).single().place)
+        assertEquals(Place.Claude, MemoParser.parse("Ask Claude to add eggs to Groceries", phone, today, notes = notes).single().place)
+    }
+
+    @Test fun rewordingAToDoKeepsWhatItAlreadyHas() {
+        fun re(raw: String, old: String, new: String, done: Boolean = false) = MemoParser.reworded(raw, old, new, "2026-12-20", "2026-12-24", done)
+        // Moved to another day since: that day stays.
+        assertEquals("Buy milk 📅 2026-12-30 [list:: st]", re("Buy mlk 📅 2026-12-30 [list:: st]", "Remind me to buy mlk tomorrow", "Remind me to buy milk tomorrow"))
+        assertEquals("Buy milk 📅 2026-12-25", re("Buy milk 📅 2026-12-21", "buy milk tomorrow", "buy milk friday"))
+        assertEquals("Buy milk", re("Buy milk 📅 2026-12-21", "buy milk tomorrow", "buy milk"))
+        assertEquals("Buy milk 📅 2026-12-21 [at:: 17:00]", re("Buy milk 📅 2026-12-21 [at:: 15:00]", "buy milk tomorrow at 3pm", "buy milk tomorrow at 5pm"))
+        assertEquals("Buy oat milk ✅ 2026-12-22", re("Buy milk ✅ 2026-12-22", "buy milk", "buy oat milk", done = true))
+        assertNull(re("Something else", "buy milk", "buy oat milk"))
+    }
+
+    @Test fun yourToDoListIsToDoEvenIfANoteIsCalledThat() {
+        val all = notes + NoteName("Keep/td.md", "To do list", list = true)
+        for (s in listOf("Add milk to my to-do list", "put milk on the to do list", "add milk to my todo")) {
+            val p = MemoParser.parse(s, phone, today, notes = all).single()
+            assertEquals(s, Place.Todo, p.place)
+            assertNull(s, p.into)
+            assertEquals(s, "Milk", MemoParser.todo(p.text, today).title)
+        }
+        assertEquals("To do list", MemoParser.toNote("add milk to my to do list in Keep", all)?.first?.name)
+        assertEquals("To do list", MemoParser.toNote("add milk to the to do list note", all)?.first?.name)
+        assertNull(MemoParser.toNote("To do: milk", all))
     }
 }
