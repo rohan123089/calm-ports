@@ -1,7 +1,6 @@
 package com.rohan.calmports
 
 import android.appwidget.AppWidgetManager
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -1278,7 +1277,7 @@ class MainActivity : ComponentActivity() {
 
         HorizontalPager(state = pager) { page ->
             when (page) {
-                INBOX -> InboxScreen(refresh, onToRead = { push(Page.ToRead) }, agentsUi, agentActions) { item -> openFromInbox(item, byPackage) }
+                INBOX -> InboxScreen(refresh, onKulaInbox = { push(Page.KulaInbox) }, agentsUi, agentActions) { item -> openFromInbox(item, byPackage) }
                 CALENDAR -> CalendarPage(vault, now, data)
                 else -> {
                     val conversations by MessageInbox.list.collectAsState()
@@ -1343,11 +1342,6 @@ class MainActivity : ComponentActivity() {
                             override fun apps() = push(Page.Apps)
                             override fun modes() = push(Page.Modes)
                             override fun setup() = push(Page.Setup)
-                            override fun capture(voice: Boolean) {
-                                runCatching {
-                                    startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_VOICE, voice))
-                                }
-                            }
                             override fun memo() = memo.type(JobStore.draft(this@MainActivity))
                             override fun memoAction() {
                                 if (queued.isNotEmpty()) return agentActions.stop()
@@ -1364,20 +1358,6 @@ class MainActivity : ComponentActivity() {
                                 hold.start(::heard)
                             }
                             override fun memoHoldEnd() = hold.release()
-                            override fun newTodo() {
-                                runCatching {
-                                    startActivity(Intent(this@MainActivity, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_MODE, CaptureActivity.MODE_TODO))
-                                }
-                            }
-                            override fun newEvent() {
-                                CalendarApp.newEvent(this@MainActivity)
-                            }
-                            override fun timer() {
-                                val timers = Intent(AlarmClock.ACTION_SHOW_TIMERS)
-                                if (runCatching { startActivity(timers) }.isFailure) {
-                                    runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
-                                }
-                            }
                             override fun call() {
                                 dial(this@MainActivity, "")
                             }
@@ -1728,6 +1708,9 @@ class MainActivity : ComponentActivity() {
                 "page:connections" to { push(Page.Connections) },
                 "page:calendar-settings" to { push(Page.CalendarSettings) },
                 "page:drive-accounts" to { push(Page.DriveAccounts) },
+                "do:lens" to { WebSearch.lens(this@MainActivity) },
+                "do:timer" to { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_TIMERS)) } },
+                "do:event" to { CalendarApp.newEvent(this@MainActivity) },
             )
         }
         val shortcutEntries = remember {
@@ -1745,6 +1728,9 @@ class MainActivity : ComponentActivity() {
                 SearchEntry("page:home-apps", SearchKind.Shortcut, "Pinned apps", "Top of app drawer"),
                 SearchEntry("page:connections", SearchKind.Shortcut, "Connections", "Kula, Google Drive, AI apps"),
                 SearchEntry("page:drive-accounts", SearchKind.Shortcut, "Google Drives", "Local sync folders and optional OAuth"),
+                SearchEntry("do:lens", SearchKind.Shortcut, "Google Lens", "Search with the camera"),
+                SearchEntry("do:timer", SearchKind.Shortcut, "Timer", "Opens your clock app"),
+                SearchEntry("do:event", SearchKind.Shortcut, "New event", "Add to your calendar"),
             )
         }
         val systemEntries = remember { SystemSettingsSearch.entries() }
@@ -1930,10 +1916,6 @@ class MainActivity : ComponentActivity() {
             is QuickAction.Assistant -> action.describe()
             null -> null
         }
-        val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!heard.isNullOrBlank()) { query = heard; notice = "" }
-        }
         AppsContent(
             AppsUi(
                 apps = visible,
@@ -1992,12 +1974,6 @@ class MainActivity : ComponentActivity() {
                 }
                 override fun settings() = push(Page.Settings)
                 override fun driveAccounts() = push(Page.DriveAccounts)
-                override fun voice() {
-                    try { speech.launch(WebSearch.voice()) } catch (_: ActivityNotFoundException) { notice = "No voice typing found." }
-                }
-                override fun lens() {
-                    if (!WebSearch.lens(this@MainActivity)) notice = "Google Lens was not found."
-                }
                 override fun copyCalc(value: String) {
                     val cm = getSystemService(android.content.ClipboardManager::class.java)
                     cm?.setPrimaryClip(android.content.ClipData.newPlainText("Calculation", value))
@@ -2108,7 +2084,6 @@ class MainActivity : ComponentActivity() {
                         SearchKind.App -> Unit
                     }
                 }
-                override fun kulaInbox() = push(Page.KulaInbox)
                 override fun toggleHome(app: PortedApp) {
                     Favorites.save(this@MainActivity, Favorites.toggle(favorites, app.packageName))
                     refresh++
@@ -2141,12 +2116,6 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Opens the default messages app, or whichever one the phone offers. */
-    private fun openMessages(byPackage: Map<String, PortedApp>) {
-        val app = runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull()?.let { byPackage[it] }
-        if (app != null) return open(app)
-        runCatching { startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)) }
-            .onFailure { android.widget.Toast.makeText(this, "No messages app found.", android.widget.Toast.LENGTH_SHORT).show() }
-    }
 
     /** Opens an app, after the current mode has had its say. */
     private fun open(app: PortedApp, openAt: (() -> Boolean)? = null) {
@@ -2176,6 +2145,13 @@ class MainActivity : ComponentActivity() {
             service != null -> service.startSession(app, openAt)
             else -> calmOff = CalmOff(app, openAt)
         }
+    }
+
+    private fun openMessages(byPackage: Map<String, PortedApp>) {
+        val app = runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull()?.let { byPackage[it] }
+        if (app != null) return open(app)
+        runCatching { startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)) }
+            .onFailure { android.widget.Toast.makeText(this, "No messages app found.", android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     private fun openNormally(app: PortedApp, openAt: (() -> Boolean)?) {
