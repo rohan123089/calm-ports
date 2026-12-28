@@ -170,6 +170,60 @@ class ScreenshotTest {
         it.check(com.rohan.calmports.memo.MemoParser.parse("Have Claude plan the agents page, then have Antigravity build it. Ask ChatGPT to check it. Remind me to pack", Agent.entries.toSet(), "2026-12-24"))
     })
 
+    private val planning = com.rohan.calmports.plan.Template(1, "Plan tomorrow", listOf("First", "Then", "Later"))
+    @Test fun homeNow() = shoot("home-now", homeDay(DayCard.Now("2026-12-21", 0, "First", "Approach to Edema")))
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun homeNowSmall() = shoot("home-now-small", homeDay(DayCard.Now("2026-12-21", 0, "First", "Approach to Edema")))
+    @Test fun templateFill() = shoot("template-fill", memo {
+        val f = com.rohan.calmports.memo.Filling(
+            planning, today, listOf("Send the form", "Ten questions on edema", "Buy a towel").map { t -> com.rohan.calmports.plan.Choice(t) }, listOf("Approach to Edema", "", ""),
+        )
+        f.at = 1
+        it.fill(f)
+    })
+    private val longWords = "Watch Approach to Edema and fill in the comparison table for heart, liver and kidney causes before lunch"
+    private fun filling(values: List<String>, at: Int) = memo {
+        val f = com.rohan.calmports.memo.Filling(
+            planning, today, listOf("Send the form", "Ten questions on edema", longWords, "Buy a towel").map { t -> com.rohan.calmports.plan.Choice(t) }, values,
+        )
+        f.at = at
+        it.fill(f)
+    }
+    @Test fun templateFillEmpty() = shoot("template-fill-empty", filling(listOf("", "", ""), -1))
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun templateFillSmall() = shoot("template-fill-small", filling(listOf(longWords, "", ""), 1))
+    /** About the room left above a keyboard, with the phone's text at its largest usual size. */
+    @Test
+    @Config(qualifiers = "w360dp-h380dp-320dpi", fontScale = 1.3f)
+    fun templateFillKeyboard() {
+        val screen = filling(listOf("Approach to Edema", "", ""), 1)
+        compose.setContent { CalmTheme { screen() } }
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onRoot().captureRoboImage("build/screenshots/template-fill-keyboard.png")
+    }
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun homeNowLong() = shoot("home-now-long", { HomeContent(home.copy(day = DayCard.Now("2026-12-21", 0, "First", longWords), memoStatus = "Done, and ticked in To-do", memoAction = "Undo"), object : HomeActions {}) })
+    @Test fun homePlanTonight() = shoot("home-plan-tonight") {
+        val plan = AgendaItem("2026-12-21", "21:30", "Plan tomorrow", Kind.Event, startMs = 1)
+        HomeContent(home.copy(now = LocalDateTime.of(2026, 12, 21, 21, 32), next = listOf("Today" to plan, "Today" to call)), object : HomeActions {})
+    }
+    @Test fun memoWithTemplates() = shoot("memo-templates") {
+        val s = androidx.compose.runtime.remember { com.rohan.calmports.memo.MemoState().also { it.type("") } }
+        com.rohan.calmports.memo.MemoContent(s, "", 0f, false, agentsReady, emptyList(), "Next", object : com.rohan.calmports.memo.MemoActions {}, autoFocus = false, templates = listOf(planning))
+    }
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun templateNewSmall() = shoot("template-new-small") {
+        com.rohan.calmports.plan.TemplatesContent(emptyList(), object : com.rohan.calmports.plan.TemplatesActions {}, startWith = com.rohan.calmports.plan.Template(2, "", emptyList()))
+    }
+    @Test fun templates() = shoot("templates") { com.rohan.calmports.plan.TemplatesContent(listOf(planning), object : com.rohan.calmports.plan.TemplatesActions {}) }
+    @Test fun templateNew() = shoot("template-new") {
+        com.rohan.calmports.plan.TemplatesContent(emptyList(), object : com.rohan.calmports.plan.TemplatesActions {}, startWith = com.rohan.calmports.plan.Template(2, "", emptyList()))
+    }
+
     @Test fun homeUnfinished() = shoot("home-unfinished") {
         HomeContent(HomeUi(now = home.now, needsSetup = true), object : HomeActions {})
     }

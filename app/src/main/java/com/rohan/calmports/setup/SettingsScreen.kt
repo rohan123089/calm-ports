@@ -46,6 +46,7 @@ data class SettingsUi(
     val calendar: String? = null,
     val connections: String? = null,
     val gestures: String? = null,
+    val templateCount: Int = 0,
 )
 
 /** "6 pinned, 3 hidden", leaving out what there is none of. */
@@ -60,6 +61,7 @@ interface SettingsActions {
     fun calendar() {}
     fun days() {}
     fun connections() {}
+    fun templates() {}
     fun gestures() {}
 }
 
@@ -95,6 +97,7 @@ fun SettingsContent(ui: SettingsUi, actions: SettingsActions) {
                 ListRow("Modes", detail = "Quiet the phone for a while", trailing = ui.mode ?: "No mode", onClick = actions::modes)
                 ListRow("Apps", detail = ui.apps ?: "Pin, hide, plain text, Inbox", onClick = actions::apps)
                 ListRow("Calendar", detail = ui.calendar ?: "What shows, and its colors", onClick = actions::calendar)
+                ListRow("Templates", detail = "Lines you fill in from Home", trailing = if (ui.templateCount > 0) "${ui.templateCount}" else null, onClick = actions::templates)
                 ListRow("Your days", detail = "Time in each app, day by day", trailing = if (ui.daysOn) "On" else "Off", onClick = actions::days)
                 ListRow("Connections", detail = ui.connections ?: "Kula, Google Drive, AI apps", onClick = actions::connections)
                 ListRow("Swipes and search", detail = ui.gestures ?: "Pixel gestures, swipe up, Google search", onClick = actions::gestures)

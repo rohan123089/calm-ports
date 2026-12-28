@@ -150,6 +150,16 @@ import com.rohan.calmports.agents.JobStore
 import com.rohan.calmports.agents.Outcome
 import com.rohan.calmports.agents.Readiness
 import com.rohan.calmports.memo.MemoActions
+import com.rohan.calmports.memo.Filling
+import com.rohan.calmports.plan.Choice
+import com.rohan.calmports.plan.DayPlan
+import com.rohan.calmports.plan.Keep
+import com.rohan.calmports.plan.PlanStore
+import com.rohan.calmports.plan.StepState
+import com.rohan.calmports.plan.Template
+import com.rohan.calmports.plan.Templates
+import com.rohan.calmports.plan.TemplatesActions
+import com.rohan.calmports.plan.TemplatesContent
 import com.rohan.calmports.memo.MemoAsk
 import com.rohan.calmports.memo.MemoContent
 import com.rohan.calmports.memo.MemoHold
@@ -185,7 +195,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, AppSettings, Connections, ToRead, KulaInbox, DriveAccounts, CalendarSettings, Days, Gestures }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, AppSettings, Connections, ToRead, KulaInbox, DriveAccounts, CalendarSettings, Days, Gestures, Templates }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -481,6 +491,7 @@ class MainActivity : ComponentActivity() {
                     val drives = com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
                     SettingsUi(
                         daysOn = DayKeeper.on(this),
+                        templateCount = PlanStore.templates(this).size,
                         apps = if (apps.isEmpty()) null else countsText(
                             known(favorites) to "pinned", known(InboxPrefs(this).sources()) to "in Inbox",
                             known(calm.filter { !Safety.blocked(it) }) to "plain text", known(hidden) to "hidden", none = "Nothing changed yet",
@@ -507,6 +518,7 @@ class MainActivity : ComponentActivity() {
                         override fun calendar() = push(Page.CalendarSettings)
                         override fun days() = push(Page.Days)
                         override fun connections() = push(Page.Connections)
+                        override fun templates() = push(Page.Templates)
                         override fun gestures() = push(Page.Gestures)
                     },
                 )
@@ -689,6 +701,7 @@ class MainActivity : ComponentActivity() {
             Page.CalendarSettings -> CalendarSettingsPage(vault, ::pop)
             Page.Modes -> ModesScreen(onClose = ::pop)
             Page.Days -> DaysPage(apps, ::pop)
+            Page.Templates -> TemplatesPage(::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
             Page.KulaInbox -> KulaInboxScreen(vault, onClose = ::pop)
             Page.HomeApps -> HomeAppsContent(
@@ -752,7 +765,7 @@ class MainActivity : ComponentActivity() {
             val details = read?.getOrNull()
             androidx.compose.foundation.layout.Box(Modifier.pointerInput(Unit) {}) {
                 EventContent(
-                    EventUi(showing, LocalDate.now(), details, gone = read?.isSuccess == true && details == null, failed = read?.isFailure == true, notice = notice),
+                    EventUi(showing, LocalDate.now(), details, gone = read?.isSuccess == true && details == null, failed = read?.isFailure == true, notice = notice, said = remember(showing) { if (showing.kind == Kind.Todo) PlanStore.said(this@MainActivity, showing.title) else "" }),
                     object : EventActions {
                         override fun back() { shownItem = null }
                         override fun openSource() {
@@ -797,6 +810,24 @@ class MainActivity : ComponentActivity() {
             done(saveNotice(result, saved = ""))
             refresh++
         }
+    }
+
+    @Composable
+    private fun TemplatesPage(pop: () -> Unit) {
+        var all by remember { mutableStateOf(PlanStore.templates(this)) }
+        TemplatesContent(
+            all,
+            object : TemplatesActions {
+                override fun back() = pop()
+                override fun save(t: Template) { PlanStore.save(this@MainActivity, t); all = PlanStore.templates(this@MainActivity); refresh++ }
+                override fun delete(t: Template) { PlanStore.delete(this@MainActivity, t.id); all = PlanStore.templates(this@MainActivity); refresh++ }
+                override fun addEvent(t: Template): Boolean {
+                    val tonight = LocalDate.now().atTime(21, 30).let { if (it.isBefore(LocalDateTime.now())) it.plusDays(1) else it }
+                    val start = tonight.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    return CalendarApp.newEvent(this@MainActivity, t.name, startMs = start, endMs = start + 15 * 60_000L)
+                }
+            },
+        )
     }
 
     @Composable
@@ -957,12 +988,15 @@ class MainActivity : ComponentActivity() {
         var memoStatus by remember { mutableStateOf<String?>(null) }
         /** Words just discarded, while Undo is showing. */
         var discarded by remember { mutableStateOf("") }
-        fun say(words: String) { memoStatus = words; discarded = "" }
+        /** What Undo takes back, while it is showing. */
+        var undo by remember { mutableStateOf<(() -> Unit)?>(null) }
+        fun say(words: String, takeBack: (() -> Unit)? = null) { memoStatus = words; discarded = ""; undo = takeBack }
         LaunchedEffect(memoStatus) {
             if (memoStatus != null) {
                 delay(6_000)
                 memoStatus = null
                 discarded = ""
+                undo = null
             }
         }
         LaunchedEffect(goHome) { hold.cancel(); memo.close() }
@@ -1021,6 +1055,7 @@ class MainActivity : ComponentActivity() {
             while (true) { val blank = parts.indexOfFirst { it.text.isBlank() }; if (blank < 0) break; parts = MemoParser.without(parts, blank) }
             hold.cancel()
             memo.close()
+            val words = JobStore.draft(this).trim()
             JobStore.saveDraft(this, "")
             if (parts.isEmpty()) return
             val now = System.currentTimeMillis()
@@ -1046,16 +1081,35 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 var saved = 0
                 var kept = 0
+                val todos = ArrayList<com.rohan.calmports.home.QuickAction.Todo>()
                 parts.filter { it.place in setOf(Place.Todo, Place.Read, Place.Kula) }.forEach { p ->
                     val r = withContext(Dispatchers.IO) { saveTo(p.place, p.text, p.unsure) }
-                    if (r == SaveResult.Saved) saved++ else {
+                    if (r == SaveResult.Saved) {
+                        saved++
+                        if (p.place == Place.Todo) {
+                            val t = MemoParser.todo(p.text, TodoFormat.today())
+                            todos += t
+                            if (words.isNotEmpty() && !words.equals(t.title, ignoreCase = true)) PlanStore.keepSaid(applicationContext, t.title, words)
+                        }
+                    } else {
                         kept++
                         JobStore.update { listOf(AgentJob(JobStore.newId(), p.place, MemoParser.title(p.text), p.text, JobState.Stuck, info = saveNotice(r, saved = ""), createdAt = now)) + it }
                     }
                 }
                 val sending = made.count { it.state == JobState.Queued } + follow.size
                 val waiting = made.count { it.state == JobState.Stuck } + kept + events.size
-                say(
+                if (todos.size == parts.size) {
+                    val one = todos[0]
+                    val day = listOf(TodoFormat.dayLabel(one.due, TodoFormat.today()), one.at).filter { it.isNotEmpty() }.joinToString(" ")
+                    say(if (todos.size > 1) "${todos.size} to-dos saved" else "To-do: ${one.title}" + if (day.isEmpty()) "" else ", $day") {
+                        lifecycleScope.launch {
+                            val back = withContext(Dispatchers.IO) { todos.map { runCatching { vault.removeTodoLine(it.line()) }.getOrNull() } }
+                            refresh++
+                            // The words are still here, so they can go somewhere else instead.
+                            if (back.all { it == SaveResult.Saved }) memo.type(words.ifEmpty { parts.joinToString("\n") { it.text } }) else say("Couldn't take that back. It's in your to-dos.")
+                        }
+                    }
+                } else say(
                     listOfNotNull(
                         if (saved > 0) "Saved $saved" else null,
                         if (sending > 0) "sending $sending" else null,
@@ -1068,7 +1122,25 @@ class MainActivity : ComponentActivity() {
 
         fun review(text: String) {
             val parts = MemoParser.parse(text, ready, TodoFormat.today(), jobs)
-            if (parts.isEmpty()) memo.close() else memo.check(parts)
+            if (parts.isEmpty()) memo.close() else if (MemoParser.onlyTodos(parts)) sendOff(parts) else memo.check(parts)
+        }
+
+        // Templates: opened by an event with the same name, by saying the name, or from Memo.
+        val templates = remember(refresh, goHome) { PlanStore.templates(this) }
+        fun openTemplate(t: Template, spoken: String = "") {
+            val at = LocalDateTime.now()
+            val day = Templates.dayFor(at)
+            val f = memo.kept?.takeIf { it.template == t && it.day == day } ?: run {
+                val before = if (t.keep == Keep.Home) PlanStore.plan(this, day)?.steps.orEmpty().associateBy { it.label } else emptyMap()
+                val left = if (Templates.night(at)) emptyList() else PlanStore.plan(this, at.toLocalDate())?.left.orEmpty()
+                Filling(
+                    t, day, Templates.choices(left, data?.todos.orEmpty(), data?.undated.orEmpty(), day),
+                    t.lines.map { before[it]?.text.orEmpty() },
+                    t.lines.withIndex().mapNotNull { (i, l) -> before[l]?.let { i to Choice(it.text, it.rel, it.raw) } }.toMap(),
+                )
+            }
+            if (spoken.isNotEmpty()) f.hear(spoken)
+            memo.fill(f)
         }
 
         fun heard(text: String, problem: String) {
@@ -1083,6 +1155,7 @@ class MainActivity : ComponentActivity() {
                 say(if (AssistantHandoff.send(this, google.command)) google.confirmation() else "No Google app found to ask.")
                 return
             }
+            Templates.spoken(text, templates)?.let { (t, rest) -> return openTemplate(t, rest) }
             JobStore.saveDraft(this, text)
             review(text)
         }
@@ -1097,9 +1170,16 @@ class MainActivity : ComponentActivity() {
             withContext(Dispatchers.IO) { runCatching { DayKeeper.save(applicationContext, d.done) } }
             dayTick++
         }
-        LaunchedEffect(data, dayTick, now.toLocalDate(), now.hour, now.minute) {
+        LaunchedEffect(data, templates, dayTick, now.toLocalDate(), now.hour, now.minute) {
             val d = data ?: return@LaunchedEffect
-            dayCard = withContext(Dispatchers.IO) { runCatching { DayKeeper.card(applicationContext, d, LocalDateTime.now()) }.getOrNull() }
+            dayCard = withContext(Dispatchers.IO) {
+                runCatching {
+                    val at = LocalDateTime.now()
+                    val asks = d.agenda.firstOrNull { it.label == "Today" }?.items.orEmpty().any { Templates.forEvent(it, templates)?.keep == Keep.Home }
+                    val plan = PlanStore.card(applicationContext, at, asks)
+                    if (plan != null) plan.card else DayKeeper.card(applicationContext, d, at)
+                }.getOrNull()
+            }
         }
         fun keepDay(work: () -> Unit) {
             lifecycleScope.launch {
@@ -1137,8 +1217,47 @@ class MainActivity : ComponentActivity() {
         fun typedParts() = MemoParser.parse(memo.text, ready, TodoFormat.today(), jobs)
         val memoActions = object : MemoActions {
             override fun typed(text: String) { if (memo.ask == null) JobStore.saveDraft(this@MainActivity, text) }
+            override fun template(t: Template) = openTemplate(t)
+            override fun save() {
+                val f = memo.filling ?: return
+                val steps = f.steps()
+                hold.cancel()
+                if (f.template.keep == Keep.Home) {
+                    memo.close()
+                    memo.kept = null
+                    say(if (f.day == LocalDate.now()) "Today is set" else "Tomorrow is set")
+                    keepDay { PlanStore.save(applicationContext, DayPlan(f.day.toString(), steps)) }
+                    return
+                }
+                lifecycleScope.launch {
+                    val results = if (f.template.keep == Keep.Note) {
+                        listOf(withContext(Dispatchers.IO) { saveTo(Place.Kula, Templates.note(f.template, f.values), false) })
+                    } else {
+                        f.template.lines.indices.filter { f.values[it].isNotBlank() && f.source(it) == null }.map { i ->
+                            val r = withContext(Dispatchers.IO) { saveTo(Place.Todo, f.values[i], false) }
+                            // One that is saved is cleared, so trying again can't save it twice.
+                            if (r == SaveResult.Saved) f.set(i, "")
+                            r
+                        }
+                    }
+                    val problem = results.firstOrNull { it != SaveResult.Saved }?.let { saveNotice(it, saved = "") }.orEmpty()
+                    if (problem.isNotEmpty()) f.tip = problem else {
+                        memo.close()
+                        memo.kept = null
+                        say(if (f.template.keep == Keep.Note) "Note saved" else if (steps.size == 1) "To-do saved" else "${steps.size} to-dos saved")
+                    }
+                    refresh++
+                }
+            }
             override fun discard() {
                 hold.cancel()
+                if (memo.stage == MemoStage.Fill) {
+                    val f = memo.filling
+                    memo.close()
+                    memo.kept = null
+                    if (f != null && !f.empty) say("Discarded") { memo.fill(f) }
+                    return
+                }
                 val words = when {
                     memo.ask != null -> ""
                     memo.stage == MemoStage.Check -> memo.parts.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
@@ -1162,14 +1281,17 @@ class MainActivity : ComponentActivity() {
                 } else if (to != null) {
                     sendOff(listOf(Part(text, to, named = true)))
                 } else {
+                    Templates.spoken(text, templates)?.let { (t, rest) -> JobStore.saveDraft(this@MainActivity, ""); return openTemplate(t, rest) }
                     val parts = typedParts()
-                    if (MemoParser.sure(parts, ready)) sendOff(parts) else memo.check(parts)
+                    if (MemoParser.sure(parts, ready) || MemoParser.onlyTodos(parts)) sendOff(parts) else memo.check(parts)
                 }
             }
             override fun go() = sendOff(memo.parts)
             override fun fix(agent: Agent) = fixAgent(agent)
             override fun holdStart() {
                 if (!canListen()) return
+                val f = memo.filling.takeIf { memo.stage == MemoStage.Fill }
+                if (f != null) return hold.start { text, problem -> if (text.isEmpty()) f.tip = problem else f.hear(text) }
                 hold.start { text, problem ->
                     val changed = MemoParser.switch(text, memo.parts, ready)
                     if (changed != null) memo.parts = changed
@@ -1209,6 +1331,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
             override fun eveningHoldEnd() = hold.release()
+            override fun stepSkip(step: DayCard.Now) {
+                keepDay { PlanStore.mark(applicationContext, step.date, step.at, StepState.Skipped) }
+                say("Skipped") { keepDay { PlanStore.mark(applicationContext, step.date, step.at, StepState.Open) } }
+            }
+            override fun stepDone(step: DayCard.Now) {
+                lifecycleScope.launch {
+                    val from = PlanStore.plan(applicationContext, LocalDate.parse(step.date))?.steps?.getOrNull(step.at)
+                    keepDay { PlanStore.mark(applicationContext, step.date, step.at, StepState.Done) }
+                    if (from == null || from.rel.isEmpty()) return@launch say("Done") { keepDay { PlanStore.mark(applicationContext, step.date, step.at, StepState.Open) } }
+                    val ticked = TodoFormat.tickedText(from.raw)
+                    val r = withContext(Dispatchers.IO) { runCatching { vault.tickNow(from.rel, from.raw) }.getOrNull() }
+                    refresh++
+                    say(if (r == SaveResult.Saved) "Done, and ticked in To-do" else "Done. It wasn't found in To-do to tick") {
+                        keepDay {
+                            PlanStore.mark(applicationContext, step.date, step.at, StepState.Open)
+                            if (r == SaveResult.Saved) check(vault.reopenTodo(from.rel, ticked, from.raw) == SaveResult.Saved)
+                        }
+                        refresh++
+                    }
+                }
+            }
         }
 
         fun requeue(job: AgentJob, change: (AgentJob) -> AgentJob = { it }) =
@@ -1291,6 +1434,12 @@ class MainActivity : ComponentActivity() {
                     val waiting = InboxLogic.waiting(
                         InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = cleared), sorting, nowMs,
                     ).let { if (listening) it else 0 } + JobLogic.waitingForYou(jobs)
+                    val coming = remember(data, templates, dayTick, now) {
+                        val soon = Agenda.next(data?.agenda.orEmpty(), nowMs, Int.MAX_VALUE)
+                        val ended = data?.agenda?.firstOrNull { it.label == "Today" }?.items.orEmpty()
+                            .filter { Templates.forEvent(it, templates) != null }.map { "Today" to it }.filter { it !in soon }
+                        Templates.onHome(ended + soon, templates, nowMs, PlanStore.planned(this@MainActivity, now))
+                    }
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
                     val weatherText = com.rohan.calmports.home.WeatherFormat.homeLabel(
                         weather, weatherGranted, weatherLoading, com.rohan.calmports.home.WeatherReader.problem,
@@ -1300,14 +1449,14 @@ class MainActivity : ComponentActivity() {
                             now = now,
                             mode = remember(refresh, now.minute) { ModeEngine.currentMode(this@MainActivity)?.name },
                             dots = data?.dots,
-                            next = Agenda.next(data?.agenda.orEmpty(), nowMs, 3),
-                            leftToday = { shown -> Agenda.leftToday(data?.agenda.orEmpty(), nowMs, shown) },
+                            next = coming.take(3),
+                            leftToday = { shown -> coming.count { it.first == "Today" } - shown.count { it.first == "Today" } },
                             waiting = waiting,
                             unread = unread,
                             needsSetup = !done.containsAll(ESSENTIAL),
                             weather = weatherText,
                             memoStatus = if (queued.isNotEmpty()) (if (queued.size == 1) "Sending 1 job in a moment" else "Sending ${queued.size} jobs in a moment") else memoStatus,
-                            memoAction = if (queued.isNotEmpty()) "Stop" else if (discarded.isNotEmpty()) "Undo" else null,
+                            memoAction = if (queued.isNotEmpty()) "Stop" else if (discarded.isNotEmpty() || undo != null) "Undo" else null,
                             day = dayCard,
                         ),
                         object : HomeActions {
@@ -1336,7 +1485,7 @@ class MainActivity : ComponentActivity() {
                                 if (!opened) swipeTo(INBOX)
                             }
                             override fun calendar() = swipeTo(CALENDAR)
-                            override fun show(item: AgendaItem) { shownItem = item }
+                            override fun show(item: AgendaItem) { Templates.forEvent(item, templates)?.let { openTemplate(it) } ?: run { shownItem = item } }
                             override fun inbox() = swipeTo(INBOX)
                             override fun toRead() = push(Page.ToRead)
                             override fun apps() = push(Page.Apps)
@@ -1345,6 +1494,11 @@ class MainActivity : ComponentActivity() {
                             override fun memo() = memo.type(JobStore.draft(this@MainActivity))
                             override fun memoAction() {
                                 if (queued.isNotEmpty()) return agentActions.stop()
+                                undo?.let { takeBack ->
+                                    memoStatus = null
+                                    undo = null
+                                    return takeBack()
+                                }
                                 val words = discarded.ifEmpty { return }
                                 memoStatus = null
                                 discarded = ""
@@ -1373,8 +1527,9 @@ class MainActivity : ComponentActivity() {
         }
         MemoContent(
             memo, hold.words, hold.level, hold.active, readiness, jobs,
-            nextLabel = memo.ask?.button ?: if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready)) "Send" else "Next",
+            nextLabel = memo.ask?.button ?: if (memo.stage != MemoStage.Typing || memo.ask != null || memo.to != null || MemoParser.sure(typedParts(), ready) || MemoParser.onlyTodos(typedParts())) "Send" else "Next",
             memoActions,
+            templates = templates,
         )
     }
 

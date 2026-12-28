@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.rohan.calmports.agents.Agent
@@ -15,6 +16,8 @@ import com.rohan.calmports.agents.Readiness
 import com.rohan.calmports.inbox.InboxActions
 import com.rohan.calmports.inbox.InboxContent
 import com.rohan.calmports.inbox.InboxUi
+import com.rohan.calmports.plan.Choice
+import com.rohan.calmports.plan.Template
 import com.rohan.calmports.ui.CalmTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
 
 /** Taps through Memo on a small phone, where things are most likely not to fit. */
 @RunWith(RobolectricTestRunner::class)
@@ -66,6 +70,39 @@ class MemoScreenTest {
         compose.onNodeWithText("Antigravity").performClick()
         compose.waitForIdle()
         assertEquals(listOf(Place.Antigravity, Place.Antigravity, Place.Todo), s.parts.map { it.place })
+    }
+
+    @Test fun fillsATemplateFromTodos() {
+        val milk = Choice("Buy milk", "Todo/To-do.md", "Buy milk 📅 2026-12-30")
+        val f = Filling(Template(1, "Plan tomorrow", listOf("First", "Then", "Later")), LocalDate.of(2026, 12, 30), listOf(milk, Choice("Call Sam")), listOf("Edema", "", ""))
+        s.fill(f)
+        var saved = false
+        compose.setContent { Memo(object : MemoActions { override fun save() { saved = true } }) }
+        compose.onNodeWithText("Save").assertIsDisplayed()
+        compose.onNodeWithText("Buy milk").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Then").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Buy milk").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Edema", "Buy milk", ""), f.values)
+        assertEquals(milk, f.source(1))
+        assertEquals(listOf("", "Todo/To-do.md"), f.steps().map { it.rel })
+        f.hear("later call mum and then lunch")
+        assertEquals(listOf("Edema", "Lunch", "Call mum"), f.values)
+        assertEquals(null, f.source(1))
+        compose.onNodeWithText("Save").performClick()
+        assertEquals(true, saved)
+    }
+
+    @Test fun offersTemplatesUntilYouType() {
+        s.type("")
+        var opened = ""
+        compose.setContent { CalmTheme { MemoContent(s, "", 0f, false, ready, emptyList(), "Next", object : MemoActions { override fun template(t: Template) { opened = t.name } }, autoFocus = false, templates = listOf(Template(1, "Plan tomorrow", listOf("First")))) } }
+        compose.onNodeWithText("Plan tomorrow").performClick()
+        assertEquals("Plan tomorrow", opened)
+        s.text = "Buy"
+        compose.waitForIdle()
+        compose.onNodeWithText("Plan tomorrow").assertDoesNotExist()
     }
 
     @Test fun typingNeedsWords() {

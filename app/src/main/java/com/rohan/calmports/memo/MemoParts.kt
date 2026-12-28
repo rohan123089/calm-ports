@@ -170,6 +170,9 @@ object MemoParser {
         return p.named && p.lostChat.isEmpty() && (p.place.agent == null || p.place.agent in ready)
     }
 
+    /** True when it is nothing but to-dos, which are saved without checking and can be undone. */
+    fun onlyTodos(parts: List<Part>) = parts.isNotEmpty() && parts.all { it.place == Place.Todo && !it.unsure }
+
     /** The to-do a piece turns into. */
     fun todo(text: String, today: String): QuickAction.Todo {
         val bare = joinLead.replaceFirst(text, "").trim().trimEnd('.', ',', '!')
