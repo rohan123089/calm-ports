@@ -84,8 +84,8 @@ object WebSearch {
     }
 
     /**
-     * Android does not look at the words when it compares two searches. If the last one is still open it takes the new one for the
-     * same thing, brings the old page forward and drops the new words. So a search for one app starts that app's page over.
+     * A search sent to one app starts that app over, closing whatever page it had open. Android may otherwise only bring the
+     * open page forward, because it does not compare the words of two searches. Seen on a phone, not reproduced on an emulator.
      */
     fun launching(intent: Intent): Intent {
         val search = intent.`package` != null && intent.hasExtra(SearchManager.QUERY)
