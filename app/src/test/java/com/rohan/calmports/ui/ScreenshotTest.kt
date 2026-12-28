@@ -2,6 +2,9 @@ package com.rohan.calmports.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -328,19 +331,60 @@ class ScreenshotTest {
     @Test fun keepNote() = shoot("keep-note") {
         com.rohan.calmports.keep.KeepEditor(keep("b", "sage", "Shop\n\n- [ ] milk\n- [ ] eggs\n- [x] rice"), photo = { _, _ -> }, act = object : com.rohan.calmports.keep.EditorActions {})
     }
-    @Test fun memoInbox() = shoot("memo-inbox") {
-        fun card(t: String, to: String, line: String = "", day: String = "2026-12-21") = com.rohan.calmports.vault.InboxCard("Inbox/$t.md", t, t, to, line, "${day}T10:00:00")
-        com.rohan.calmports.memo.MemoInboxContent(
-            com.rohan.calmports.memo.MemoInboxUi(
-                "2026-12-21",
-                listOf(
-                    card("something about the green one", ""), card("Buy milk", "To-do", "- [ ] Buy milk 📅 2026-12-22"), card("Lab code is on the door", "Keep"),
-                    card("Plan the quiz page", "Claude", day = "2026-12-20"),
-                ),
-                todos = listOf(AgendaItem("2026-12-22", "", "Buy milk", Kind.Todo, sourceRel = "Todo/To-do.md", rawTaskText = "Buy milk 📅 2026-12-22")), events = 5, reading = 12,
-            ),
-            object : com.rohan.calmports.memo.MemoInboxActions {},
+    private fun keepNote(name: String, body: String) = com.rohan.calmports.keep.KeepNote("Keep/$name.md", "---\ntype: keep-card\nkind: note\n---\n$body\n")
+    private fun memoInboxUi(): com.rohan.calmports.memo.MemoInboxUi {
+        fun card(t: String, to: String, line: String = "", day: String = "2026-12-21", into: String = "") = com.rohan.calmports.vault.InboxCard("Inbox/$t.md", t, t, to, line, "${day}T10:00:00", into)
+        val milk = card("Buy milk", "To-do", "- [ ] Buy milk 📅 2026-12-22").copy(words = "Remind me to buy milk tomorrow")
+        val keep = listOf(keepNote("a", "Clinic\n\nLab code is on the door"), keepNote("b", "Groceries\n\n- [ ] eggs\n- [ ] rice"), keepNote("c", "Trip ideas"))
+        fun todo(day: String, t: String, raw: String) = AgendaItem(day, "", t, Kind.Todo, sourceRel = "Todo/To-do.md", rawTaskText = raw)
+        return com.rohan.calmports.memo.MemoInboxUi(
+            "2026-12-21",
+            listOf(card("Oat milk for the groceries", ""), milk, card("Lab code is on the door", "Keep", into = "Keep/a.md"), card("Plan the quiz page", "Claude", day = "2026-12-20")),
+            todos = listOf(todo("2026-12-22", "Buy milk", "Buy milk 📅 2026-12-22"), todo("2026-12-19", "Send the form", "Send the form 📅 2026-12-19"), todo("", "Fix the lamp", "Fix the lamp")),
+            keep = keep, events = 5, reading = 12, names = keep.associate { it.rel to it.name },
+            finished = listOf(todo("2026-12-21", "Email Dr. Shah", "Email Dr. Shah ✅ 2026-12-21"), todo("2026-12-20", "Return the book", "Return the book ✅ 2026-12-20")),
+            sources = mapOf("Buy milk" to milk), inPlan = mapOf("Buy milk 📅 2026-12-22" to "First, tomorrow"),
         )
+    }
+    private val asked = mutableListOf<String>()
+    private val inboxActions = object : com.rohan.calmports.memo.MemoInboxActions {
+        override fun move(card: com.rohan.calmports.vault.InboxCard, to: String) { asked += "${card.title} > $to" }
+        override fun addTo(card: com.rohan.calmports.vault.InboxCard, note: com.rohan.calmports.keep.KeepNote) { asked += "${card.title} > ${note.name}" }
+        override fun tick(todo: AgendaItem) { asked += "tick ${todo.title}" }
+        override fun reopen(todo: AgendaItem) { asked += "reopen ${todo.title}" }
+        override fun openNote(rel: String) { asked += "open $rel" }
+    }
+    private fun picture(name: String) = compose.onRoot().captureRoboImage("build/screenshots/$name.png")
+    private fun tapOn(words: String) { compose.onAllNodesWithText(words).onFirst().performClick(); compose.waitForIdle() }
+
+    @Test fun memoInbox() = shoot("memo-inbox") { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi(), inboxActions) }
+    @Test fun inboxToAKeepNote() {
+        compose.setContent { CalmTheme { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi(), inboxActions) } }
+        tapOn("Oat milk for the groceries")
+        picture("memo-inbox-card")
+        compose.onAllNodesWithText("Keep").onLast().performClick()
+        compose.waitForIdle()
+        picture("memo-inbox-keep")
+        tapOn("Groceries")
+        tapOn("Oat milk for the groceries")
+        compose.onAllNodesWithText("Keep").onLast().performClick()
+        compose.waitForIdle()
+        tapOn("New note")
+        tapOn("Lab code is on the door")
+        tapOn("Open")
+        org.junit.Assert.assertEquals(listOf("Oat milk for the groceries > Groceries", "Oat milk for the groceries > Keep", "open Keep/a.md"), asked)
+    }
+    @Test fun todoShowsWhatIsDoneAndWhereItCameFrom() {
+        compose.setContent { CalmTheme { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi(), inboxActions) } }
+        tapOn("Buy milk")
+        tapOn("Open")
+        compose.onAllNodesWithText("Remind me to buy milk tomorrow").onFirst().assertExists()
+        picture("todo-open")
+        compose.onNodeWithContentDescription("Done: Buy milk").performClick()
+        tapOn("Done 2")
+        picture("todo-done")
+        compose.onNodeWithContentDescription("Not done: Return the book").performClick()
+        org.junit.Assert.assertEquals(listOf("tick Buy milk", "reopen Return the book"), asked)
     }
     @Test fun reader() = shoot("reader") {
         com.rohan.calmports.read.ReaderContent(

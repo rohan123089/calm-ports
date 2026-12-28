@@ -187,19 +187,24 @@ class Vault(private val app: Context) {
     }
 
     /** Sends a card that is already in the Inbox to [to], taking it back out of where it went before. */
-    fun moveCard(card: InboxCard, to: String, line: String, send: (rel: String) -> SaveResult): SaveResult {
+    fun moveCard(card: InboxCard, to: String, line: String, into: String = "", send: (rel: String) -> SaveResult): SaveResult {
         val back = takeBack(card)
         if (back != SaveResult.Saved) return back
         if (to.isEmpty()) return changeFile(card.rel, "back to inbox") { InboxCard.waiting(it) }
         val r = runCatching { send(card.rel) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
         if (r != SaveResult.Saved) { changeFile(card.rel, "back to inbox") { InboxCard.waiting(it) }; return r }
-        return changeFile(card.rel, "sent on") { InboxCard.sent(it, to, line, CaptureFormat.localCreatedIso()) }
+        return changeFile(card.rel, "sent on") { InboxCard.sent(it, to, line, CaptureFormat.localCreatedIso(), into) }
     }
 
     /** Removes what a card became. Something already changed or finished is left as it is, and the move does not happen. */
     private fun takeBack(card: InboxCard): SaveResult = when {
         card.to == InboxCard.TODO && card.line.isNotEmpty() -> removeTodoLine(card.line)
         card.to == InboxCard.TODO -> SaveResult.Conflict
+        card.to == InboxCard.KEEP && card.into.isNotEmpty() -> {
+            val now = readText(card.into)
+            val next = now?.let { n -> readText(card.rel)?.let { KeepNote.withoutAdded(n, InboxCard.contents(it)) } }
+            if (now == null || next == null) SaveResult.Conflict else swapNote(card.into, now, next)
+        }
         card.to == InboxCard.KEEP -> {
             val rel = "Keep/" + card.rel.substringAfterLast('/')
             if (uriFor(rel) == null) SaveResult.Conflict else changeFile(rel, "moved out of keep") { KeepFormat.withArchived(it, true) }
@@ -209,6 +214,12 @@ class Vault(private val app: Context) {
             if (entry != null && removeFromRead(entry)) SaveResult.Saved else SaveResult.Conflict
         }
         else -> SaveResult.Saved
+    }
+
+    /** Adds what an Inbox card holds to the end of a note that is already in Keep. */
+    fun addToKeepNote(note: String, card: String): SaveResult {
+        val words = readText(card)?.let(InboxCard::contents) ?: return SaveResult.Conflict
+        return changeFile(note, "add to note") { KeepNote.withAdded(it, words) }
     }
 
     /** Makes the Keep card for an Inbox card, or brings back the one it had. */
@@ -333,6 +344,9 @@ class Vault(private val app: Context) {
 
     /** Opens a to-do again that was just ticked. */
     fun reopenTodo(rel: String, ticked: String, raw: String): SaveResult = changeTodo(rel, "undo tick to-do") { Templates.reopened(it, ticked, raw) }
+
+    /** Ticks a to-do that was just opened again, with the day it had before. */
+    fun tickAgain(rel: String, raw: String, ticked: String): SaveResult = changeTodo(rel, "undo reopen to-do") { Templates.tickedAgain(it, raw, ticked) }
 
     /** Ticks a to-do as it stands now, for when the list was read a while ago. */
     fun tickNow(rel: String, raw: String): SaveResult = changeTodo(rel, "tick to-do") { TodoFormat.tickByText(it, raw) }

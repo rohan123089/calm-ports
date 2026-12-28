@@ -243,6 +243,8 @@ class MainActivity : ComponentActivity() {
 
     /** The event or to-do shown on top of whatever you were looking at. */
     private var shownItem by mutableStateOf<AgendaItem?>(null)
+    /** The note Keep opens with, when you came from something that is in it. */
+    private var keepStart by mutableStateOf<String?>(null)
     private val calendarPrefs by lazy { CalendarPrefs(applicationContext) }
     /** Kept here so the calendar is where you left it after opening another page. */
     private val calendarGrid by lazy { CalendarGridState(calendarPrefs.mode, calendarPrefs.hourDp) }
@@ -754,7 +756,7 @@ class MainActivity : ComponentActivity() {
             Page.Days -> DaysPage(apps, ::pop)
             Page.Templates -> TemplatesPage(::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
-            Page.Keep -> KeepScreen(vault, arrived, onClose = ::pop)
+            Page.Keep -> KeepScreen(vault, arrived, start = keepStart, onClose = ::pop)
             Page.Sync -> {
                 val scope = rememberCoroutineScope()
                 var busy by remember { mutableStateOf(false) }
@@ -893,10 +895,10 @@ class MainActivity : ComponentActivity() {
         else -> place.label to ""
     }
 
-    private fun sendOn(vault: Vault, to: String, line: String, text: String, rel: String): SaveResult = when (to) {
+    private fun sendOn(vault: Vault, to: String, line: String, text: String, rel: String, into: String = ""): SaveResult = when (to) {
         InboxCard.TODO -> vault.addTodoLineResult(line)
         InboxCard.READ -> vault.addToReadResult(MemoParser.message(text))
-        InboxCard.KEEP -> vault.keepFromInbox(rel)
+        InboxCard.KEEP -> if (into.isEmpty()) vault.keepFromInbox(rel) else vault.addToKeepNote(into, rel)
         else -> SaveResult.Saved
     }
 
@@ -905,14 +907,14 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         var tick by remember { mutableIntStateOf(0) }
         var cards by remember { mutableStateOf<List<InboxCard>?>(null) }
-        var keep by remember { mutableIntStateOf(0) }
+        var notes by remember { mutableStateOf<List<com.rohan.calmports.keep.KeepNote>>(emptyList()) }
         var reading by remember { mutableIntStateOf(0) }
         var notice by remember { mutableStateOf("") }
         var undo by remember { mutableStateOf<(() -> SaveResult)?>(null) }
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { vault.remember(uri); refresh++ } }
         LaunchedEffect(refresh, tick) {
-            withContext(Dispatchers.IO) { runCatching { vault.inboxCards() }.getOrNull() }?.let { cards = it }
-            withContext(Dispatchers.IO) { runCatching { vault.keepNotes().count { !it.card.archived && !it.card.trashed } }.getOrNull() }?.let { keep = it }
+            withContext(Dispatchers.IO) { runCatching { vault.inboxCards(days = 3650) }.getOrNull() }?.let { cards = it }
+            withContext(Dispatchers.IO) { runCatching { vault.keepNotes() }.getOrNull() }?.let { notes = it }
             // The same things To read lists: links from anywhere, then files and titles.
             withContext(Dispatchers.IO) { runCatching { vault.savedLinks().size + vault.readList().count { !it.done && it.url.isEmpty() } }.getOrNull() }?.let { reading = it }
         }
@@ -925,19 +927,28 @@ class MainActivity : ComponentActivity() {
                 refresh++
             }
         }
-        fun moveTo(card: InboxCard, to: String): SaveResult {
+        fun moveTo(card: InboxCard, to: String, into: String = "", known: String = ""): SaveResult {
             val place = Place.notAgents.firstOrNull { it.label == to }
-            val line = if (place == null) "" else placeOf(place, card.words).second
-            return vault.moveCard(card, to, line) { rel -> sendOn(vault, to, line, card.words, rel) }
+            val line = known.ifEmpty { if (place == null) "" else placeOf(place, card.words).second }
+            return vault.moveCard(card, to, line, into) { rel -> sendOn(vault, to, line, card.words, rel, into) }
         }
         /** The card as it is written now, for taking a move back. */
         fun now(rel: String) = vault.readText(rel)?.let { InboxCard.parse(rel, it) }
+        fun putBack(card: InboxCard) = { now(card.rel)?.let { moveTo(it, card.to, card.into, card.line) } ?: SaveResult.Conflict }
         val open = data?.todos.orEmpty() + data?.undated.orEmpty()
+        val recent = LocalDate.now().minusDays(7).toString()
+        val inPlan = remember(refresh, tick) {
+            listOf(LocalDate.now().plusDays(1) to "tomorrow", LocalDate.now() to "today").flatMap { (day, name) ->
+                PlanStore.plan(this, day)?.steps.orEmpty().filter { it.raw.isNotEmpty() }.map { it.raw to "${it.label}, $name" }
+            }.toMap()
+        }
         MemoInboxContent(
             MemoInboxUi(
-                TodoFormat.today(), cards, open, keep, todosKnown = data?.vaultConnected == true,
+                TodoFormat.today(), cards?.filter { it.to.isEmpty() || it.day >= recent }, open, notes.filter { !it.card.archived && !it.card.trashed }, todosKnown = data?.vaultConnected == true,
                 events = data?.agenda.orEmpty().flatMap { it.items }.count { it.kind == com.rohan.calmports.home.Kind.Event },
                 reading = reading, connected = data?.vaultConnected ?: true, notice = notice, canUndo = undo != null,
+                finished = data?.finished.orEmpty(), sources = remember(cards) { InboxCard.todoSources(cards.orEmpty()) }, inPlan = inPlan,
+                names = remember(notes) { notes.associate { it.rel to it.name } },
             ),
             object : MemoInboxActions {
                 override fun back() = pop()
@@ -949,13 +960,21 @@ class MainActivity : ComponentActivity() {
                         }.getOrDefault(0)
                         if (!CalendarApp.newEvent(this@MainActivity, t.title, startMs = start)) { notice = "No calendar app could open a new event."; return }
                     }
-                    run("Moved to $to", { now(card.rel)?.let { moveTo(it, card.to) } ?: SaveResult.Conflict }) { moveTo(card, to) }
+                    run("Moved to $to", putBack(card)) { moveTo(card, to) }
                 }
+                override fun addTo(card: InboxCard, note: com.rohan.calmports.keep.KeepNote) =
+                    run("Added to ${note.name}", putBack(card)) { moveTo(card, InboxCard.KEEP, note.rel) }
                 override fun letGo(card: InboxCard) =
                     run("Let go", { vault.changeFile(card.rel, "undo let go", InboxCard::waiting) }) { vault.changeFile(card.rel, "let go", InboxCard::letGo) }
                 override fun tick(todo: AgendaItem) =
                     run("Done", { vault.reopenTodo(todo.sourceRel, TodoFormat.tickedText(todo.rawTaskText), todo.rawTaskText) }) { vault.tickNow(todo.sourceRel, todo.rawTaskText) }
-                override fun keep() = push(Page.Keep)
+                override fun reopen(todo: AgendaItem) {
+                    val raw = TodoFormat.untickedText(todo.rawTaskText)
+                    run("Back on your list", { vault.tickAgain(todo.sourceRel, raw, todo.rawTaskText) }) { vault.reopenTodo(todo.sourceRel, todo.rawTaskText, raw) }
+                }
+                override fun details(todo: AgendaItem) { shownItem = todo }
+                override fun keep() { keepStart = null; push(Page.Keep) }
+                override fun openNote(rel: String) { keepStart = rel; push(Page.Keep) }
                 override fun calendar() { pages.clear(); scope.launch { pager.scrollToPage(CALENDAR) } }
                 override fun toRead() = push(Page.ToRead)
                 override fun undo() { undo?.let { back -> run("Undone", null, back) } }
@@ -2022,7 +2041,7 @@ class MainActivity : ComponentActivity() {
                 "page:calendar" to { openPagerTab(CALENDAR) },
                 "page:to-read" to { push(Page.ToRead) },
                 "page:kula-inbox" to { push(Page.MemoInbox) },
-                "page:keep" to { push(Page.Keep) },
+                "page:keep" to { keepStart = null; push(Page.Keep) },
                 "page:sync" to { push(Page.Sync) },
                 "page:modes" to { push(Page.Modes) },
                 "page:settings" to { push(Page.Settings) },

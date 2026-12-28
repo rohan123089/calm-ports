@@ -144,6 +144,17 @@ object Agenda {
         }
     }
 
+    private val TICKED = Regex("""✅\s*(\d{4}-\d{2}-\d{2})""")
+
+    /** Finished to-dos, the last ones first. [AgendaItem.day] is the day it was ticked, empty when the note doesn't say. */
+    fun finished(notes: List<Pair<String, String>>): List<AgendaItem> = notes.flatMap { (rel, text) ->
+        TodoFormat.listTasks(text).filter { it.done }.mapNotNull { t ->
+            val title = stripMeta(TodoFormat.parseTaskText(t.text).title)
+            val day = TICKED.find(t.text)?.groupValues?.get(1)?.takeIf { runCatching { LocalDate.parse(it) }.isSuccess }.orEmpty()
+            if (title.isEmpty()) null else AgendaItem(day, "", title, Kind.Todo, sourceRel = rel, rawTaskText = t.text)
+        }
+    }.asReversed().sortedByDescending { it.day }
+
     fun merge(items: List<AgendaItem>, today: LocalDate): List<AgendaGroup> {
         val todayStr = TodoFormat.today(today)
         // Kula writes dated to-dos to its own calendar too; show that one only once, as the to-do you can tick.

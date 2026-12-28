@@ -142,9 +142,9 @@ interface KeepActions {
 /** Saving goes on when you leave Keep or press Home right after writing. */
 private val saver = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-/** Keep, the same notes and the same wall as Kula and Satchel, read from the folder on this phone. */
+/** Keep, the same notes and the same wall as Kula and Satchel, read from the folder on this phone. [start] is a note to open at once. */
 @Composable
-fun KeepScreen(vault: Vault, arrived: Int, onClose: () -> Unit) {
+fun KeepScreen(vault: Vault, arrived: Int, start: String? = null, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var notes by remember { mutableStateOf<List<KeepNote>?>(null) }
@@ -152,7 +152,7 @@ fun KeepScreen(vault: Vault, arrived: Int, onClose: () -> Unit) {
     var notice by remember { mutableStateOf("") }
     var undo by remember { mutableStateOf<(() -> SaveResult)?>(null) }
     /** Null is the wall. A new note has no file until something is written in it. */
-    var editing by remember { mutableStateOf<Editing?>(null) }
+    var editing by remember { mutableStateOf(start?.let { Editing(it, System.nanoTime()) }) }
 
     LaunchedEffect(tick, arrived) { withContext(Dispatchers.IO) { runCatching { vault.keepNotes() }.getOrNull() }?.let { notes = it } }
 
@@ -251,7 +251,8 @@ fun KeepScreen(vault: Vault, arrived: Int, onClose: () -> Unit) {
                 note, photo = { rel, m -> VaultPhoto(vault, rel, m) },
                 act = object : EditorActions {
                     override fun close(title: String, rest: String, changed: Boolean) {
-                        editing = null
+                        // A note opened from somewhere else goes back there, not to the wall.
+                        if (e.rel != null && e.rel == start) onClose() else editing = null
                         if (!changed) return
                         if (note == null) {
                             if (title.isBlank() && rest.isBlank()) return

@@ -200,4 +200,12 @@ object Templates {
         lines[at] = "${hit.matchEntire(lines[at])!!.groupValues[1]}- [ ] $raw"
         return lines.joinToString("\n")
     }
+
+    /** The opposite of [reopened], keeping the day it was first ticked. */
+    fun tickedAgain(note: String, raw: String, ticked: String): String? {
+        val lines = note.replace("\r\n", "\n").split('\n').toMutableList()
+        val at = lines.indices.filter { lines[it].trim() == "- [ ] ${raw.trim()}" }.singleOrNull() ?: return null
+        lines[at] = lines[at].substringBefore("- [ ]") + "- [x] $ticked"
+        return lines.joinToString("\n")
+    }
 }

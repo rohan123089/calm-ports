@@ -65,4 +65,27 @@ class InboxCardTest {
         assertFalse(card.archived || card.trashed)
         assertTrue(k.contains("to: Keep"))
     }
+
+    @Test fun aCardRemembersTheNoteItWasAddedTo() {
+        val note = "Keep/a: note, \"x\".md"
+        val sent = InboxCard.sent(memo, "Keep", "", at, note)
+        val c = InboxCard.parse(rel, sent)!!
+        assertEquals(note, c.into)
+        assertEquals(note, c.keepRel)
+        assertEquals("Keep, Groceries", c.tag("2026-12-27", null, mapOf(note to "Groceries")))
+        assertEquals("Keep", c.tag("2026-12-27", null))
+        assertEquals("Buy milk: tomorrow\nand eggs", InboxCard.contents(sent))
+        val own = InboxCard.parse(rel, InboxCard.sent(sent, "Keep", "", at))!!
+        assertEquals("", own.into)
+        assertEquals("Keep/2026-12-27-1900-calm-ports-milk.md", own.keepRel)
+        assertEquals("", InboxCard.parse(rel, InboxCard.waiting(sent))!!.into)
+        assertFalse(InboxCard.sent(memo, "To-do", line, at).contains("filed_in"))
+        assertFalse(InboxCard.keepText(sent, at).contains("filed_in"))
+    }
+
+    @Test fun aToDoKnowsItsMemo() {
+        val new = InboxCard.parse(rel, InboxCard.sent(memo, "To-do", line, at))!!
+        val old = new.copy(rel = "Inbox/old.md")
+        assertEquals(mapOf("Buy milk: tomorrow" to new), InboxCard.todoSources(listOf(new, old, new.copy(to = "Keep"))))
+    }
 }
