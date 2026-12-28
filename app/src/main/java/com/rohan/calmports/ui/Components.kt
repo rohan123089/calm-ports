@@ -98,6 +98,8 @@ fun ListRow(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     titleLines: Int = Int.MAX_VALUE,
+    /** Off where the row itself opens the link, or shows only part of the words. */
+    links: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val tap = if (onClick == null && onLongClick == null) Modifier else Modifier.combinedClickable(
@@ -112,8 +114,14 @@ fun ListRow(
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = Type.Row, color = color, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
-            if (!detail.isNullOrEmpty()) Text(detail, style = Type.Detail, color = Calm.Quiet)
+            if (links) {
+                // Only full addresses here: a row can be named after a site, and a tap on its name is for the row.
+                LinkText(title, style = Type.Row, color = color, maxLines = titleLines, overflow = TextOverflow.Ellipsis, bare = false)
+                if (!detail.isNullOrEmpty()) LinkText(detail, style = Type.Detail, color = Calm.Quiet, bare = false)
+            } else {
+                Text(title, style = Type.Row, color = color, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
+                if (!detail.isNullOrEmpty()) Text(detail, style = Type.Detail, color = Calm.Quiet)
+            }
         }
         if (!trailing.isNullOrEmpty()) {
             Spacer(Modifier.width(12.dp))
@@ -131,10 +139,10 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) =
         modifier = modifier.padding(start = Space.Side, end = Space.Side, top = 20.dp, bottom = 4.dp),
     )
 
-/** Explanatory words that cannot be tapped. */
+/** Explanatory words. Only a link in them can be tapped. */
 @Composable
 fun Note(text: String, modifier: Modifier = Modifier) =
-    Text(text, style = Type.Detail, color = Calm.Quiet, modifier = modifier.padding(horizontal = Space.Side, vertical = 8.dp))
+    LinkText(text, style = Type.Detail, color = Calm.Quiet, modifier = modifier.padding(horizontal = Space.Side, vertical = 8.dp))
 
 @Composable
 fun Rule() = HorizontalDivider(color = Calm.Line)

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +24,7 @@ import com.rohan.calmports.inbox.PillButton
 import com.rohan.calmports.inbox.timeLabel
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
+import com.rohan.calmports.ui.LinkText
 import com.rohan.calmports.ui.ListRow
 import com.rohan.calmports.ui.Note
 import com.rohan.calmports.ui.Rule
@@ -112,9 +112,9 @@ private fun JobRow(j: AgentJob, ui: AgentsUi, open: Boolean, onExpand: (Long?) -
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val said = ui.said[j.id].orEmpty()
-                if (said.isNotEmpty()) Text(said, style = Type.Row, color = Calm.Text)
-                if (j.info.isNotEmpty()) Text(j.info, style = Type.Detail, color = Calm.Text)
-                Text("You asked: ${j.message}", style = Type.Detail, color = Calm.Quiet)
+                if (said.isNotEmpty()) LinkText(said, style = Type.Row, color = Calm.Text)
+                if (j.info.isNotEmpty()) LinkText(j.info, style = Type.Detail, color = Calm.Text)
+                LinkText("You asked: ${j.message}", style = Type.Detail, color = Calm.Quiet)
                 val agent = j.place.agent
                 val blocked = agent != null && ui.readiness[agent] != Readiness.Ready
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
