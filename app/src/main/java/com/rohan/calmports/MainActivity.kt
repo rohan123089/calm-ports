@@ -897,10 +897,10 @@ class MainActivity : ComponentActivity() {
         else -> place.label to ""
     }
 
-    private fun sendOn(vault: Vault, to: String, line: String, text: String, rel: String, into: String = ""): SaveResult = when (to) {
+    private fun sendOn(vault: Vault, to: String, line: String, text: String, rel: String, into: String = "", labels: List<String>? = null): SaveResult = when (to) {
         InboxCard.TODO -> vault.addTodoLineResult(line)
         InboxCard.READ -> vault.addToReadResult(MemoParser.message(text))
-        InboxCard.KEEP -> if (into.isEmpty()) vault.keepFromInbox(rel) else vault.addToKeepNote(into, rel, InboxCard.spread(line))
+        InboxCard.KEEP -> if (into.isEmpty()) vault.keepFromInbox(rel, labels) else vault.addToKeepNote(into, rel, InboxCard.spread(line))
         else -> SaveResult.Saved
     }
 
@@ -954,10 +954,10 @@ class MainActivity : ComponentActivity() {
         fun show(rels: Set<String>, to: String, into: String) { cards = cards?.map { if (it.rel in rels) it.copy(to = to, line = "", into = into) else it } }
         fun say(rel: String, words: String) { cards = cards?.map { if (it.rel == rel) it.copy(title = words.lines().first(), words = words, about = "") else it } }
         fun hide(rels: Set<String>) { cards = cards?.filter { it.rel !in rels } }
-        fun moveTo(card: InboxCard, to: String, into: String = "", known: String = ""): SaveResult {
+        fun moveTo(card: InboxCard, to: String, into: String = "", known: String = "", labels: List<String>? = null): SaveResult {
             val place = Place.notAgents.firstOrNull { it.label == to }
             val line = known.ifEmpty { if (place == null) "" else placeOf(place, card.words).second }
-            return vault.moveCard(card, to, line, into) { rel -> sendOn(vault, to, line, card.words, rel, into) }
+            return vault.moveCard(card, to, line, into) { rel -> sendOn(vault, to, line, card.words, rel, into, labels) }
         }
         /** The card as it is written now, for taking a move back. */
         fun now(rel: String) = vault.readText(rel)?.let { InboxCard.parse(rel, it) }
@@ -1007,8 +1007,8 @@ class MainActivity : ComponentActivity() {
             ),
             object : MemoInboxActions {
                 override fun back() = pop()
-                override fun move(cards: List<InboxCard>, to: String, words: String?) {
-                    val card = cards.singleOrNull() ?: return moveAll(cards, to, "", to)
+                override fun move(cards: List<InboxCard>, to: String, words: String?, labels: List<String>?) {
+                    val card = cards.singleOrNull() ?: return moveAll(cards, to, "", to, labels)
                     if (to == InboxCard.CALENDAR) {
                         val t = MemoParser.todo(words ?: card.words, TodoFormat.today())
                         val start = runCatching {
@@ -1018,7 +1018,7 @@ class MainActivity : ComponentActivity() {
                     }
                     // Shown in its new place straight away, so the next one can come up.
                     show(setOf(card.rel), to, "")
-                    run("Moved to $to", { putBack(card) }) { ready(card, words)?.let { moveTo(it, to) } ?: SaveResult.Conflict }
+                    run("Moved to $to", { putBack(card) }) { ready(card, words)?.let { moveTo(it, to, labels = labels) } ?: SaveResult.Conflict }
                 }
                 override fun addTo(cards: List<InboxCard>, note: com.rohan.calmports.keep.KeepNote, words: String?) {
                     val card = cards.singleOrNull() ?: return moveAll(cards, InboxCard.KEEP, note.rel, note.name)
@@ -1027,10 +1027,10 @@ class MainActivity : ComponentActivity() {
                         ready(card, words)?.let { moveTo(it, InboxCard.KEEP, note.rel, addedTo(NoteName(note.rel, note.name, note.isList), it.words)) } ?: SaveResult.Conflict
                     }
                 }
-                private fun moveAll(cards: List<InboxCard>, to: String, into: String, name: String) {
+                private fun moveAll(cards: List<InboxCard>, to: String, into: String, name: String, labels: List<String>? = null) {
                     show(cards.mapTo(HashSet()) { it.rel }, to, into)
                     scope.launch {
-                        val went = withContext(Dispatchers.IO) { cards.filter { c -> runCatching { moveTo(c, to, into) }.getOrNull() == SaveResult.Saved } }
+                        val went = withContext(Dispatchers.IO) { cards.filter { c -> runCatching { moveTo(c, to, into, labels = labels) }.getOrNull() == SaveResult.Saved } }
                         notice = if (went.size == cards.size) "Moved ${went.size} to $name" else "Moved ${went.size}. ${cards.size - went.size} couldn't be moved."
                         undo = if (went.isEmpty()) null else ({
                             // The last one in is the first one out, so each is still where it was put.
@@ -1338,6 +1338,12 @@ class MainActivity : ComponentActivity() {
                 return@runCatching vault.throughInbox(text, InboxCard.KEEP, line, note.rel) { rel -> sendOn(vault, InboxCard.KEEP, line, text, rel, note.rel) }
             }
             val (to, line) = placeOf(place, text)
+            // "#clinic" is a label for something kept; a to-do has its own use for it.
+            if (place == Place.Kula) com.rohan.calmports.keep.LabelSense.tagged(text).let { (bare, tags) ->
+                if (tags.isEmpty()) return@let
+                val sense = com.rohan.calmports.keep.LabelSense(vault.keepNotes())
+                return@runCatching vault.throughInbox(bare, if (unsure) "" else to, line, labels = tags.map(sense::spelled)) { rel -> sendOn(vault, to, line, bare, rel) }
+            }
             if (unsure) vault.throughInbox(text, "") { SaveResult.Saved }
             else vault.throughInbox(text, to, line) { rel -> sendOn(vault, to, line, text, rel) }
         }.getOrElse { Filed(SaveResult.IoError(it.message.orEmpty()), "") }

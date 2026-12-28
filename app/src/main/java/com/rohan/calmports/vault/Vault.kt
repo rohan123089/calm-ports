@@ -177,9 +177,9 @@ class Vault(private val app: Context) {
      * How a memo gets anywhere: it is written to the Inbox first, then [send] puts it in its place and the card records that.
      * If sending fails the card stays in the Inbox, still needing a place, so nothing said is lost.
      */
-    fun throughInbox(text: String, to: String, line: String = "", into: String = "", send: (rel: String) -> SaveResult): Filed {
+    fun throughInbox(text: String, to: String, line: String = "", into: String = "", labels: List<String> = emptyList(), send: (rel: String) -> SaveResult): Filed {
         var rel = ""
-        val saved = addCaptureResult(text, source = "calm-ports-memo") { rel = it }
+        val saved = addCaptureResult(text, source = "calm-ports-memo", labels = labels) { rel = it }
         if (saved != SaveResult.Saved) return Filed(saved, "")
         if (to.isEmpty()) return Filed(SaveResult.Saved, rel)
         val r = runCatching { send(rel) }.getOrElse { SaveResult.IoError(it.message.orEmpty()) }
@@ -223,13 +223,13 @@ class Vault(private val app: Context) {
         return changeFile(note, "add to note") { KeepNote.withAdded(it, words) }
     }
 
-    /** Makes the Keep card for an Inbox card, or brings back the one it had. */
-    fun keepFromInbox(rel: String): SaveResult {
+    /** Makes the Keep card for an Inbox card, or brings back the one it had. [labels] are the ones chosen for it, if that was asked. */
+    fun keepFromInbox(rel: String, labels: List<String>? = null): SaveResult {
         val text = readText(rel) ?: return SaveResult.Conflict
         val to = "Keep/" + rel.substringAfterLast('/')
-        if (uriFor(to) != null) return changeFile(to, "back in keep") { Frontmatter.setFields(it, mapOf("archived" to "false")) }
+        if (uriFor(to) != null) return changeFile(to, "back in keep") { t -> Frontmatter.setFields(t, mapOf("archived" to "false")).let { if (labels == null) it else KeepFormat.withLabels(it, labels) } }
         return synchronized(writeLock) {
-            if (createNew(to, KeepFormat.withRank(InboxCard.keepText(text, CaptureFormat.localCreatedIso()), RankFormat.nextAfter(keepNotes().map { it.card.rank })), "keep it")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
+            if (createNew(to, KeepFormat.withRank(InboxCard.keepText(text, CaptureFormat.localCreatedIso()).let { if (labels == null) it else KeepFormat.withLabels(it, labels) }, RankFormat.nextAfter(keepNotes().map { it.card.rank })), "keep it")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
         }
     }
 

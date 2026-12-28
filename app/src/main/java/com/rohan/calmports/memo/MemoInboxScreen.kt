@@ -101,8 +101,8 @@ data class MemoInboxUi(
 
 interface MemoInboxActions {
     fun back() {}
-    /** [words] are the card's own put right, when they were changed first. */
-    fun move(cards: List<InboxCard>, to: String, words: String? = null) {}
+    /** [words] are the card's own put right, when they were changed first. [labels] are for the new Keep note. */
+    fun move(cards: List<InboxCard>, to: String, words: String? = null, labels: List<String>? = null) {}
     /** Puts them at the end of a note that is already in Keep. */
     fun addTo(cards: List<InboxCard>, note: KeepNote, words: String? = null) {}
     /** Puts a card's words right, and what it became with them. */
@@ -188,7 +188,7 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
         if (keeping.isNotEmpty()) {
             PickNote(
                 keeping, words(), ui.keep,
-                onNew = { act.move(keeping, InboxCard.KEEP, words()); keeping = emptyList(); if (!todos) next() },
+                onNew = { act.move(keeping, InboxCard.KEEP, words(), it); keeping = emptyList(); if (!todos) next() },
                 onNote = { act.addTo(keeping, it, words()); keeping = emptyList(); if (!todos) next() },
             )
             return@Screen
@@ -248,7 +248,7 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
                         when {
                             // A second tap meant for the last card must not send the next one.
                             target && passed != null && System.nanoTime() - since < 300_000_000 -> Unit
-                            target && name == InboxCard.KEEP && ui.keep.isNotEmpty() -> keeping = sending
+                            target && name == InboxCard.KEEP -> keeping = sending
                             target -> { act.move(sending.filter { it.to != name }, name, words()); next() }
                             here.isEmpty() && all != null -> all()
                             else -> place = if (open) null else name

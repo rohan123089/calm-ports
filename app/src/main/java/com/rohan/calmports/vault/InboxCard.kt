@@ -33,6 +33,8 @@ data class InboxCard(
     val file: String = "",
     /** False while a link is still only an address. */
     val named: Boolean = true,
+    /** Labels it was given, without the marks that sort links. */
+    val labels: List<String> = emptyList(),
 ) {
     /** The note in Keep that holds it, once it is there. */
     /** The words that were put in the note, when they are not simply the card's own. Kept on one line in the file. */
@@ -93,6 +95,7 @@ data class InboxCard(
                 to = if (sent) named(TRAIL.findAll(text.removeSuffix(body)).lastOrNull()?.groupValues?.get(1)?.trim().orEmpty()) else if (url.isNotEmpty() || mark != null) READ else "",
                 line = if (sent) fm["filed_line"].orEmpty() else "",
                 created = item.created,
+                labels = item.labels.filter { it !in Links.marks },
                 into = if (sent) fm["filed_in"].orEmpty() else "",
             )
         }

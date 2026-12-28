@@ -353,7 +353,7 @@ class ScreenshotTest {
     }
     private val asked = mutableListOf<String>()
     private val inboxActions = object : com.rohan.calmports.memo.MemoInboxActions {
-        override fun move(cards: List<com.rohan.calmports.vault.InboxCard>, to: String, words: String?) { asked += "${words ?: cards.single().title} > $to" }
+        override fun move(cards: List<com.rohan.calmports.vault.InboxCard>, to: String, words: String?, labels: List<String>?) { asked += "${words ?: cards.single().title} > $to" + labels.orEmpty().joinToString("") { " #$it" } }
         override fun addTo(cards: List<com.rohan.calmports.vault.InboxCard>, note: com.rohan.calmports.keep.KeepNote, words: String?) { asked += "${words ?: cards.single().title} > ${note.name}" }
         override fun reword(card: com.rohan.calmports.vault.InboxCard, words: String) { asked += "${card.title} = $words" }
         override fun tick(todo: AgendaItem) { asked += "tick ${todo.title}" }
@@ -376,13 +376,15 @@ class ScreenshotTest {
         tapOn("Groceries")
         tapOn("Oat milk for the groceries")
         tapOn("Keep")
+        tapOn("Shopping")
+        picture("memo-inbox-keep-label")
         tapOn("New note")
         // From the place it is in, back to its note.
         tapOn("Keep")
         compose.onAllNodesWithText("Lab code is on the door").onLast().performClick()
         compose.waitForIdle()
         tapOn("Show")
-        org.junit.Assert.assertEquals(listOf("Oat milk for the groceries > Groceries", "Oat milk for the groceries > Keep", "open Keep/a.md"), asked)
+        org.junit.Assert.assertEquals(listOf("Oat milk for the groceries > Groceries", "Oat milk for the groceries > Keep #Shopping", "open Keep/a.md"), asked)
     }
     @Test fun wordsCanBePutRight() {
         memoInboxPage()

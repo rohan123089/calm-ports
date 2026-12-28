@@ -247,8 +247,9 @@ fun KeepScreen(vault: Vault, arrived: Int, start: String? = null, onClose: () ->
         } else {
             val note = notes?.firstOrNull { it.rel == e.rel }
             if (e.rel != null && note == null) { LaunchedEffect(notes) { if (notes != null) editing = null }; return@AnimatedContent }
+            val sense = remember(notes) { LabelSense(notes.orEmpty()) }
             KeepEditor(
-                note, photo = { rel, m -> VaultPhoto(vault, rel, m) },
+                note, sense = sense, photo = { rel, m -> VaultPhoto(vault, rel, m) },
                 act = object : EditorActions {
                     override fun close(title: String, rest: String, changed: Boolean) {
                         // A note opened from somewhere else goes back there, not to the wall.
@@ -505,7 +506,7 @@ interface EditorActions {
 /** The note itself, full screen on its own colour. It saves when you leave. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun KeepEditor(note: KeepNote?, photo: @Composable (String, Modifier) -> Unit, act: EditorActions) {
+fun KeepEditor(note: KeepNote?, photo: @Composable (String, Modifier) -> Unit, act: EditorActions, sense: LabelSense = LabelSense(emptyList())) {
     var title by remember { mutableStateOf(note?.title.orEmpty()) }
     var rest by remember { mutableStateOf(note?.rest.orEmpty()) }
     // The note reloads after each change; anything typed since then stays.
@@ -582,12 +583,19 @@ fun KeepEditor(note: KeepNote?, photo: @Composable (String, Modifier) -> Unit, a
             if (note != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.Center) {
                 note.card.labels.forEach { l -> Action("$l ×", { change { t -> KeepFormat.withLabels(t, note.card.labels - l) } }, style = Type.Detail) }
                 val adding = label
+                fun give(l: String) { label = null; change { t -> KeepFormat.withLabels(t, (KeepFormat.parseCard(t).labels + l).distinct()) } }
+                // What fits the note, or while you type, the labels of yours that start that way.
+                val offer = remember(sense, adding, title, rest, note.card.labels) {
+                    if (adding.isNullOrBlank()) sense.suggest("$title\n$rest", note.card.labels, note.rel)
+                    else sense.known.filter { it.startsWith(adding.trim(), ignoreCase = true) && it !in note.card.labels }.take(4)
+                }
+                offer.forEach { l -> Action("+ $l", { give(l) }, style = Type.Detail) }
                 if (adding == null) Action("+ Label", { label = "" }, color = Soft, style = Type.Detail)
                 else Input(
                     adding, { label = it }, "Label name", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = {
-                        val l = adding.trim(); label = null
-                        if (l.isNotEmpty() && l !in note.card.labels) change { t -> KeepFormat.withLabels(t, note.card.labels + l) }
+                        val l = sense.spelled(adding)
+                        if (l.isNotEmpty()) give(l) else label = null
                     }),
                 )
             }
