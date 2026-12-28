@@ -215,7 +215,8 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
                         if (fresh.any { it.rel !in chosen }) Action("All", { chosen = fresh.mapTo(HashSet()) { it.rel } }, color = Calm.Quiet)
                         Action("Delete", { act.delete(sending); drop() })
                     } else Text(ui.notice, style = Type.Detail, color = Calm.Quiet, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                    if (!several && card == null && fresh.size > 1) Action("Sort one by one", { passed = emptySet(); place = null; hold(fresh.first().rel) }, color = Calm.Quiet, style = Type.Detail)
+                    // What was just done has the line to itself while it shows.
+                    if (!several && card == null && fresh.size > 1 && ui.notice.isEmpty()) Action("Sort one by one", { passed = emptySet(); place = null; hold(fresh.first().rel) }, color = Calm.Quiet, style = Type.Detail)
                 }
             }
             items(shown, key = { it.rel }) { c ->
@@ -322,7 +323,7 @@ private fun NewCard(
                 if (write) WordField(words, onWords, Type.Row.copy(color = Calm.Text), Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics { contentDescription = "Words, tap to change" })
                 else LinkText(c.title, style = Type.Row, color = Calm.Text, maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, bare = false)
                 val under = if (write) listOf(from, "tap the words to fix them").filter { it.isNotEmpty() }.joinToString(", ").replaceFirstChar { it.uppercase() } else from
-                if (under.isNotEmpty()) Text(under, style = Type.Detail, color = Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (under.isNotEmpty()) Text(under, style = Type.Detail, color = Calm.Quiet, maxLines = if (open) 2 else 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (open) {
