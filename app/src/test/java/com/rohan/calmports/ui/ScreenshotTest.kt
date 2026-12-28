@@ -308,6 +308,26 @@ class ScreenshotTest {
         )
     }
 
+    private fun keep(name: String, color: String, body: String, extra: String = "") = com.rohan.calmports.keep.KeepNote("Keep/$name.md",
+        "---\ntype: keep-card\nkind: note\ncolor: $color\npinned: ${name == "a"}\narchived: false\nlabels: [clinic]\n$extra---\n$body\n")
+    private fun sync(name: String, paired: Boolean) = shoot(name) {
+        val at = 1_800_000_000_000L
+        com.rohan.calmports.sync.SyncContent(com.rohan.calmports.sync.KulaSync.Status(paired, at - 180_000, ""), at, folder = true, busy = false, notice = "", onBack = {}, onPair = {}, onSync = {}, onUnpair = {})
+    }
+    @Test fun syncConnect() = sync("sync-connect", false)
+    @Test fun syncOn() = sync("sync-on", true)
+    @Test fun keepWall() = shoot("keep-wall") {
+        com.rohan.calmports.keep.KeepWall(
+            listOf(
+                keep("a", "butter", "Lab door code\n\nAsk at the front desk if it changes"), keep("b", "sage", "Shop\n\n- [ ] milk\n- [ ] eggs\n- [x] rice"),
+                keep("c", "sky", "Renal\n\nWhat the loop does, in one drawing. Redo this after the lecture and compare."), keep("d", "plain", "Book the car in"), keep("e", "rose", "- [ ] ring mum\n- [ ] post the form"),
+            ),
+            "", false, photo = { _, _ -> }, act = object : com.rohan.calmports.keep.KeepActions {},
+        )
+    }
+    @Test fun keepNote() = shoot("keep-note") {
+        com.rohan.calmports.keep.KeepEditor(keep("b", "sage", "Shop\n\n- [ ] milk\n- [ ] eggs\n- [x] rice"), photo = { _, _ -> }, act = object : com.rohan.calmports.keep.EditorActions {})
+    }
     @Test fun memoInbox() = shoot("memo-inbox") {
         fun card(t: String, to: String, line: String = "", day: String = "2026-12-21") = com.rohan.calmports.vault.InboxCard("Inbox/$t.md", t, t, to, line, "${day}T10:00:00")
         com.rohan.calmports.memo.MemoInboxContent(
@@ -427,7 +447,7 @@ class ScreenshotTest {
         )
     }
 
-    @Test fun connections() = shoot("connections") { ConnectionsContent(true, 2, {}, {}, {}, {}, {}) }
+    @Test fun connections() = shoot("connections") { ConnectionsContent(true, "On", {}, 2, {}, {}, {}, {}, {}) }
 
     private val study = Mode(1, "Study", blockPackages = setOf("youtube"), delayPackages = setOf("whatsapp", "chrome"), delaySeconds = 10, capMinutes = 120)
     private val windDown = Mode(2, "Wind-down", grayscale = true, hidePackages = setOf("gmail", "outlook"))

@@ -18,6 +18,8 @@
     <!-- Used only for optional Home weather (Open-Meteo) optional Google Drive OAuth search, and the
          optional Claude Code test request you start yourself (no message text ever leaves the phone). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android asks for this before it lets the laptop sync wait for a connection in the background. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Archiving an app from the drawer, and downloading it again. Android asks you each time. -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
@@ -176,6 +178,10 @@
         </service>
 
         <!-- Saves your days a few times a day, once you have switched that on. -->
+        <service
+            android:name=".sync.SyncJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
         <service
             android:name=".days.DaySaver"
             android:permission="android.permission.BIND_JOB_SERVICE"

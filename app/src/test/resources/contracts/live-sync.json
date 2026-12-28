@@ -1,0 +1,71 @@
+{
+ "recovery": "KULA-BEEQ-SCIJ-BEEQ-SCIJ-BEEQ-SCIJ-BEEQ-SCIJ-BEEQ-SCIJ-BEEQ-SCIJ-BEEY-YDA",
+ "merges": [
+  {
+   "base": "a\nb\nc\n",
+   "a": "a\nX\nb\nc\n",
+   "b": "a\nb\nc\nY\n",
+   "out": "a\nX\nb\nc\nY\n"
+  },
+  {
+   "base": "a\n",
+   "a": "a\nx\n",
+   "b": "a\ny\n",
+   "out": "a\nx\ny\n"
+  },
+  {
+   "base": "a\nb\nc",
+   "a": "A\nb\nc",
+   "b": "a\nb\nC",
+   "out": "A\nb\nC"
+  },
+  {
+   "base": "a\nb",
+   "a": "a\nB1",
+   "b": "a\nB2",
+   "out": null
+  },
+  {
+   "base": "a\nb\nc\n",
+   "a": "a\nc\n",
+   "b": "a\nb\nc\nd\n",
+   "out": "a\nc\nd\n"
+  },
+  {
+   "base": "",
+   "a": "x",
+   "b": "y",
+   "out": null
+  },
+  {
+   "base": "x\r\ny\r\n",
+   "a": "x\r\nz\r\ny\r\n",
+   "b": "x\r\ny\r\nw\r\n",
+   "out": "x\r\nz\r\ny\r\nw\r\n"
+  },
+  {
+   "base": "---\nrank: a\ncolor: sky\n---\nT\n",
+   "a": "---\nrank: b\ncolor: sky\n---\nT\n",
+   "b": "---\nrank: a\ncolor: sky\n---\nT\nmore\n",
+   "out": "---\nrank: b\ncolor: sky\n---\nT\nmore\n"
+  }
+ ],
+ "note": {
+  "rel": "Inbox/Séminaire & Boxes.md",
+  "text": "Kidneys déjà vu\nRunning boxes 📅 2026-12-27 ＦＵＬＬ x\n",
+  "mtime": 1798400000123
+ },
+ "record": {
+  "id": "23ba39193c2eee81efb68be2b18f521e",
+  "kind": "md",
+  "mtime": 1798400000123,
+  "size": 63,
+  "hash": "6005fcc81b0797ae94cf7880c1fdbb18",
+  "truncated": 0,
+  "toks": "307b2125e5972865 eeb2d1958332db82 a9623cba90f1c4bc 0b65eaf498f59920 3a4d49cc1c4f6432 b0f6cd5829cd0fa0 46dd6a218ce3fdb5 8052b469130898fa 342be6f61cb95a3f",
+  "ptoks": "c7e964bd88befe83 eb67b27e6983f68e 3a4d49cc1c4f6432 faaf84d9b5228dd7",
+  "dirs": [
+   "53e2ef574858c518"
+  ]
+ }
+}

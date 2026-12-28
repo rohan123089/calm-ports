@@ -5,9 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.rohan.calmports.keep.KeepNote
 import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.kula.Frontmatter
 import com.rohan.calmports.kula.Journal
+import com.rohan.calmports.kula.KeepFormat
+import com.rohan.calmports.kula.RankFormat
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.read.Article
@@ -17,6 +20,8 @@ import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.read.ReadList
 import com.rohan.calmports.read.Reading
 import com.rohan.calmports.read.SavedLink
+import com.rohan.calmports.sync.KulaSync
+import com.rohan.calmports.sync.engine.CardSync
 import java.time.OffsetDateTime
 
 /**
@@ -109,10 +114,63 @@ class Vault(private val app: Context) {
             .sortedByDescending { if (it.endsWith(".md", ignoreCase = true)) it.dropLast(3) else it }
             .map { "Inbox/$it" }
 
-    fun keepCards(): List<KeepCard> =
-        markdownNames("Keep").filter { !it.startsWith("_") }
-            .mapNotNull { name -> readText("Keep/$name")?.let { KeepCard.parse("Keep/$name", it) } }
-            .sortedWith(compareByDescending<KeepCard> { it.pinned }.thenByDescending { it.created })
+    /**
+     * Every note in Keep, archived and binned ones too, in Kula's order. A note is only opened again when its file changed,
+     * so a large Keep stays quick.
+     */
+    fun keepNotes(): List<KeepNote> {
+        val tree = treeUri ?: return emptyList()
+        val dir = findChild(tree, "Keep") ?: return emptyList()
+        val out = mutableListOf<KeepNote>()
+        app.contentResolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir)),
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE,
+            ),
+            null, null, null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(1) ?: continue
+                if (!name.endsWith(".md", ignoreCase = true) || name.startsWith("_") || name.startsWith(".") || name.contains(".sync-conflict-")) continue
+                val stamp = "$tree|${c.getLong(2)}|${c.getLong(3)}"
+                val rel = "Keep/$name"
+                val known = keepRead[rel]?.takeIf { it.first == stamp && c.getLong(2) > 0 }?.second
+                val note = known ?: runCatching {
+                    app.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)))?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()?.let { KeepNote(rel, it) }?.also { keepRead[rel] = stamp to it } ?: continue
+                out += note
+            }
+        }
+        return out.sortedWith(KeepNote.ORDER)
+    }
+
+    /** Puts [after] in a note's file only if it still says [before]; anything changed elsewhere is never overwritten. */
+    fun swapNote(rel: String, before: String, after: String): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        return synchronized(writeLock) {
+            when {
+                readText(rel) != before -> SaveResult.Conflict
+                before == after || writeExisting(rel, after, "keep", before) -> SaveResult.Saved.also { keepRead.remove(rel) }
+                else -> SaveResult.IoError("Write failed")
+            }
+        }
+    }
+
+    fun newKeepNote(body: String, onSaved: (rel: String) -> Unit = {}): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        return synchronized(writeLock) {
+            val now = java.time.OffsetDateTime.now()
+            val rank = RankFormat.nextAfter(keepNotes().map { it.card.rank })
+            val kind = if (KeepFormat.checklistPreview(body).isNotEmpty()) "list" else "note"
+            val text = KeepFormat.newCardText(kind = kind, rank = rank, created = CaptureFormat.localCreatedIso(now), body = body).replaceFirst("source: satchel", "source: calm-ports")
+            val rel = VaultLogic.uniqueRelPath("Keep/${CaptureFormat.captureStamp(now)}-${CaptureFormat.captureSlug(body, 24)}.md") { uriFor(it) != null }
+            if (createNew(rel, text, "new note")) SaveResult.Saved.also { onSaved(rel) } else SaveResult.IoError("Could not save to Keep")
+        }
+    }
+
+    /** A photo or file a note points to. Some notes hold only its name, for a file beside the note. */
+    fun noteFile(rel: String): Uri? = uriFor(rel) ?: uriFor("Keep/$rel") ?: uriFor("Inbox/$rel")
 
     /**
      * How a memo gets anywhere: it is written to the Inbox first, then [send] puts it in its place and the card records that.
@@ -144,7 +202,7 @@ class Vault(private val app: Context) {
         card.to == InboxCard.TODO -> SaveResult.Conflict
         card.to == InboxCard.KEEP -> {
             val rel = "Keep/" + card.rel.substringAfterLast('/')
-            if (uriFor(rel) == null) SaveResult.Conflict else changeFile(rel, "moved out of keep") { KeepCard.away(it) }
+            if (uriFor(rel) == null) SaveResult.Conflict else changeFile(rel, "moved out of keep") { KeepFormat.withArchived(it, true) }
         }
         card.to == InboxCard.READ && card.line.isNotEmpty() -> {
             val entry = readList().firstOrNull { it.raw == card.line }
@@ -159,7 +217,7 @@ class Vault(private val app: Context) {
         val to = "Keep/" + rel.substringAfterLast('/')
         if (uriFor(to) != null) return changeFile(to, "back in keep") { Frontmatter.setFields(it, mapOf("archived" to "false")) }
         return synchronized(writeLock) {
-            if (createNew(to, InboxCard.keepText(text, CaptureFormat.localCreatedIso()), "keep it")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
+            if (createNew(to, KeepFormat.withRank(InboxCard.keepText(text, CaptureFormat.localCreatedIso()), RankFormat.nextAfter(keepNotes().map { it.card.rank })), "keep it")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
         }
     }
 
@@ -568,21 +626,23 @@ class Vault(private val app: Context) {
         val created = DocumentsContract.createDocument(app.contentResolver, parent, "text/markdown", parts.last()) ?: return@runCatching false
         app.contentResolver.openOutputStream(created, "w")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "create", reason = reason, before = null, after = text, created = true, tool = TOOL, device = deviceTag))
-        tellSatchel(rel)
+        tellSync(rel)
         true
     }.getOrDefault(false)
 
     private fun writeExisting(rel: String, text: String, reason: String, before: String): Boolean = runCatching {
         val uri = uriFor(rel) ?: return@runCatching false
+        keepRead.remove(rel)
         app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return@runCatching false
         recordJournal(Journal.Entry(path = rel, op = "edit", reason = reason, before = before, after = text, tool = TOOL, device = deviceTag))
-        tellSatchel(rel)
+        tellSync(rel)
         true
     }.getOrDefault(false)
 
-    /** Satchel does the live syncing: tell it a card changed so the laptop and the online copy get it now. Nothing happens if Satchel isn't installed. */
-    private fun tellSatchel(rel: String) {
+    /** A card changed: send it to the laptop now. Satchel is told too, for its own list; nothing happens if it isn't installed. */
+    private fun tellSync(rel: String) {
         if (rel.substringBefore('/') !in SYNCED) return
+        KulaSync.soon(app)
         runCatching { app.sendBroadcast(Intent("com.rohanw.kulasatchel.CARDS_CHANGED").setPackage("com.rohanw.kulasatchel")) }
     }
 
@@ -617,6 +677,78 @@ class Vault(private val app: Context) {
             return@synchronized true
         }
         writeBytesCreate(rel, chunk.toByteArray(Charsets.UTF_8))
+    }
+
+    // ---- For sync: whole files, no History entry (the other device already wrote one). A folder that can't be listed is an
+    // error, never "empty": empty would be read as every note having been deleted.
+
+    fun folderId(): String? = treeUri?.toString()
+
+    fun syncScan(roots: List<String>): List<CardSync.Found> {
+        val tree = checkNotNull(treeUri) { "Choose your Kula folder again in Setup." }
+        val out = mutableListOf<CardSync.Found>()
+        found.clear()
+        fun list(dir: Uri): List<Array<String>> {
+            val c = checkNotNull(
+                app.contentResolver.query(
+                    DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir)),
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE,
+                    ),
+                    null, null, null,
+                ),
+            ) { "The Kula folder couldn't be read just now." }
+            return c.use { buildList { while (it.moveToNext()) add(Array(5) { i -> it.getString(i).orEmpty() }) } }
+        }
+        fun walk(dir: Uri, rel: String) {
+            for ((id, name, mime, modified, size) in list(dir)) {
+                if (name.isEmpty() || name.startsWith(".") || name.startsWith("~")) continue
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) walk(DocumentsContract.buildDocumentUriUsingTree(tree, id), "$rel/$name")
+                else {
+                    found["$rel/$name"] = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                    out += CardSync.Found("$rel/$name", modified.toLongOrNull() ?: 0, size.toLongOrNull() ?: 0)
+                }
+            }
+        }
+        for ((id, name, mime) in list(root(tree))) {
+            if (name in roots && mime == DocumentsContract.Document.MIME_TYPE_DIR) walk(DocumentsContract.buildDocumentUriUsingTree(tree, id), name)
+        }
+        return out
+    }
+
+    /** Where the last scan saw each file, so a first sync of many notes doesn't search the folder again for every one. */
+    private val found = HashMap<String, Uri>()
+
+    fun syncRead(rel: String): ByteArray? {
+        fun bytes(uri: Uri) = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        found[rel]?.let { at -> runCatching { bytes(at) }.getOrNull()?.let { return it } }
+        return uriFor(rel)?.let(::bytes)
+    }
+
+    /** Replaces the file only while it still holds [before] (null: only while there is none). */
+    fun syncWrite(rel: String, bytes: ByteArray, before: ByteArray?): CardSync.Found? = synchronized(writeLock) {
+        val existing = uriFor(rel)
+        if (existing == null != (before == null) || before != null && !before.contentEquals(syncRead(rel))) return null
+        keepRead.remove(rel)
+        val uri = existing ?: run {
+            val tree = treeUri ?: return null
+            val parent = ensureDir(tree, rel.substringBeforeLast('/')) ?: return null
+            val name = rel.substringAfterLast('/')
+            val made = DocumentsContract.createDocument(app.contentResolver, parent, "application/octet-stream", name) ?: return null
+            // Android adds "(1)" when the name is taken after all. That would be a second copy of the note, so undo it.
+            if (childNamed(tree, parent, name) != made) { runCatching { DocumentsContract.deleteDocument(app.contentResolver, made) }; return null }
+            made
+        }
+        app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: return null
+        app.contentResolver.query(
+            uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE), null, null, null,
+        )?.use { c -> if (c.moveToFirst()) CardSync.Found(rel, c.getLong(0), c.getLong(1)) else null }
+    }
+
+    fun syncDelete(rel: String, before: ByteArray): Boolean = synchronized(writeLock) {
+        if (!before.contentEquals(syncRead(rel))) return false
+        uriFor(rel)?.let { DocumentsContract.deleteDocument(app.contentResolver, it) } ?: false
     }
 
     private fun uriFor(rel: String): Uri? = treeUri?.let { findChild(it, rel) }
@@ -664,6 +796,8 @@ class Vault(private val app: Context) {
         // Shared by every Vault: capture, To read and the home screen each make their own.
         val writeLock = Any()
         val journalLock = Any()
+        /** Keep notes already read, with the file's date and size at the time. */
+        private val keepRead = java.util.concurrent.ConcurrentHashMap<String, Pair<String, KeepNote>>()
     }
 }
 
