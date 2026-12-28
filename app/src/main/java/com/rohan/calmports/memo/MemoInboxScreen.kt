@@ -158,7 +158,7 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
         LazyColumn(Modifier.fillMaxSize(), state = list) {
             item(key = "new") {
                 Row(Modifier.animateItem().fillMaxWidth().heightIn(min = Space.Touch).padding(horizontal = Space.Side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Text(if (several) "${chosen.size} chosen" else if (card?.to?.isNotEmpty() == true) "In ${card.to}" else if (fresh.isEmpty()) "Nothing new" else "New", style = Part, color = Calm.Text)
+                    Text(if (several) "${chosen.size} chosen" else if (card?.to?.isNotEmpty() == true) "In ${card.to}" else if (fresh.isEmpty()) "Nothing new" else "New", style = PartTitle, color = Calm.Text)
                     if (several) {
                         Spacer(Modifier.weight(1f))
                         if (fresh.any { it.rel !in chosen }) Action("All", { chosen = fresh.mapTo(HashSet()) { it.rel } }, color = Calm.Quiet)
@@ -178,7 +178,7 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
                 }
             }
             item(key = "sorted") {
-                Text(if (sending.isNotEmpty()) "Tap where it goes" else "Sorted", Modifier.animateItem().padding(start = Space.Side, end = Space.Side, top = 28.dp, bottom = 8.dp), style = Part, color = Calm.Text)
+                Text(if (sending.isNotEmpty()) "Tap where it goes" else "Sorted", Modifier.animateItem().padding(start = Space.Side, end = Space.Side, top = 28.dp, bottom = 8.dp), style = PartTitle, color = Calm.Text)
             }
             fun place(name: String, count: Int, all: (() -> Unit)?, icon: DrawScope.(Color) -> Unit) {
                 val here = sorted[name].orEmpty()
@@ -223,8 +223,8 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
     }
 }
 
-private val Part = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-private val Edge = 16.dp
+private val PartTitle = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+private val CARD_EDGE = 16.dp
 /** Where words start after an icon, so everything on the page lines up. */
 private val INDENT = 66.dp
 
@@ -239,7 +239,7 @@ private fun NewCard(
         c.from.ifEmpty { if (c.file.isNotEmpty()) "File" else if (c.url.isEmpty()) VaultLogic.localStamp(c.created).takeLast(5).takeIf { ':' in it }.orEmpty() else "" },
         if (c.named) "" else if (silent) "It wouldn't say what this is" else "Not read yet",
     ).filter { it.isNotEmpty() }.joinToString(", ")
-    RaisedCard(open || chosen, Modifier.padding(horizontal = Edge, vertical = 4.dp)) {
+    RaisedCard(open || chosen, Modifier.padding(horizontal = CARD_EDGE, vertical = 4.dp)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 60.dp).combinedClickable(role = Role.Button, onLongClick = onHold, onClick = onTap).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -269,7 +269,7 @@ private fun PlaceRow(name: String, latest: String, count: String, target: Boolea
     val line by animateColorAsState(if (target) Color(0xFF5A5A5A) else Color.Transparent, tween(200), label = "place outline")
     val shape = RoundedCornerShape(14.dp)
     Row(
-        modifier.padding(horizontal = Edge, vertical = 2.dp).fillMaxWidth().heightIn(min = 60.dp).clip(shape).border(1.dp, line, shape)
+        modifier.padding(horizontal = CARD_EDGE, vertical = 2.dp).fillMaxWidth().heightIn(min = 60.dp).clip(shape).border(1.dp, line, shape)
             .clickable(enabled = !off, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
