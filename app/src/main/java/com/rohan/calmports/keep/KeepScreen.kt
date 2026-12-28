@@ -517,28 +517,30 @@ fun KeepEditor(note: KeepNote?, photo: @Composable (String, Modifier) -> Unit, a
     }
     var item by remember { mutableStateOf("") }
     var label by remember { mutableStateOf<String?>(null) }
-    val changed = title != base.first || rest != base.second
-    fun change(op: (String) -> String) = act.change(title, rest, changed, op)
+    // Asked at the moment of saving, never remembered from an earlier drawing of the screen.
+    fun changed() = title != base.first || rest != base.second
+    fun change(op: (String) -> String) = act.change(title, rest, changed(), op)
     var left by remember { mutableStateOf(false) }
-    fun away(done: String, op: (String) -> String) { left = true; act.away(title, rest, changed, done, op) }
+    fun away(done: String, op: (String) -> String) { left = true; act.away(title, rest, changed(), done, op) }
     fun close() {
         // An item typed but not added yet is still something you wrote.
         if (note != null && item.isNotBlank()) away("") { KeepNote.withItem(KeepNote(note.rel, it), item) }
-        else { left = true; act.close(title, rest, changed) }
+        else { left = true; act.close(title, rest, changed()) }
     }
     // Home, a call or another app can take this screen away without Back, so what you wrote is saved then too.
     fun keep() {
         if (left) return
         if (note != null && item.isNotBlank()) { val t = item; item = ""; change { KeepNote.withItem(KeepNote(note.rel, it), t) } }
-        else if (changed) act.keep(title, rest)
+        else if (changed()) act.keep(title, rest)
     }
-    val keepNow by rememberUpdatedState(::keep)
+    // Written as { } because two references to a local function count as the same, and the newer one would be thrown away.
+    val keepNow by rememberUpdatedState({ keep() })
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keepNow() }
     DisposableEffect(Unit) { onDispose { keepNow() } }
-    BackHandler(onBack = ::close)
+    BackHandler { close() }
     Column(Modifier.fillMaxSize().background(tint(note?.card?.color ?: "plain")).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Action("Back", ::close, Modifier.weight(1f), color = Soft)
+            Action("Back", { close() }, Modifier.weight(1f), color = Soft)
             if (note != null) {
                 if (note.card.trashed) Action("Restore", { away("Restored") { KeepFormat.withTrashed(it, false) } })
                 else {

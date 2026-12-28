@@ -1,5 +1,7 @@
 package com.rohan.calmports.keep
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,6 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 class KeepEditorTest {
     @get:Rule val compose = createComposeRule()
     private val log = mutableListOf<String>()
+    private lateinit var back: OnBackPressedDispatcher
     private var open by mutableStateOf(true)
     private val act = object : EditorActions {
         override fun close(title: String, rest: String, changed: Boolean) { log += "close $title $changed" }
@@ -32,7 +35,7 @@ class KeepEditorTest {
     }
 
     private fun show(note: KeepNote?) {
-        compose.setContent { CalmTheme { if (open) KeepEditor(note, photo = { _, _ -> }, act = act) } }
+        compose.setContent { back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher; CalmTheme { if (open) KeepEditor(note, photo = { _, _ -> }, act = act) } }
     }
 
     private fun goAway() { open = false; compose.waitForIdle() }
@@ -48,6 +51,14 @@ class KeepEditorTest {
         show(null)
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("Lab code")
         compose.onNodeWithText("Back").performClick()
+        goAway()
+        assertEquals(listOf("close Lab code true"), log)
+    }
+
+    @Test fun theBackGestureSavesToo() {
+        show(null)
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Lab code")
+        compose.runOnIdle { back.onBackPressed() }
         goAway()
         assertEquals(listOf("close Lab code true"), log)
     }
