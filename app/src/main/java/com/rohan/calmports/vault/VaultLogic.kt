@@ -42,6 +42,49 @@ object VaultLogic {
         return kind to note
     }
 
+    /** A page kept for reading: the same `Saved/` note Satchel writes, so Satchel's Read tab and Kula show it too. */
+    fun savedPageNote(url: String, page: com.rohan.calmports.read.Article, now: OffsetDateTime = OffsetDateTime.now()): Pair<String, String> {
+        val title = page.title.ifBlank { com.rohan.calmports.read.Links.slugName(url).ifEmpty { com.rohan.calmports.read.Links.plainName(url) } }
+        val y = CaptureFormat::yamlValue
+        val rel = "Saved/${CaptureFormat.captureStamp(now)}-calm-ports-${CaptureFormat.captureSlug(title)}.md"
+        val head = listOfNotNull(
+            "type: saved-page", "tags: [type/saved-page]", "date: ${CaptureFormat.localDate(now)}", "created: ${CaptureFormat.localCreatedIso(now)}",
+            "source: calm-ports", "status: new", "url: ${y(url)}", "title: ${y(title)}", "site: ${y(page.site)}",
+            page.byline.takeIf { it.isNotEmpty() }?.let { "author: ${y(it)}" }, "locked: true".takeIf { page.locked }, "privacy: open",
+        )
+        return rel to "---\n${head.joinToString("\n")}\n---\n\n$title\n\n${page.markdown.trim()}\n"
+    }
+
+    /** A `Saved/` note as something to read, whichever app wrote it. */
+    fun reading(note: String): com.rohan.calmports.read.Reading {
+        val (fm, text) = com.rohan.calmports.kula.Frontmatter.split(note)
+        val title = fm["title"].orEmpty().ifBlank { text.trim().lineSequence().first() }
+        // The title is repeated as the first line, and once more as a heading by Satchel.
+        var body = text.trim()
+        repeat(2) { if (body.removePrefix("# ").startsWith(title)) body = body.removePrefix("# ").removePrefix(title).trim() }
+        val minutes = (body.split(Regex("\\s+")).size / 230).coerceAtLeast(1)
+        val length = if (fm["locked"] == "true") "Only the opening: the rest is for subscribers" else "$minutes min"
+        return com.rohan.calmports.read.Reading(title, listOf(fm["author"].orEmpty(), fm["site"].orEmpty().removePrefix("www."), length).filter { it.isNotEmpty() }.joinToString(", "), body)
+    }
+
+    private val LABEL_BLOCK = Regex("^labels:[ \\t]*\\r?\\n((?:[ \\t]*- .*(?:\\r?\\n|$))+)", RegexOption.MULTILINE)
+
+    /** An Inbox card with its group label swapped for [mark] (other labels kept), and a [title] when one is given. */
+    fun sortCard(text: String, groups: List<String>, mark: String?, title: String?): String {
+        // Labels written one per line would be cut in half by a one-line change, so they are put on one line first.
+        val flat = LABEL_BLOCK.replace(text) { m ->
+            m.groupValues[1].lines().map { it.trim().removePrefix("- ").trim() }.filter { it.isNotEmpty() }.joinToString(", ", "labels: [", "]\n")
+        }
+        val old = CaptureFormat.parseCaptureItem(flat).labels
+        val labels = old.filter { it !in groups } + listOfNotNull(mark)
+        val name = title?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+        val fields = buildMap {
+            if (labels != old) put("labels", labels.joinToString(", ", "[", "]") { CaptureFormat.yamlValue(it) })
+            if (name.isNotEmpty()) put("title", CaptureFormat.yamlValue(name))
+        }
+        return if (fields.isEmpty()) text else com.rohan.calmports.kula.Frontmatter.setFields(flat, fields)
+    }
+
     fun uniqueRelPath(baseRel: String, exists: (String) -> Boolean): String {
         if (!exists(baseRel)) return baseRel
         val hasMd = baseRel.endsWith(".md", ignoreCase = true)

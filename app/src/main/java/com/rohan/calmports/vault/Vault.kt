@@ -6,11 +6,16 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import com.rohan.calmports.kula.CaptureFormat
+import com.rohan.calmports.kula.Frontmatter
 import com.rohan.calmports.kula.Journal
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.read.Article
+import com.rohan.calmports.read.Links
 import com.rohan.calmports.read.ReadEntry
 import com.rohan.calmports.read.ReadList
+import com.rohan.calmports.read.Reading
+import com.rohan.calmports.read.SavedLink
 import java.time.OffsetDateTime
 
 /**
@@ -286,9 +291,9 @@ class Vault(private val app: Context) {
     /** Drops a link or a line of text into To read, returning a structured [SaveResult]. */
     fun addToReadResult(text: String, subject: String = ""): SaveResult {
         statusErrorOrNull()?.let { return it }
-        val line = ReadList.lineFor(text, subject, TodoFormat.today())
-            ?: return SaveResult.IoError("Nothing to save")
-        return if (changeReadList("add to read") { ReadList.add(it, line) }) {
+        val lines = ReadList.linesFor(text, subject, TodoFormat.today())
+        if (lines.isEmpty()) return SaveResult.IoError("Nothing to save")
+        return if (changeReadList("add to read") { note -> lines.fold(note) { n, line -> ReadList.add(n, line) } }) {
             SaveResult.Saved
         } else {
             SaveResult.IoError("Could not update To read")
@@ -329,6 +334,73 @@ class Vault(private val app: Context) {
 
     fun setRead(entry: ReadEntry, done: Boolean): Boolean =
         changeReadList(if (done) "mark read" else "mark unread") { it?.let { note -> ReadList.setDone(note, entry, done) } }
+
+    /**
+     * Every link still waiting: unread ones on To read, plus any card among the newest [cards] in Kula's Inbox with a link in it,
+     * whether it was saved as a link or as words around one. Cards already sent somewhere are left out.
+     */
+    fun savedLinks(cards: Int = 60): List<SavedLink> = Links.merge(
+        readList(),
+        recentCaptures(cards).mapNotNull { (rel, item) ->
+            val url = item.url.ifEmpty { ReadList.linkIn(item.body) }
+            if (url.isEmpty() || item.status != "new") return@mapNotNull null
+            val text = item.body.replace(item.url, " ").replace(url, " ").replace(Regex("\\s+"), " ").trim()
+            val title = if (Links.isBare(item.title, url)) "" else item.title.replace(url, "").trim().trimEnd(':', '-').trim()
+            SavedLink(
+                url, title,
+                words = listOf(title, text.take(600), item.why, item.description).filter { it.isNotBlank() }.joinToString(" "),
+                mark = item.labels.firstOrNull { it in Links.marks }.orEmpty(),
+                added = item.created.take(10), cards = listOf(rel),
+                notes = if (Regex("(?m)^## ").containsMatchIn(item.body)) item.body.replace(url, "").trim() else "",
+            )
+        },
+    )
+
+    /**
+     * Pages kept in `Saved/`, by link. Each note is opened once; its address never changes, so it is remembered after that.
+     */
+    fun savedPages(): Map<String, String> {
+        val seen = app.getSharedPreferences("calm_saved", Context.MODE_PRIVATE)
+        val names = markdownNames("Saved")
+        val known = seen.all
+        val edit = seen.edit()
+        (known.keys - names.toSet()).forEach { edit.remove(it) }
+        val out = HashMap<String, String>()
+        for (name in names.sorted()) {
+            val key = known[name] as? String ?: run {
+                val text = readText("Saved/$name") ?: return@run null
+                Frontmatter.split(text).first["url"].orEmpty().let { if (it.isEmpty()) "" else Links.key(it) }.also { edit.putString(name, it) }
+            }
+            if (!key.isNullOrEmpty()) out[key] = "Saved/$name"
+        }
+        edit.apply()
+        return out
+    }
+
+    fun savedPage(url: String): Reading? = savedPages()[Links.key(url)]?.let(::readText)?.let(VaultLogic::reading)
+
+    fun savePage(url: String, page: Article): Boolean = synchronized(writeLock) {
+        if (vaultStatus() != VaultStatus.Connected || Links.key(url) in savedPages()) return false
+        val (rel, note) = VaultLogic.savedPageNote(url, page)
+        createNew(VaultLogic.uniqueRelPath(rel) { uriFor(it) != null }, note, "save page")
+    }
+
+    /**
+     * Puts a link in a group (or none), and names it when [title] is given, everywhere it is saved.
+     * An Inbox card stays where it is and gets a label, which Kula uses to suggest where it goes.
+     */
+    fun markLink(link: SavedLink, mark: String?, title: String? = null): Boolean = synchronized(writeLock) {
+        val list = link.entry == null || changeReadList("sort link") { it?.let { note -> ReadList.mark(note, link.url, mark, title) } }
+        // Not short-circuited: one card that can't be written must not stop the others.
+        val cards = link.cards.map { rel ->
+            runCatching {
+                val before = readText(rel) ?: return@runCatching false
+                val after = VaultLogic.sortCard(before, Links.marks, mark, title)
+                after == before || writeExisting(rel, after, "sort link", before)
+            }.getOrDefault(false)
+        }
+        list && cards.all { it }
+    }
 
     /** Takes the line off the list. A dropped file stays in the vault. */
     fun removeFromRead(entry: ReadEntry): Boolean =

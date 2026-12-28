@@ -254,6 +254,22 @@ class ScreenshotTest {
         )
     }
 
+    @Test fun reader() = shoot("reader") {
+        com.rohan.calmports.read.ReaderContent(
+            com.rohan.calmports.read.Reading("Why the river turned green", "A. Writer, smallpaper.org, 6 min",
+                "On Saturday the river was green again, and nobody on the bridge seemed surprised by it.\n\n## The dye\n\nIt starts out **orange**.\n\n- [Riverwalk](https://example.com), best seen from the south side\n- The lock at Wolf Point\n\n> It fades by Monday."),
+            false, "", "", androidx.compose.foundation.lazy.rememberLazyListState(), {}, {}, {},
+        )
+    }
+    private fun sort(link: com.rohan.calmports.read.SavedLink?, went: List<String>) = @Composable {
+        com.rohan.calmports.read.SortLinksContent(
+            link, "3 of 5", went, left = 37, more = true, words = "", onWords = {}, notice = "", onPut = {}, onLetGo = {}, onSkip = {},
+            onOpen = {}, onUndo = {}, onMore = {}, onClose = {}, post = { ListRow(it.name, detail = it.url) },
+        )
+    }
+    @Test fun sortLinks() = shoot("sort-links", sort(com.rohan.calmports.read.SavedLink("https://www.instagram.com/reel/abc/", "", ""), listOf("Recipes", "Places")))
+    @Test fun sortLinksDone() = shoot("sort-links-done", sort(null, listOf("Recipes", "Recipes", "Places", "Study", "Let go")))
+
     @Test fun inbox() = shoot("inbox") {
         val now = today.atTime(14, 32).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val items = listOf(
