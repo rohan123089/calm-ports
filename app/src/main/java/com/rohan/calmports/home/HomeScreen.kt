@@ -291,7 +291,8 @@ private fun ShortcutGrid(roomy: Boolean, actions: HomeActions) {
         Modifier.fillMaxWidth().padding(horizontal = Space.Side),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TileRow(row1, compact = !roomy, actions = actions)
+        // With room for one row only, Memo stays and Timer goes: it is how most things get in.
+        TileRow(if (roomy) row1 else row1.dropLast(1) + row2.last(), compact = !roomy, actions = actions)
         if (roomy) TileRow(row2, compact = false, actions = actions)
     }
 }
