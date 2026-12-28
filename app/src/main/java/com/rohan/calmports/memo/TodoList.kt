@@ -88,7 +88,7 @@ internal fun TodoList(
 @Composable
 private fun Tab(label: String, on: Boolean, onClick: () -> Unit) =
     Box(Modifier.heightIn(min = Space.Touch).clickable(role = Role.Tab, onClick = onClick).semantics { selected = on }, contentAlignment = Alignment.CenterStart) {
-        Text(label, style = Part, color = if (on) Calm.Text else Calm.Quiet)
+        Text(label, style = Heading, color = if (on) Calm.Text else Calm.Quiet)
     }
 
 @Composable

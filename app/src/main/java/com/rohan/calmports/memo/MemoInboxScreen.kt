@@ -209,7 +209,7 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
         LazyColumn(Modifier.fillMaxSize(), state = list) {
             item(key = "new") {
                 Row(Modifier.animateItem().fillMaxWidth().heightIn(min = Space.Touch).padding(horizontal = Space.Side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Text(if (several) "${chosen.size} chosen" else if (card?.to?.isNotEmpty() == true) "In " + (ui.names[card.into] ?: card.to) else if (passed != null) "${fresh.count { it.rel !in passed.orEmpty() }} to go" else if (fresh.isEmpty()) "Nothing new" else "New", style = Part, color = Calm.Text)
+                    Text(if (several) "${chosen.size} chosen" else if (card?.to?.isNotEmpty() == true) "In " + (ui.names[card.into] ?: card.to) else if (passed != null) "${fresh.count { it.rel !in passed.orEmpty() }} to go" else if (fresh.isEmpty()) "Nothing new" else "New", style = Heading, color = Calm.Text)
                     if (several) {
                         Spacer(Modifier.weight(1f))
                         if (fresh.any { it.rel !in chosen }) Action("All", { chosen = fresh.mapTo(HashSet()) { it.rel } }, color = Calm.Quiet)
@@ -233,7 +233,7 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
                 }
             }
             item(key = "sorted") {
-                Text(if (sending.isNotEmpty()) "Tap where it goes" else "Sorted", Modifier.animateItem().padding(start = Space.Side, end = Space.Side, top = 28.dp, bottom = 8.dp), style = Part, color = Calm.Text)
+                Text(if (sending.isNotEmpty()) "Tap where it goes" else "Sorted", Modifier.animateItem().padding(start = Space.Side, end = Space.Side, top = 28.dp, bottom = 8.dp), style = Heading, color = Calm.Text)
             }
             fun place(name: String, count: Int, all: (() -> Unit)?, icon: DrawScope.(Color) -> Unit) {
                 val here = sorted[name].orEmpty()
@@ -293,7 +293,7 @@ private fun shower(c: InboxCard, ui: MemoInboxUi, onTodo: (AgendaItem) -> Unit, 
 
 internal fun titleOf(todo: AgendaItem) = TodoFormat.parseTaskText(todo.rawTaskText).title
 
-internal val Part = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+internal val Heading = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
 internal val Edge = 16.dp
 /** Where words start after an icon, so everything on the page lines up. */
 private val INDENT = 66.dp
