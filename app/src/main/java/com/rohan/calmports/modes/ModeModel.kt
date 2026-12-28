@@ -93,9 +93,12 @@ data class Schedule(val windows: List<TimeWindow> = emptyList()) {
     }
 }
 
-/** A mode turned on by hand. [modeId] [Modes.NONE] is "no mode", even during a window. Null [untilMs] never ends. */
+/**
+ * A mode turned on by hand. Null [untilMs] lasts until it is stopped. [modeId] [Modes.NONE] is "no mode" during a
+ * window; that one must have an end, or it would quietly switch the schedule off for good.
+ */
 data class Pick(val modeId: Int, val untilMs: Long?) {
-    fun live(nowMs: Long): Boolean = untilMs == null || nowMs < untilMs
+    fun live(nowMs: Long): Boolean = if (untilMs == null) modeId != Modes.NONE else nowMs < untilMs
 }
 
 object Modes {
@@ -158,6 +161,13 @@ object Modes {
             if (m.capMinutes > 0) "${length(m.capMinutes)} a day" else null,
             if (m.grayscale) "Gray screen" else null,
         ).joinToString(". ").ifEmpty { "Changes nothing yet" }
+    }
+
+    /** "1 blocked, 2 waiting", for the apps on this phone. */
+    fun rulesText(m: Mode, packages: Collection<String>): String {
+        val by = packages.groupingBy { m.rule(it) }.eachCount()
+        return listOf(AppRule.Block to "blocked", AppRule.Hide to "hidden", AppRule.Wait to "waiting")
+            .mapNotNull { (rule, word) -> by[rule]?.let { "$it $word" } }.joinToString().ifEmpty { "All open" }
     }
 
     /** "45 min", "2 hours", "1 h 30 min". */

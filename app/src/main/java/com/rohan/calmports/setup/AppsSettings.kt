@@ -6,8 +6,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.CheckRow
+import com.rohan.calmports.ui.Choice
 import com.rohan.calmports.ui.Header
 import com.rohan.calmports.ui.Input
 import com.rohan.calmports.ui.ListRow
@@ -48,26 +53,38 @@ data class AppSettingsUi(
     fun summary(app: PortedApp) = AppSwitch.values().filter { has(it, app) }.joinToString { it.short }
 }
 
-/** Every app once. Tap one and its switches open under it. */
+/** Every app once. Tap one and its switches open under it. The line at the top narrows the list to one switch. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppsSettingsContent(
     ui: AppSettingsUi,
     onBack: () -> Unit = {},
     onOrder: () -> Unit = {},
     startOpen: String? = null,
+    startOnly: AppSwitch? = null,
     onSwitch: (PortedApp, AppSwitch) -> Unit = { _, _ -> },
 ) {
     var open by remember { mutableStateOf(startOpen) }
     var find by remember { mutableStateOf("") }
     // Apps with something on first, as they were when the page opened, so rows do not jump as you tap.
     val ordered = remember(ui.apps) { ui.apps.sortedBy { ui.summary(it).isEmpty() } }
-    val shown = ordered.filter { it.label.contains(find.trim(), ignoreCase = true) }
+    var only by remember { mutableStateOf(startOnly) }
+    // As it was when you chose it, so an app you switch off stays where it is until you leave.
+    val narrowed = remember(only, ui.apps) { only?.let { s -> ui.on[s].orEmpty() } }
+    val shown = ordered.filter { (narrowed == null || it.packageName in narrowed) && it.label.contains(find.trim(), ignoreCase = true) }
     Screen {
         Header("Apps", onBack = onBack)
         Rule()
         Input(find, { find = it }, "Find an app", Modifier.padding(horizontal = Space.Side), underline = true)
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Choice("All", only == null, { only = null; open = null })
+            AppSwitch.values().forEach { s -> Choice(s.short, only == s, { only = s; open = null }) }
+        }
         LazyColumn(Modifier.fillMaxSize()) {
-            if (find.isBlank() && ui.on[AppSwitch.Pinned].orEmpty().size > 1) {
+            if (find.isBlank() && only == AppSwitch.Pinned && ui.on[AppSwitch.Pinned].orEmpty().size > 1) {
                 item { ListRow("Order of pinned apps", color = Calm.Quiet, onClick = onOrder) }
             }
             items(shown, key = { it.packageName }) { app ->
@@ -93,7 +110,7 @@ fun AppsSettingsContent(
                     }
                 }
             }
-            if (shown.isEmpty() && find.isNotBlank()) item { Note("No app called that.") }
+            if (shown.isEmpty() && ui.apps.isNotEmpty()) item { Note(if (find.isBlank()) "None yet. Pick All, tap an app and switch it on." else "No app called that.") }
         }
     }
 }

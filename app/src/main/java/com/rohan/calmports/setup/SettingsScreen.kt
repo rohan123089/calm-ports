@@ -41,7 +41,16 @@ data class SettingsUi(
     val setup: SetupSummary = SetupSummary("Permissions and home screen"),
     val mode: String? = null,
     val daysOn: Boolean = false,
+    // How each of these is set now. Null while it is still being read.
+    val apps: String? = null,
+    val calendar: String? = null,
+    val connections: String? = null,
+    val gestures: String? = null,
 )
+
+/** "6 pinned, 3 hidden", leaving out what there is none of. */
+fun countsText(vararg counts: Pair<Int, String>, none: String): String =
+    counts.filter { it.first > 0 }.joinToString { "${it.first} ${it.second}" }.ifEmpty { none }
 
 interface SettingsActions {
     fun back() {}
@@ -84,11 +93,11 @@ fun SettingsContent(ui: SettingsUi, actions: SettingsActions) {
             }
             item {
                 ListRow("Modes", detail = "Quiet the phone for a while", trailing = ui.mode ?: "No mode", onClick = actions::modes)
-                ListRow("Apps", detail = "Pin, hide, plain text, Inbox", onClick = actions::apps)
-                ListRow("Calendar", detail = "What shows, and its colors", onClick = actions::calendar)
+                ListRow("Apps", detail = ui.apps ?: "Pin, hide, plain text, Inbox", onClick = actions::apps)
+                ListRow("Calendar", detail = ui.calendar ?: "What shows, and its colors", onClick = actions::calendar)
                 ListRow("Your days", detail = "Time in each app, day by day", trailing = if (ui.daysOn) "On" else "Off", onClick = actions::days)
-                ListRow("Connections", detail = "Kula, Google Drive, AI apps", onClick = actions::connections)
-                ListRow("Swipes and search", detail = "Pixel gestures, swipe up, Google search", onClick = actions::gestures)
+                ListRow("Connections", detail = ui.connections ?: "Kula, Google Drive, AI apps", onClick = actions::connections)
+                ListRow("Swipes and search", detail = ui.gestures ?: "Pixel gestures, swipe up, Google search", onClick = actions::gestures)
                 if (!ui.setup.needsYou) ListRow("Setup", detail = ui.setup.detail, trailing = ui.setup.trailing, onClick = actions::setup)
             }
         }

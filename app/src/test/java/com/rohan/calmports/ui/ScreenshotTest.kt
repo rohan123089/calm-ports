@@ -41,7 +41,9 @@ import com.rohan.calmports.inbox.InboxLogic
 import com.rohan.calmports.inbox.InboxUi
 import com.rohan.calmports.inbox.Sorting
 import com.rohan.calmports.modes.Mode
+import com.rohan.calmports.modes.ModeAppsPage
 import com.rohan.calmports.modes.ModePage
+import com.rohan.calmports.modes.ModeTimesPage
 import com.rohan.calmports.modes.Modes
 import com.rohan.calmports.modes.ModesContent
 import com.rohan.calmports.modes.ModesScreen
@@ -319,7 +321,7 @@ class ScreenshotTest {
 
     @Test fun settings() = shoot("settings") {
         SettingsContent(
-            SettingsUi(setupSummary(setOf(Step.Notifications, Step.Accessibility, Step.Calendar, Step.Kula), emptySet()), "Study", true),
+            SettingsUi(setupSummary(setOf(Step.Notifications, Step.Accessibility, Step.Calendar, Step.Kula), emptySet()), "Study", true, "6 pinned, 5 in Inbox, 3 hidden", "4 of 6 calendars shown", "Kula, 2 Google Drives", "Swipe up, Google suggestions"),
             object : SettingsActions {},
         )
     }
@@ -359,6 +361,14 @@ class ScreenshotTest {
     }
 
     @Test fun modePage() = shoot("mode-page") { ModePage(study, studyTimes, apps) }
+
+    @Test fun modeTimes() = shoot("mode-times") { ModeTimesPage(study, studyTimes) }
+
+    @Test fun modeApps() = shoot("mode-apps") { ModeAppsPage(study, apps, startOpen = "chrome") }
+
+    @Test fun appSettingsHidden() = shoot("app-settings-hidden") {
+        AppsSettingsContent(AppSettingsUi(apps, mapOf(AppSwitch.Hidden to setOf("youtube"))), startOnly = AppSwitch.Hidden)
+    }
 
     @Test fun modes() = shoot("modes") { ModesScreen(onClose = {}) }
 

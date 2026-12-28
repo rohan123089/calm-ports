@@ -166,6 +166,7 @@ import com.rohan.calmports.setup.AppSwitch
 import com.rohan.calmports.setup.AppsSettingsContent
 import com.rohan.calmports.setup.AppSettingsUi
 import com.rohan.calmports.setup.SettingsActions
+import com.rohan.calmports.setup.countsText
 import com.rohan.calmports.setup.SettingsContent
 import com.rohan.calmports.setup.SettingsUi
 import com.rohan.calmports.setup.SetupScreen
@@ -468,8 +469,37 @@ class MainActivity : ComponentActivity() {
                 // Looked at again every few seconds, so the name changes when a window starts or ends.
                 var mode by remember(refresh) { mutableStateOf(ModeEngine.currentMode(this)?.name) }
                 LaunchedEffect(refresh) { while (true) { delay(5_000); mode = ModeEngine.currentMode(this@MainActivity)?.name } }
+                var shownCalendars by remember { mutableStateOf<String?>(null) }
+                LaunchedEffect(refresh) {
+                    shownCalendars = withContext(Dispatchers.IO) {
+                        if (!CalendarReader.granted(applicationContext)) "Not allowed yet"
+                        else runCatching { CalendarList.read(applicationContext) }.getOrNull()?.let { list -> "${list.count { it.shown }} of ${list.size} calendars shown" }
+                    }
+                }
+                val settingsUi = remember(refresh, apps, favorites, calm, hidden, connected) {
+                    // Only apps still on the phone are counted, the same ones the Apps page lists.
+                    fun known(packages: Collection<String>) = packages.count { it in byPackage }
+                    val drives = com.rohan.calmports.home.LocalDriveStore.folders(this).size + DriveStore.accounts(this).size
+                    SettingsUi(
+                        daysOn = DayKeeper.on(this),
+                        apps = if (apps.isEmpty()) null else countsText(
+                            known(favorites) to "pinned", known(InboxPrefs(this).sources()) to "in Inbox",
+                            known(calm.filter { !Safety.blocked(it) }) to "plain text", known(hidden) to "hidden", none = "Nothing changed yet",
+                        ),
+                        connections = listOfNotNull(
+                            if (vault.hasVault()) "Kula" else null,
+                            if (drives == 0) null else if (drives == 1) "1 Google Drive" else "$drives Google Drives",
+                        ).joinToString().ifEmpty { "Nothing connected" },
+                        gestures = listOfNotNull(
+                            if (connected && CalmService.pixelHomeEnabled(this)) "Pixel gestures" else null,
+                            if (connected && CalmService.swipeEnabled(this)) "swipe up" else null,
+                            if (connected && CalmService.overlaySearchEnabled(this)) "calm Google search" else null,
+                            if (SearchMemoryStore.googleOn(this)) "Google suggestions" else null,
+                        ).joinToString().ifEmpty { "All off" }.replaceFirstChar { it.uppercase() },
+                    )
+                }
                 SettingsContent(
-                    SettingsUi(setup = setup, mode = mode, daysOn = remember(refresh) { DayKeeper.on(this) }),
+                    settingsUi.copy(setup = setup, mode = mode, calendar = shownCalendars),
                     object : SettingsActions {
                         override fun back() = pop()
                         override fun setup() = push(Page.Setup)

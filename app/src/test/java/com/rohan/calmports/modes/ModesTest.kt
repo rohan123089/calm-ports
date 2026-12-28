@@ -45,6 +45,8 @@ class ModesTest {
 
     @Test fun picksEnd() {
         assertTrue(Pick(1, null).live(Long.MAX_VALUE))
+        assertFalse("no mode would switch the schedule off for good", Pick(Modes.NONE, null).live(0))
+        assertTrue(Pick(Modes.NONE, 100).live(99))
         assertTrue(Pick(1, 100).live(99))
         assertFalse(Pick(1, 100).live(100))
     }
@@ -71,6 +73,12 @@ class ModesTest {
         assertEquals(AppRule.Hide, next.rule("a"))
         // "c" was listed to wait, but for no seconds. Making "b" wait must not start it.
         assertEquals(setOf("b"), old.withRule("b", AppRule.Wait, listOf("a", "b", "c")).delayPackages)
+    }
+
+    @Test fun countsRules() {
+        val m = Mode(1, "x", blockPackages = setOf("a"), delayPackages = setOf("b", "c", "gone"), delaySeconds = 10)
+        assertEquals("1 blocked, 2 waiting", Modes.rulesText(m, listOf("a", "b", "c", "d")))
+        assertEquals("All open", Modes.rulesText(Mode(1, "x"), listOf("a")))
     }
 
     @Test fun saysWhatItDoes() {

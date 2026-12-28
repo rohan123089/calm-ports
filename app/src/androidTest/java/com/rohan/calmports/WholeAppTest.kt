@@ -327,18 +327,40 @@ class WholeAppTest {
 
     @Test fun aModeIsMadeAndDeleted() {
         val saved = ctx.getSharedPreferences("calm_modes", 0)
+        fun modes() = saved.getString("modes", "").orEmpty()
         tap("No mode")
+        // Backing out of a new mode leaves nothing behind.
         tap("New mode")
-        see("STARTS BY ITSELF")
+        see("What apps do")
+        back()
+        see("WHAT EACH ONE DOES")
+        assertFalse(modes().contains("New mode"))
+        tap("New mode")
+        tap("When")
         tap("Add a time")
-        wait("the time to be saved") { saved.getString("schedule", "").orEmpty().contains("\"mode\":3") }
-        scrollTo("Gray screen")
+        wait("the time to be saved") { modes().contains("New mode") && saved.getString("schedule", "").orEmpty().contains("\"mode\":3") }
+        back()
         tap("Gray screen")
-        wait("gray to be saved") { saved.getString("modes", "").orEmpty().split("\"gray\":true").size == 3 }   // Wind-down is gray already
-        scrollTo("Delete this mode")
+        wait("gray to be saved") { modes().split("\"gray\":true").size == 3 }   // Wind-down is gray already
+        tap("What apps do")
+        see("Every app opens as normal.")
+        back()
         tap("Delete this mode")
         tap("Tap again to delete", part = true)
         see("WHAT EACH ONE DOES")
-        wait("it to be gone") { !saved.getString("modes", "").orEmpty().contains("New mode") && !saved.getString("schedule", "").orEmpty().contains("\"mode\":3") }
+        wait("it to be gone") { !modes().contains("New mode") && !saved.getString("schedule", "").orEmpty().contains("\"mode\":3") }
+    }
+
+    @Test fun aScheduledModeCanKeepGoing() {
+        val saved = ctx.getSharedPreferences("calm_modes", 0)
+        // Study all day, every day, so it is on whenever this runs.
+        saved.edit().putString("modes", "[{\"id\":1,\"name\":\"Study\"}]").putString("schedule", "[{\"start\":1,\"end\":0,\"mode\":1}]").commit()
+        app.recreate()
+        tap("Study")
+        tap("30 min more")
+        wait("a later end") { saved.getInt("override", 0) == 1 && saved.getLong("override_until", 0) > System.currentTimeMillis() }
+        tap("No mode")
+        wait("no mode, with an end") { saved.getInt("override", 9) == 0 && saved.contains("override_until") }
+        assertFalse(has(hasText("Until I stop")))
     }
 }
