@@ -1,5 +1,8 @@
 package com.rohan.calmports.apps
 
+import com.rohan.calmports.ui.swipeToFinish
+import com.rohan.calmports.ui.ghostText
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -532,6 +535,7 @@ private fun SearchInput(
     var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val field = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
     SideEffect { if (field !== typed) typed = field }
+    var lit by remember { mutableIntStateOf(0) }
     // Only where it would really continue the text.
     val atEnd = field.selection.collapsed && field.selection.end == value.length
     BasicTextField(
@@ -545,7 +549,8 @@ private fun SearchInput(
         cursorBrush = SolidColor(Calm.Text),
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
-        modifier = modifier.fillMaxWidth().heightIn(min = Space.Touch),
+        modifier = modifier.fillMaxWidth().heightIn(min = Space.Touch)
+            .swipeToFinish(if (atEnd) ghost else "", { lit = it }) { onValueChange(value + it) },
         decorationBox = { inner ->
             Box(Modifier.heightIn(min = Space.Touch), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) Text("Search", style = Type.Row, color = Calm.Quiet, maxLines = 1)
@@ -564,7 +569,7 @@ private fun SearchInput(
                                 .clearAndSetSemantics { contentDescription = "Complete: $value$ghost" },
                             contentAlignment = Alignment.CenterStart,
                         ) {
-                            Text(ghost, style = Type.Row, color = Calm.Quiet, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(ghostText(ghost, lit), style = Type.Row, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

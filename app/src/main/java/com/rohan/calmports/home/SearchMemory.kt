@@ -38,14 +38,14 @@ object SearchMemory {
     /** 0 night, 1 morning, 2 afternoon, 3 evening. */
     fun band(hour: Int): Int = (hour / 6).coerceIn(0, 3)
 
-    fun record(items: List<Remembered>, key: String, label: String, typed: String, nowMs: Long, hour: Int): List<Remembered> {
+    fun record(items: List<Remembered>, key: String, label: String, typed: String, nowMs: Long, hour: Int, max: Int = MAX): List<Remembered> {
         val name = clean(label)
         if (name.isEmpty()) return items
         val old = items.firstOrNull { it.key == key }
         val at = band(hour)
         val bands = (old?.bands ?: List(4) { 0 }).mapIndexed { i, n -> if (i == at) n + 1 else n }
         val next = Remembered(clean(key), name, clean(typed).lowercase(Locale.ROOT), (old?.uses ?: 0) + 1, nowMs, bands)
-        return (listOf(next) + items.filterNot { it.key == key }).sortedByDescending { weight(it, nowMs) }.take(MAX)
+        return (listOf(next) + items.filterNot { it.key == key }).sortedByDescending { weight(it, nowMs) }.take(max)
     }
 
     fun forget(items: List<Remembered>, key: String): List<Remembered> = items.filterNot { it.key == key }

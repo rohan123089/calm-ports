@@ -1,5 +1,6 @@
 package com.rohan.calmports.inbox
 
+import com.rohan.calmports.ui.WordField
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -22,11 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
@@ -532,11 +531,10 @@ private fun ThreadRow(thread: InboxThread, ui: InboxUi, actions: InboxActions) {
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        BasicTextField(
+                        WordField(
                             value = text,
                             onValueChange = { text = it; status = "" },
                             textStyle = Type.Detail.copy(color = Calm.Text),
-                            cursorBrush = SolidColor(Calm.Text),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }

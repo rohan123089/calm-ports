@@ -1,5 +1,6 @@
 package com.rohan.calmports.memo
 
+import com.rohan.calmports.ui.WordField
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,7 +49,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -258,11 +257,10 @@ private fun FillIn(f: Filling, words: String, listening: Boolean, act: MemoActio
                 LaunchedEffect(f.at == i) { if (f.at == i) repeat(3) { delay(250); view.bringIntoView() } }
                 Column(Modifier.bringIntoViewRequester(view)) {
                     SectionLabel(label)
-                    BasicTextField(
+                    WordField(
                         value = f.values[i],
                         onValueChange = { f.set(i, it.replace('\n', ' ')) },
                         textStyle = Type.Row.copy(color = Calm.Text),
-                        cursorBrush = SolidColor(Calm.Text),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.Side).onFocusChanged { if (it.isFocused) f.at = i }
                             .semantics { contentDescription = label },
                         decorationBox = { inner ->
@@ -299,11 +297,10 @@ private fun Typing(s: MemoState, nextLabel: String, act: MemoActions, autoFocus:
     if (autoFocus) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Screen {
         s.ask?.let { Text(it.title, style = Type.Title, color = Calm.Text, modifier = Modifier.padding(start = Space.Side, end = Space.Side, top = 20.dp)) }
-        BasicTextField(
+        WordField(
             value = s.text,
             onValueChange = { s.text = it; act.typed(it) },
             textStyle = Type.Title.copy(color = Calm.Text, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
-            cursorBrush = SolidColor(Calm.Text),
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = Space.Side, vertical = 20.dp).focusRequester(focus),
             decorationBox = { inner ->
                 Box {
@@ -341,11 +338,10 @@ private fun Check(s: MemoState, words: String, listening: Boolean, readiness: Ma
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
             s.parts.forEachIndexed { i, p ->
                 Column(Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 14.dp)) {
-                    BasicTextField(
+                    WordField(
                         value = p.text,
                         onValueChange = { v -> s.parts = s.parts.mapIndexed { k, old -> if (k == i) old.copy(text = v) else old } },
                         textStyle = Type.Row.copy(color = Calm.Text),
-                        cursorBrush = SolidColor(Calm.Text),
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Part ${i + 1}, words" },
                         decorationBox = { inner -> Box { if (p.text.isEmpty()) Text("Left out", style = Type.Row, color = Calm.Quiet); inner() } },
                     )
