@@ -60,9 +60,9 @@ class InboxCardTest {
         assertEquals(at, fm["created"])
         for (gone in listOf("tags", "privacy", "date", "status")) assertFalse(gone, gone in fm)
         assertEquals(Frontmatter.split(memo).second, body)
-        val card = KeepCard.parse("Keep/a.md", k)!!
+        val card = com.rohan.calmports.kula.KeepFormat.parseCard(k)
         assertEquals("Buy milk: tomorrow", card.title)
-        assertNull(KeepCard.parse("Keep/a.md", KeepCard.away(k)))
+        assertFalse(card.archived || card.trashed)
         assertTrue(k.contains("to: Keep"))
     }
 }

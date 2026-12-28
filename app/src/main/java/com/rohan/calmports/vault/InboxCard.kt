@@ -91,20 +91,3 @@ data class InboxCard(
         }
     }
 }
-
-/** A Keep card as the phone lists it. */
-data class KeepCard(val rel: String, val title: String, val words: String, val pinned: Boolean, val created: String) {
-    companion object {
-        /** Null when it is archived or in the bin. */
-        fun parse(rel: String, text: String): KeepCard? {
-            val (fm, body) = Frontmatter.split(text)
-            if (fm["archived"] == "true" || fm["trashed"] == "true") return null
-            val words = body.lines().filterNot { it.trim().startsWith("![[") }.joinToString("\n").trim()
-            val title = words.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.replace(Regex("^#+\\s*"), "")?.replace(Regex("^[-*] \\[[ xX]] "), "")
-                ?: fm["title"].orEmpty().ifEmpty { rel.substringAfterLast('/').removeSuffix(".md") }
-            return KeepCard(rel, title.take(140), words, fm["pinned"] == "true", fm["created"].orEmpty())
-        }
-
-        fun away(text: String): String = Frontmatter.setFields(text, mapOf("archived" to "true"))
-    }
-}

@@ -308,6 +308,20 @@ class ScreenshotTest {
         )
     }
 
+    private fun keep(name: String, color: String, body: String, extra: String = "") = com.rohan.calmports.keep.KeepNote("Keep/$name.md",
+        "---\ntype: keep-card\nkind: note\ncolor: $color\npinned: ${name == "a"}\narchived: false\nlabels: [clinic]\n$extra---\n$body\n")
+    @Test fun keepWall() = shoot("keep-wall") {
+        com.rohan.calmports.keep.KeepWall(
+            listOf(
+                keep("a", "butter", "Lab door code\n\nAsk at the front desk if it changes"), keep("b", "sage", "Shop\n\n- [ ] milk\n- [ ] eggs\n- [x] rice"),
+                keep("c", "sky", "Renal\n\nWhat the loop does, in one drawing. Redo this after the lecture and compare."), keep("d", "plain", "Book the car in"), keep("e", "rose", "- [ ] ring mum\n- [ ] post the form"),
+            ),
+            "", false, photo = { _, _ -> }, act = object : com.rohan.calmports.keep.KeepActions {},
+        )
+    }
+    @Test fun keepNote() = shoot("keep-note") {
+        com.rohan.calmports.keep.KeepEditor(keep("b", "sage", "Shop\n\n- [ ] milk\n- [ ] eggs\n- [x] rice"), photo = { _, _ -> }, act = object : com.rohan.calmports.keep.EditorActions {})
+    }
     @Test fun memoInbox() = shoot("memo-inbox") {
         fun card(t: String, to: String, line: String = "", day: String = "2026-12-21") = com.rohan.calmports.vault.InboxCard("Inbox/$t.md", t, t, to, line, "${day}T10:00:00")
         com.rohan.calmports.memo.MemoInboxContent(

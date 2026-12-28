@@ -5,9 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.rohan.calmports.keep.KeepNote
 import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.kula.Frontmatter
 import com.rohan.calmports.kula.Journal
+import com.rohan.calmports.kula.KeepFormat
+import com.rohan.calmports.kula.RankFormat
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.read.Article
@@ -109,10 +112,63 @@ class Vault(private val app: Context) {
             .sortedByDescending { if (it.endsWith(".md", ignoreCase = true)) it.dropLast(3) else it }
             .map { "Inbox/$it" }
 
-    fun keepCards(): List<KeepCard> =
-        markdownNames("Keep").filter { !it.startsWith("_") }
-            .mapNotNull { name -> readText("Keep/$name")?.let { KeepCard.parse("Keep/$name", it) } }
-            .sortedWith(compareByDescending<KeepCard> { it.pinned }.thenByDescending { it.created })
+    /**
+     * Every note in Keep, archived and binned ones too, in Kula's order. A note is only opened again when its file changed,
+     * so a large Keep stays quick.
+     */
+    fun keepNotes(): List<KeepNote> {
+        val tree = treeUri ?: return emptyList()
+        val dir = findChild(tree, "Keep") ?: return emptyList()
+        val out = mutableListOf<KeepNote>()
+        app.contentResolver.query(
+            DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir)),
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE,
+            ),
+            null, null, null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(1) ?: continue
+                if (!name.endsWith(".md", ignoreCase = true) || name.startsWith("_") || name.startsWith(".") || name.contains(".sync-conflict-")) continue
+                val stamp = "$tree|${c.getLong(2)}|${c.getLong(3)}"
+                val rel = "Keep/$name"
+                val known = keepRead[rel]?.takeIf { it.first == stamp && c.getLong(2) > 0 }?.second
+                val note = known ?: runCatching {
+                    app.contentResolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)))?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()?.let { KeepNote(rel, it) }?.also { keepRead[rel] = stamp to it } ?: continue
+                out += note
+            }
+        }
+        return out.sortedWith(KeepNote.ORDER)
+    }
+
+    /** Puts [after] in a note's file only if it still says [before]; anything changed elsewhere is never overwritten. */
+    fun swapNote(rel: String, before: String, after: String): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        return synchronized(writeLock) {
+            when {
+                readText(rel) != before -> SaveResult.Conflict
+                before == after || writeExisting(rel, after, "keep", before) -> SaveResult.Saved.also { keepRead.remove(rel) }
+                else -> SaveResult.IoError("Write failed")
+            }
+        }
+    }
+
+    fun newKeepNote(body: String): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        return synchronized(writeLock) {
+            val now = java.time.OffsetDateTime.now()
+            val rank = RankFormat.nextAfter(keepNotes().map { it.card.rank })
+            val kind = if (KeepFormat.checklistPreview(body).isNotEmpty()) "list" else "note"
+            val text = KeepFormat.newCardText(kind = kind, rank = rank, created = CaptureFormat.localCreatedIso(now), body = body).replaceFirst("source: satchel", "source: calm-ports")
+            val rel = VaultLogic.uniqueRelPath("Keep/${CaptureFormat.captureStamp(now)}-${CaptureFormat.captureSlug(body, 24)}.md") { uriFor(it) != null }
+            if (createNew(rel, text, "new note")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
+        }
+    }
+
+    /** A photo or file a note points to. Some notes hold only its name, for a file beside the note. */
+    fun fileUri(rel: String): Uri? = uriFor(rel) ?: uriFor("Keep/$rel") ?: uriFor("Inbox/$rel")
 
     /**
      * How a memo gets anywhere: it is written to the Inbox first, then [send] puts it in its place and the card records that.
@@ -144,7 +200,7 @@ class Vault(private val app: Context) {
         card.to == InboxCard.TODO -> SaveResult.Conflict
         card.to == InboxCard.KEEP -> {
             val rel = "Keep/" + card.rel.substringAfterLast('/')
-            if (uriFor(rel) == null) SaveResult.Conflict else changeFile(rel, "moved out of keep") { KeepCard.away(it) }
+            if (uriFor(rel) == null) SaveResult.Conflict else changeFile(rel, "moved out of keep") { KeepFormat.withArchived(it, true) }
         }
         card.to == InboxCard.READ && card.line.isNotEmpty() -> {
             val entry = readList().firstOrNull { it.raw == card.line }
@@ -159,7 +215,7 @@ class Vault(private val app: Context) {
         val to = "Keep/" + rel.substringAfterLast('/')
         if (uriFor(to) != null) return changeFile(to, "back in keep") { Frontmatter.setFields(it, mapOf("archived" to "false")) }
         return synchronized(writeLock) {
-            if (createNew(to, InboxCard.keepText(text, CaptureFormat.localCreatedIso()), "keep it")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
+            if (createNew(to, KeepFormat.withRank(InboxCard.keepText(text, CaptureFormat.localCreatedIso()), RankFormat.nextAfter(keepNotes().map { it.card.rank })), "keep it")) SaveResult.Saved else SaveResult.IoError("Could not save to Keep")
         }
     }
 
@@ -664,6 +720,8 @@ class Vault(private val app: Context) {
         // Shared by every Vault: capture, To read and the home screen each make their own.
         val writeLock = Any()
         val journalLock = Any()
+        /** Keep notes already read, with the file's date and size at the time. */
+        private val keepRead = java.util.concurrent.ConcurrentHashMap<String, Pair<String, KeepNote>>()
     }
 }
 

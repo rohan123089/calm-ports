@@ -119,6 +119,7 @@ import com.rohan.calmports.home.DriveClient
 import com.rohan.calmports.home.DriveFile
 import com.rohan.calmports.home.DriveFormat
 import com.rohan.calmports.home.DriveStore
+import com.rohan.calmports.keep.KeepScreen
 import com.rohan.calmports.kula.SafeEdit
 import com.rohan.calmports.kula.TodoFormat
 import com.rohan.calmports.modes.FrictionGate
@@ -189,7 +190,6 @@ import com.rohan.calmports.memo.MemoInboxContent
 import com.rohan.calmports.memo.MemoInboxUi
 import com.rohan.calmports.vault.Filed
 import com.rohan.calmports.vault.InboxCard
-import com.rohan.calmports.vault.KeepCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -200,7 +200,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /** Screens opened on top of the three you swipe between. */
-private enum class Page { Apps, Settings, Setup, Modes, HomeApps, AppSettings, Connections, ToRead, MemoInbox, DriveAccounts, CalendarSettings, Days, Gestures, Templates }
+private enum class Page { Apps, Settings, Setup, Modes, HomeApps, AppSettings, Connections, ToRead, MemoInbox, Keep, DriveAccounts, CalendarSettings, Days, Gestures, Templates }
 
 private const val INBOX = 0
 private const val HOME = 1
@@ -708,6 +708,7 @@ class MainActivity : ComponentActivity() {
             Page.Days -> DaysPage(apps, ::pop)
             Page.Templates -> TemplatesPage(::pop)
             Page.ToRead -> ToReadScreen(onClose = ::pop)
+            Page.Keep -> KeepScreen(vault, onClose = ::pop)
             Page.MemoInbox -> MemoInboxPage(vault, data, pager, ::push, ::pop)
             Page.HomeApps -> HomeAppsContent(
                 apps = favorites.mapNotNull { pkg -> byPackage[pkg] ?: archived.firstOrNull { it.packageName == pkg } },
@@ -836,14 +837,14 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         var tick by remember { mutableIntStateOf(0) }
         var cards by remember { mutableStateOf<List<InboxCard>?>(null) }
-        var keep by remember { mutableStateOf<List<KeepCard>>(emptyList()) }
+        var keep by remember { mutableIntStateOf(0) }
         var reading by remember { mutableIntStateOf(0) }
         var notice by remember { mutableStateOf("") }
         var undo by remember { mutableStateOf<(() -> SaveResult)?>(null) }
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { vault.remember(uri); refresh++ } }
         LaunchedEffect(refresh, tick) {
             withContext(Dispatchers.IO) { runCatching { vault.inboxCards() }.getOrNull() }?.let { cards = it }
-            withContext(Dispatchers.IO) { runCatching { vault.keepCards() }.getOrNull() }?.let { keep = it }
+            withContext(Dispatchers.IO) { runCatching { vault.keepNotes().count { !it.card.archived && !it.card.trashed } }.getOrNull() }?.let { keep = it }
             // The same things To read lists: links from anywhere, then files and titles.
             withContext(Dispatchers.IO) { runCatching { vault.savedLinks().size + vault.readList().count { !it.done && it.url.isEmpty() } }.getOrNull() }?.let { reading = it }
         }
@@ -886,9 +887,7 @@ class MainActivity : ComponentActivity() {
                     run("Let go", { vault.changeFile(card.rel, "undo let go", InboxCard::waiting) }) { vault.changeFile(card.rel, "let go", InboxCard::letGo) }
                 override fun tick(todo: AgendaItem) =
                     run("Done", { vault.reopenTodo(todo.sourceRel, TodoFormat.tickedText(todo.rawTaskText), todo.rawTaskText) }) { vault.tickNow(todo.sourceRel, todo.rawTaskText) }
-                override fun keepAway(card: KeepCard) = run(
-                    "Let go", { vault.changeFile(card.rel, "undo let go") { com.rohan.calmports.kula.Frontmatter.setFields(it, mapOf("archived" to "false")) } },
-                ) { vault.changeFile(card.rel, "let go", KeepCard::away) }
+                override fun keep() = push(Page.Keep)
                 override fun calendar() { pages.clear(); scope.launch { pager.scrollToPage(CALENDAR) } }
                 override fun toRead() = push(Page.ToRead)
                 override fun undo() { undo?.let { back -> run("Undone", null, back) } }
@@ -1952,6 +1951,7 @@ class MainActivity : ComponentActivity() {
                 "page:calendar" to { openPagerTab(CALENDAR) },
                 "page:to-read" to { push(Page.ToRead) },
                 "page:kula-inbox" to { push(Page.MemoInbox) },
+                "page:keep" to { push(Page.Keep) },
                 "page:modes" to { push(Page.Modes) },
                 "page:settings" to { push(Page.Settings) },
                 "page:setup" to { push(Page.Setup) },
@@ -1973,6 +1973,7 @@ class MainActivity : ComponentActivity() {
                 SearchEntry("page:calendar-settings", SearchKind.Shortcut, "Calendar settings", "Google, Outlook and Kula, and what shows"),
                 SearchEntry("page:to-read", SearchKind.Shortcut, "To read", "Saved links, notes, and files"),
                 SearchEntry("page:kula-inbox", SearchKind.Shortcut, "Inbox", "Everything Memo took in, and where it went"),
+                SearchEntry("page:keep", SearchKind.Shortcut, "Keep", "Your notes and lists"),
                 SearchEntry("page:modes", SearchKind.Shortcut, "Modes", "Study, Wind-down, blocked apps, pauses, gray screen"),
                 SearchEntry("page:settings", SearchKind.Shortcut, "Settings", "Setup, search, calm apps"),
                 SearchEntry("page:setup", SearchKind.Shortcut, "Setup", "Permissions and home screen"),
