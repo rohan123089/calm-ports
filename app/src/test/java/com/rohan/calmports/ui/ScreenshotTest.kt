@@ -391,7 +391,7 @@ class ScreenshotTest {
     fun memoInboxSmall() {
         compose.setContent { CalmTheme { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi().copy(notice = "Deleted, and taken out of To-do", canUndo = true), inboxActions) } }
         picture("memo-inbox-small")
-        tapOn("Sort one by one")
+        tapOn("Oat milk for the groceries")
         tapOn("Keep")
         picture("memo-inbox-keep-small")
         tapOn("Back")

@@ -1,5 +1,6 @@
 package com.rohan.calmports.memo
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,8 +25,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rohan.calmports.home.AgendaItem
 import com.rohan.calmports.kula.TodoFormat
@@ -50,8 +49,8 @@ internal fun TodoList(
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
         Tab(if (ui.todos.isEmpty()) "To do" else "To do ${ui.todos.size}", !done) { onDone(false) }
         Tab(if (ui.finished.isEmpty()) "Done" else "Done ${ui.finished.size}", done) { onDone(true) }
-        Text(ui.notice, style = Type.Detail, color = Calm.Quiet, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
+    AnimatedVisibility(ui.notice.isNotEmpty()) { Note(ui.notice) }
     // Headings are words, to-dos are themselves.
     val rows: List<Any> = remember(ui.todos, ui.finished, done, ui.today) {
         if (done) ui.finished.groupBy { it.day }.flatMap { (day, list) -> listOf<Any>(TodoFormat.dayLabel(day, ui.today).ifEmpty { "Earlier" }) + list }
@@ -119,7 +118,7 @@ private fun About(ui: MemoInboxUi, act: MemoInboxActions, row: AgendaItem, done:
         LinkText(from.words, style = Type.Detail, color = Calm.Text)
     } else Text("Written in ${row.sourceRel.substringAfterLast('/').removeSuffix(".md")}, not from a memo", indent, style = Type.Detail, color = Calm.Quiet)
     CardActions(listOfNotNull(
-        if (done) null else "Change day" to { act.details(row) },
+        if (done) null else "Set day" to { act.details(row) },
         // Its line may have been given another day since the memo made it.
         if (done || from == null) null else "Keep" to { onKeep(from.copy(line = "- [ ] ${row.rawTaskText}")) },
         "Delete" to { onClose(); act.deleteTodo(row) },
