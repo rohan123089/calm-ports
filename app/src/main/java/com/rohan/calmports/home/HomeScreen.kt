@@ -103,6 +103,9 @@ interface HomeActions {
     fun memoAction() {}
     fun memoHoldStart() {}
     fun memoHoldEnd() {}
+    fun call() {}
+    /** Opens the phone's own messages app. The Inbox is a swipe away. */
+    fun messages() {}
     fun camera() {}
 }
 
@@ -112,7 +115,7 @@ private val TileBg = Color(0xFF0E0E0E)
 private val TileBorder = Color(0xFF2B2B2B)
 
 
-/** One screen, nothing to scroll: the clock with room around it, then what is next, then three things in reach of a thumb. */
+/** One screen, nothing to scroll: the clock with room around it, then what is next, then a few things in reach of a thumb. */
 @Composable
 fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = object : DayActions {}) {
     val current by rememberUpdatedState(actions)
@@ -215,16 +218,20 @@ fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = objec
                 }
             }
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.SpaceBetween) {
+            Action("Call", actions::call, color = Calm.Quiet)
+            Action("Message", actions::messages, color = Calm.Quiet, align = Alignment.Center)
+            Action("Camera", actions::camera, color = Calm.Quiet, align = Alignment.CenterEnd)
+        }
         Row(
-            Modifier.fillMaxWidth().padding(start = Space.Side, end = Space.Side, top = 4.dp, bottom = 16.dp),
+            Modifier.fillMaxWidth().padding(start = Space.Side, end = Space.Side, top = 8.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            Action("Camera", actions::camera, Modifier.weight(1f), color = Calm.Quiet)
-            MemoButton(actions)
+            MemoButton(actions, Modifier.weight(1f))
             Action(
                 if (ui.unread > 0) "To read ${ui.unread}" else "To read",
                 actions::toRead,
-                Modifier.weight(1f),
                 color = if (ui.unread > 0) Calm.Text else Calm.Quiet,
                 align = Alignment.CenterEnd,
             )
@@ -248,10 +255,10 @@ private fun AgendaLine(title: String, whenText: String, isTodo: Boolean, onClick
 
 /** The one way in: tap to type, hold to talk. */
 @Composable
-private fun MemoButton(actions: HomeActions) {
+private fun MemoButton(actions: HomeActions, modifier: Modifier) {
     val current by rememberUpdatedState(actions)
     Row(
-        Modifier
+        modifier
             .clip(CircleShape)
             .background(TileBg)
             .border(1.dp, TileBorder, CircleShape)
@@ -260,7 +267,7 @@ private fun MemoButton(actions: HomeActions) {
             .heightIn(min = 60.dp)
             .padding(horizontal = 26.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
     ) {
         Canvas(Modifier.size(20.dp)) { drawMemoIcon(Calm.Text) }
         Text("Memo", style = Type.Row, color = Calm.Text)

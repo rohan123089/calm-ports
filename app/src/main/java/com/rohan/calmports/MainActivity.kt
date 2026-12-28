@@ -1336,6 +1336,10 @@ class MainActivity : ComponentActivity() {
                                 hold.start(::heard)
                             }
                             override fun memoHoldEnd() = hold.release()
+                            override fun call() {
+                                dial(this@MainActivity, "")
+                            }
+                            override fun messages() = openMessages(byPackage)
                             override fun camera() {
                                 runCatching { startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) }
                             }
@@ -2110,6 +2114,13 @@ class MainActivity : ComponentActivity() {
             service != null -> service.startSession(app, openAt)
             else -> calmOff = CalmOff(app, openAt)
         }
+    }
+
+    private fun openMessages(byPackage: Map<String, PortedApp>) {
+        val app = runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(this) }.getOrNull()?.let { byPackage[it] }
+        if (app != null) return open(app)
+        runCatching { startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)) }
+            .onFailure { android.widget.Toast.makeText(this, "No messages app found.", android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     private fun openNormally(app: PortedApp, openAt: (() -> Boolean)?) {
