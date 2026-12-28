@@ -7,7 +7,8 @@ import com.rohan.calmports.kula.RankFormat
 /** One note in Keep, exactly as its file says. */
 class KeepNote(val rel: String, val text: String) {
     val card = KeepFormat.parseCard(text)
-    val items = KeepFormat.checklistPreview(text)
+    /** Empty boxes, left ready to type in on the laptop, stay in the file but are not items. */
+    val items = KeepFormat.checklistPreview(text).filter { it.text.isNotEmpty() }
     private val embeds = KeepFormat.embedsOf(text)
     val photos: List<String> = embeds.filter { it.kind == "photo" }.map { it.rel }
     val files: List<KeepFormat.Attachment> = embeds.filter { it.kind != "photo" }
@@ -22,7 +23,7 @@ class KeepNote(val rel: String, val text: String) {
     val name: String get() = title.ifEmpty { items.firstOrNull()?.text ?: rest.lines().first() }.ifEmpty { "Photo or file" }
     val isList: Boolean get() = card.kind == "list" || items.isNotEmpty()
     /** Words in a list note that are not items. */
-    val aside: String get() = rest.lines().filterNot { ITEM.containsMatchIn(it) }.joinToString("\n").trim()
+    val aside: String get() = rest.lines().filterNot { ITEM.containsMatchIn(it) || EMPTY.matches(it) }.joinToString("\n").trim()
     val links: List<String> get() = (listOfNotNull(card.props["url"]?.takeIf { it.startsWith("http") }) + KeepFormat.urlsIn(card.body)).distinct()
     val remind: String get() = card.props["remind"].orEmpty()
 
@@ -30,38 +31,47 @@ class KeepNote(val rel: String, val text: String) {
 
     companion object {
         private val ITEM = Regex("^\\s*[-*] \\[[ xX]] ")
+        private val EMPTY = Regex("^\\s*[-*] \\[[ xX]]\\s*$")
         private val EMBED = Regex("^\\s*!\\[\\[[^\\]]+]]\\s*$")
 
         /** The note's words changed. Photos and files the editor does not show as text are kept. */
         fun written(text: String, title: String, rest: String): String {
-            val body = KeepFormat.composeBody(title, rest)
+            // An empty box at the end would lose its last space here and turn into words.
+            val body = KeepFormat.composeBody(title, rest.trimEnd().lines().dropLastWhile { it.isBlank() || EMPTY.matches(it) }.joinToString("\n"))
             return KeepFormat.withMarkdownBody(text, KeepFormat.withEmbedsKept(KeepFormat.parseCard(text).body, body))
         }
 
         fun withItem(note: KeepNote, item: String): String =
-            if (item.isBlank()) note.text else written(note.text, note.title, (note.rest + "\n- [ ] " + item.trim()).trim())
+            withAdded(note.text, item.trim().ifEmpty { return note.text }.let { "- [ ] $it" })
 
         /**
-         * [words] put at the end of a note, touching nothing already there. In a checklist each line becomes an item.
+         * [words] put at the end of a note, touching nothing already there. In a checklist each line becomes an item, after the
+         * last one that says something: before any empty boxes, photos or files that end the note.
          */
         fun withAdded(text: String, words: String): String {
             val block = block(text, words)
             if (block.isEmpty()) return text
-            val body = Frontmatter.split(text).second.trimEnd()
-            val gap = when {
-                body.isBlank() -> ""
-                ITEM.containsMatchIn(body.lines().last()) && ITEM.containsMatchIn(block.first()) -> "\n"
-                else -> "\n\n"
-            }
-            return KeepFormat.withMarkdownBody(text, body + gap + block.joinToString("\n"))
+            val lines = Frontmatter.split(text).second.split("\n").toMutableList()
+            fun real(l: String) = ITEM.containsMatchIn(l) && !EMPTY.matches(l)
+            val item = if (ITEM.containsMatchIn(block.first())) lines.indexOfLast(::real) else -1
+            // With only empty boxes there, it goes above them.
+            val boxes = if (ITEM.containsMatchIn(block.first()) && item < 0) lines.indexOfFirst { EMPTY.matches(it) } else -1
+            val at = if (item >= 0) item + 1 else if (boxes >= 0) boxes else lines.indexOfLast { it.isNotBlank() } + 1
+            val apart = item < 0 && boxes < 0 && at > 0
+            lines.addAll(at, if (apart) listOf("") + block else block)
+            if (lines.last().isNotEmpty()) lines += ""
+            return withBody(text, lines)
         }
+
+        /** Every other line stays to the letter, down to the space that makes an empty box a box. */
+        private fun withBody(text: String, lines: List<String>) = text.removeSuffix(Frontmatter.split(text).second) + lines.joinToString("\n")
 
         /** Takes back what [withAdded] put in. Null when it is no longer there as it was, such as an item already ticked. */
         fun withoutAdded(text: String, words: String): String? = replaced(text, words, "")
 
         /** Changes [old] words in a note to [new] ones, right where they are. Null when they are not there as they were. */
         fun replaced(text: String, old: String, new: String): String? {
-            val lines = Frontmatter.split(text).second.trimEnd().lines().toMutableList()
+            val lines = Frontmatter.split(text).second.split("\n").toMutableList()
             for (make in listOf(::asItems, ::asWords)) {
                 val block = make(old)
                 if (block.isEmpty()) continue
@@ -70,7 +80,7 @@ class KeepNote(val rel: String, val text: String) {
                 val next = make(new)
                 lines.addAll(at, next)
                 if (next.isEmpty() && at > 0 && lines[at - 1].isBlank() && (at == lines.size || lines[at].isBlank())) lines.removeAt(at - 1)
-                return KeepFormat.withMarkdownBody(text, lines.joinToString("\n"))
+                return withBody(text, lines)
             }
             return null
         }

@@ -153,6 +153,7 @@ object MemoParser {
 
     private fun route(text: String, todo: Boolean, ready: Set<Agent>, today: String, notes: List<NoteName>): Part {
         if (todo) return Part(text, Place.Todo, named = true)
+        if (onTodo.matches(text.trim())) return Part(text, Place.Todo, named = true)
         toNote(text, notes)?.let { return Part(text, Place.Kula, named = true, into = it.first) }
         val guess = when {
             build.containsMatchIn(text) -> Agent.Antigravity
@@ -180,6 +181,8 @@ object MemoParser {
     fun clear(parts: List<Part>) = parts.isNotEmpty() && parts.all { it.place == Place.Todo && !it.unsure || it.into != null }
 
     private val addLead = Regex("^$LEAD(?:please )?(?:add|put|stick|write) ", ic)
+    /** Your to-do list is To-do, even when a note is called that too; "in Keep" or "note" means the note. */
+    private val onTodo = Regex("^$LEAD(?:please )?(?:add|put|stick|write) (.+?) (?:to|on|onto|in|into) (?:my |the |our )?to-?\\s?dos?(?: list)?[.!]?$", ic)
     private val between = Regex("\\s(?:to|on|onto|in|into)\\s", ic)
     private val before = Regex("^(?:to|on|onto|in|into)\\s+", ic)
 
@@ -198,7 +201,7 @@ object MemoParser {
     fun toNote(text: String, notes: List<NoteName>): Pair<NoteName, String>? {
         if (notes.isEmpty()) return null
         val names = notes.groupBy { called(it.name) }
-        fun find(name: String) = called(name).ifEmpty { null }?.let { names[it]?.singleOrNull() }
+        fun find(name: String) = called(name).ifEmpty { null }?.takeIf { it.joinToString("") !in setOf("todo", "todos") || Regex("\\b(?:keep|note)\\b", ic).containsMatchIn(name) }?.let { names[it]?.singleOrNull() }
         fun give(note: NoteName, what: String): Pair<NoteName, String>? {
             val w = what.trim().trimEnd(',', '.', '!').trim()
             if (w.isEmpty()) return null
@@ -239,7 +242,7 @@ object MemoParser {
 
     /** The to-do a piece turns into. */
     fun todo(text: String, today: String): QuickAction.Todo {
-        val bare = joinLead.replaceFirst(text, "").trim().trimEnd('.', ',', '!')
+        val bare = joinLead.replaceFirst(text, "").trim().trimEnd('.', ',', '!').let { onTodo.matchEntire(it)?.groupValues?.get(1)?.trim() ?: it }
         val body = bare.replace(Regex("^(?:please )?remind me (?:to )?|^(?:to-?do|task)[: ]+", ic), "").ifEmpty { bare }
         (MemoRouter.route(body, today) as? MemoDest.Todo)?.let { return QuickAction.Todo(cap(it.title), it.due, it.at) }
         val spaced = body.replace(Regex("\\bat noon\\b", ic), "at 12pm").replace(Regex("\\bat midnight\\b", ic), "at 12am").replace(Regex("\\b(\\d{1,2}(?::\\d{2})?)\\s+(am|pm)\\b", ic), "$1$2")

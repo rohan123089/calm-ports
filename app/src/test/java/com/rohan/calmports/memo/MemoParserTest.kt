@@ -150,4 +150,17 @@ class MemoParserTest {
         assertEquals("Buy oat milk ✅ 2026-12-22", re("Buy milk ✅ 2026-12-22", "buy milk", "buy oat milk", done = true))
         assertNull(re("Something else", "buy milk", "buy oat milk"))
     }
+
+    @Test fun yourToDoListIsToDoEvenIfANoteIsCalledThat() {
+        val all = notes + NoteName("Keep/td.md", "To do list", list = true)
+        for (s in listOf("Add milk to my to-do list", "put milk on the to do list", "add milk to my todo")) {
+            val p = MemoParser.parse(s, phone, today, notes = all).single()
+            assertEquals(s, Place.Todo, p.place)
+            assertNull(s, p.into)
+            assertEquals(s, "Milk", MemoParser.todo(p.text, today).title)
+        }
+        assertEquals("To do list", MemoParser.toNote("add milk to my to do list in Keep", all)?.first?.name)
+        assertEquals("To do list", MemoParser.toNote("add milk to the to do list note", all)?.first?.name)
+        assertNull(MemoParser.toNote("To do: milk", all))
+    }
 }

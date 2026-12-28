@@ -103,4 +103,23 @@ class KeepNoteTest {
         assertEquals(note("Ask Mary\nabout Friday\n\nadded later\n").text, KeepNote.replaced(own.text, "Ask Mry\nabout Friday", "Ask Mary\nabout Friday"))
         assertEquals(null, KeepNote.replaced(own.text, "gone", "x"))
     }
+
+    @Test fun emptyBoxesStayEmptyBoxes() {
+        val n = note("Shop\n\n- [ ] milk\n- [ ] \n- [x] eggs ✅ 2026-12-19\n- [ ] \n")
+        assertEquals(listOf("milk", "eggs ✅ 2026-12-19"), n.items.map { it.text })
+        assertEquals("", n.aside)
+        val more = KeepNote.withAdded(n.text, "rice")
+        assertEquals(note("Shop\n\n- [ ] milk\n- [ ] \n- [x] eggs ✅ 2026-12-19\n- [ ] rice\n- [ ] \n").text, more)
+        assertEquals(n.text, KeepNote.withoutAdded(more, "rice"))
+        assertEquals(more, KeepNote.withItem(n, " rice "))
+        val renamed = KeepNote("Keep/a.md", KeepNote.written(n.text, "Shopping", n.rest))
+        assertEquals("", renamed.aside)
+        assertEquals(listOf("milk", "eggs ✅ 2026-12-19"), renamed.items.map { it.text })
+        assertEquals(note("Shop\n\n- [ ] rice\n- [ ] \n").text, KeepNote.withAdded(note("Shop\n\n- [ ] \n").text, "rice"))
+    }
+
+    @Test fun anItemGoesWithTheOthersNotAfterAPhoto() {
+        val n = note("Shop\n\n- [ ] milk\n\n![[Keep/pic.jpg]]\n")
+        assertEquals(note("Shop\n\n- [ ] milk\n- [ ] rice\n\n![[Keep/pic.jpg]]\n").text, KeepNote.withAdded(n.text, "rice"))
+    }
 }
