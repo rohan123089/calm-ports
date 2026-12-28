@@ -60,10 +60,13 @@ data class InboxCard(
             else -> to.substringAfterLast('/').removeSuffix(".md")
         }
 
+        /** The word Kula and Satchel use in the trail for each place. */
+        private fun kindOf(to: String) = when (to) { TODO -> "task"; KEEP -> "keep"; READ -> "read-later"; CALENDAR -> "event"; else -> "sent" }
+
         /** The card after it was sent on. Its words are never touched. */
-        fun sent(text: String, to: String, kind: String, line: String, nowIso: String): String =
+        fun sent(text: String, to: String, line: String, nowIso: String): String =
             Frontmatter.setFields(
-                Frontmatter.appendRouted(text, "  - { to: $to, as: $kind, ts: ${CaptureFormat.yamlValue(nowIso)}, by: calm-ports }"),
+                Frontmatter.appendRouted(text, "  - { to: $to, as: ${kindOf(to)}, ts: ${CaptureFormat.yamlValue(nowIso)}, by: calm-ports }"),
                 mapOf("status" to "routed", "filed_line" to CaptureFormat.yamlValue(line).ifEmpty { "\"\"" }),
             )
 
