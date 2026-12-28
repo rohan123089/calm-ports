@@ -23,6 +23,23 @@ class LinksTest {
         assertFalse(Links.isBare("Heart failure", long))
     }
 
+    @Test fun yourOwnWordsAroundALinkAreNotAShare() {
+        assertEquals("", Links.shared("ask Sam about https://example.com/dal"))
+        assertEquals("", Links.shared("https://share.google/a and https://share.google/b"))
+        assertEquals("", Links.shared("https://share.google/a is the one for mum"))
+        assertEquals("https://example.com/dal", Links.shared("https://example.com/dal"))
+        assertEquals("https://youtu.be/abcdefghijk?si=x", Links.shared("Dal https://youtu.be/abcdefghijk?si=x"))
+    }
+
+    @Test fun pagesSayWhatTheyAre() {
+        assertEquals("A slow dal & rice.", Links.aboutIn("<meta name=\"description\" content=\"A slow dal &amp; rice.\">"))
+        assertEquals("best dal in town", Links.aboutIn("<meta property=\"og:description\" content=\"1,204 likes, 33 comments - asha.cooks on December 1, 2026: &quot;best dal in town&quot;\">"))
+        assertEquals("", Links.titleIn("<title>Login \u2022 Instagram</title>"))
+        assertEquals("", Links.titleIn("<title>Google Search</title>"))
+        assertEquals(Links.Face("best dal", "Asha"), Links.face("Asha on Instagram: \u201Cbest dal\u201D"))
+        assertEquals("Notes for Monday", Links.face("Notes for Monday").title)
+    }
+
     @Test fun wordsPickAGroupOnlyWhenTheyAgree() {
         assertEquals(LinkGroup.Recipe, Links.guess("chana masala recipe"))
         assertEquals(LinkGroup.Place, Links.guess("Best cafes in Chicago"))

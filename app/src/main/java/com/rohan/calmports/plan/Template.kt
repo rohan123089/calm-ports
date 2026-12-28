@@ -201,6 +201,17 @@ object Templates {
         return lines.joinToString("\n")
     }
 
+    /** The note without one to-do and whatever is indented under it. [raw] is its text, ticked or not. */
+    fun withoutTask(note: String, raw: String): String? {
+        val lines = note.replace("\r\n", "\n").split('\n').toMutableList()
+        val at = lines.indexOfLast { Regex("^\\s*- \\[[ xX]] (.*)$").matchEntire(it)?.groupValues?.get(1)?.trim() == raw.trim() }
+        if (at < 0) return null
+        fun depth(s: String) = s.length - s.trimStart().length
+        val deep = depth(lines.removeAt(at))
+        while (at < lines.size && lines[at].isNotBlank() && depth(lines[at]) > deep) lines.removeAt(at)
+        return lines.joinToString("\n")
+    }
+
     /** The opposite of [reopened], keeping the day it was first ticked. */
     fun tickedAgain(note: String, raw: String, ticked: String): String? {
         val lines = note.replace("\r\n", "\n").split('\n').toMutableList()

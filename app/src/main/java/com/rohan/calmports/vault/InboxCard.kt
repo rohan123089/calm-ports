@@ -2,7 +2,9 @@ package com.rohan.calmports.vault
 
 import com.rohan.calmports.kula.CaptureFormat
 import com.rohan.calmports.kula.Frontmatter
+import com.rohan.calmports.kula.KeepFormat
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.read.LinkGroup
 import com.rohan.calmports.read.Links
 
 /**
@@ -20,8 +22,21 @@ data class InboxCard(
     val created: String = "",
     /** The Keep note it was added to. Empty when it has a note of its own. */
     val into: String = "",
+    /** The link it is about, when it is one. */
+    val url: String = "",
+    /** Who made it, and the site or file it is. */
+    val from: String = "",
+    /** What there is to say beyond the title. */
+    val about: String = "",
+    val group: LinkGroup? = null,
+    /** A photo or file it holds. */
+    val file: String = "",
+    /** False while a link is still only an address. */
+    val named: Boolean = true,
 ) {
     /** The note in Keep that holds it, once it is there. */
+    /** The words that were put in the note, when they are not simply the card's own. Kept on one line in the file. */
+    val added: String get() = if (into.isEmpty()) "" else spread(line)
     val keepRel: String get() = into.ifEmpty { "Keep/" + rel.substringAfterLast('/') }
 
     val day: String get() = created.take(10)
@@ -33,6 +48,7 @@ data class InboxCard(
     fun tag(today: String, open: Set<String>?, notes: Map<String, String> = emptyMap()): String {
         if (to.isEmpty()) return "Needs a place"
         if (to == KEEP && into.isNotEmpty()) return notes[into]?.let { "$to, ${if (it.length > 18) it.take(17).trimEnd() + "\u2026" else it}" } ?: to
+        if (to == READ) return group?.label ?: to
         if (to != TODO || line.isEmpty()) return to
         val task = TodoFormat.parseTaskText(line.removePrefix("- [ ] "))
         if (open != null && task.title !in open) return "Done"
@@ -44,7 +60,9 @@ data class InboxCard(
         const val KEEP = "Keep"
         const val READ = "To read"
         const val CALENDAR = "Calendar"
+        val PLACES = setOf(TODO, READ, KEEP, CALENDAR)
 
+        private val FILE = Regex("!?\\[\\[([^\\]|]+\\.\\w{2,5})(?:\\|[^\\]]*)?]]")
         private val TRAIL = Regex("\\{\\s*to:\\s*\"?([^,\"}]+)\"?\\s*,\\s*as:")
 
         /** Null for a card that was thrown away. */
@@ -57,9 +75,22 @@ data class InboxCard(
             if (mark == Links.LET_GO) return null
             val sent = item.status == "routed"
             val words = body.lines().filterNot { it.trim().startsWith("![[") }.joinToString("\n").trim()
+            val url = item.url.ifEmpty { Links.shared(words) }
+            val file = FILE.find(body)?.groupValues?.get(1).orEmpty()
+            val face = if (url.isEmpty()) Links.Face(item.title) else Links.face((fm["title"] ?: item.title).replace(Regex("https?://\\S+"), " "))
+            val named = url.isEmpty() || !Links.isBare(face.title, url)
+            val title = when {
+                !named -> Links.slugName(url).ifEmpty { if (Links.short(url)) "Shared link" else Links.plainName(url) }
+                file.isNotEmpty() && item.title.lowercase() in setOf("shared file", "shared photo", "shared image") -> file.substringAfterLast('/')
+                else -> face.title
+            }
+            val site = if (url.isEmpty() || Links.short(url)) "" else Links.host(url)
+            val about = Links.about(words, title).ifEmpty { Links.about(item.description, title) }
             return InboxCard(
-                rel, item.title, words,
-                to = if (sent) named(TRAIL.findAll(text.removeSuffix(body)).lastOrNull()?.groupValues?.get(1)?.trim().orEmpty()) else if (item.url.isNotEmpty() || mark != null) READ else "",
+                rel, title, words, url = url, file = file, named = named, about = about,
+                from = listOf(face.who.ifEmpty { fm["author"].orEmpty() }, site).filter { it.isNotEmpty() }.joinToString(", "),
+                group = LinkGroup.of(mark.orEmpty()) ?: if (url.isEmpty()) null else Links.guess("$title $about", url),
+                to = if (sent) named(TRAIL.findAll(text.removeSuffix(body)).lastOrNull()?.groupValues?.get(1)?.trim().orEmpty()) else if (url.isNotEmpty() || mark != null) READ else "",
                 line = if (sent) fm["filed_line"].orEmpty() else "",
                 created = item.created,
                 into = if (sent) fm["filed_in"].orEmpty() else "",
@@ -87,6 +118,19 @@ data class InboxCard(
         /** Only written on cards that were ever added to a note, so the others stay as Kula made them. */
         private fun filedIn(text: String, into: String): Map<String, String> =
             if (into.isEmpty() && "filed_in" !in Frontmatter.split(text).first) emptyMap() else mapOf("filed_in" to CaptureFormat.yamlValue(into))
+
+        /** The card with its words put right. Photos and recordings in it stay, and so does everything else about it. */
+        fun withWords(text: String, words: String): String {
+            val (fm, body) = Frontmatter.split(text)
+            val out = KeepFormat.withMarkdownBody(text, KeepFormat.withEmbedsKept(body, words.trim()))
+            return if ("title" in fm) Frontmatter.setFields(out, mapOf("title" to CaptureFormat.yamlValue(words.trim().lines().first().trim()))) else out
+        }
+
+        /** Several lines kept as one, for a field in the card, and back again. */
+        fun oneLine(words: String): String = words.replace("\n", " \u23CE ")
+        fun spread(line: String): String = line.replace(" \u23CE ", "\n")
+
+        fun withLine(text: String, line: String): String = Frontmatter.setFields(text, mapOf("filed_line" to CaptureFormat.yamlValue(line)))
 
         /** Everything in the card that goes along when it is added to a note, photos and recordings too. */
         fun contents(text: String): String = Frontmatter.split(text).second.trim()

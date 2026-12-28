@@ -41,8 +41,48 @@ class InboxCardTest {
         assertEquals("To read", card("kind: link\nurl: \"https://instagram.com/reel/AbC\"\n", "https://instagram.com/reel/AbC")!!.to)
         assertEquals("To read", card("labels: [recipe]\n", "dal https://example.com/dal")!!.to)
         assertNull(card("labels: [let-go]\n", "https://example.com/dal"))
+        assertEquals("Recipes", card("labels: [recipe]\n", "dal https://example.com/dal")!!.tag("2026-12-27", null))
         // Words with a link in them may still be something to do.
         assertEquals("", card("", "ask Sam about https://example.com/dal")!!.to)
+    }
+
+    @Test fun whatAnAppSharedIsALinkWithAName() {
+        fun card(extra: String, body: String) = InboxCard.parse(rel, "---\nstatus: new\n$extra---\n\n$body\n")!!
+        val video = card("", "Check out this video, \"ariana grande adam sandler\" https://share.google/JLabc")
+        assertEquals("To read", video.to)
+        assertEquals("ariana grande adam sandler", video.title)
+        assertEquals("https://share.google/JLabc", video.url)
+        val source = card("", "Source: YouTube\nhttps://share.google/uoeRY32ggb9f3p")
+        assertEquals("To read", source.to)
+        assertEquals("Shared link", source.title)
+        assertFalse(source.named)
+        assertEquals("Backyard Birding Gifts & Supplies | Bird Collective", card("", "Backyard Birding Gifts & Supplies | Bird Collective https://share.google/NeLBD").title)
+    }
+
+    @Test fun aReelReadBySatchelShowsItsWordsOnce() {
+        val said = "london jackson on Instagram: \"internet treasures :,) comment NASA for all of my resources!\""
+        val c = InboxCard.parse(rel, "---\nstatus: new\nkind: link\nurl: \"https://www.instagram.com/reel/AbC/\"\ntitle: \"${said.replace("\"", "\\\"")}\"\n---\n\nhttps://www.instagram.com/reel/AbC/\n\n$said\n\n## Description\n\ninternet treasures :,) comment NASA for all of my resources!\n")!!
+        assertEquals("internet treasures :,) comment NASA for all of my resources!", c.title)
+        assertEquals("london jackson, instagram.com", c.from)
+        assertEquals("", c.about)
+    }
+
+    @Test fun whatALinkTurnedOutToBeIsWrittenOnItsCard() {
+        val before = VaultLogic.captureNoteWithBody("Source: YouTube\nhttps://share.google/abc", "", "satchel", now = java.time.OffsetDateTime.parse(at)).second
+        val after = VaultLogic.describeCard(before, "https://www.youtube.com/watch?v=abcdefghijk", "Dal: the \"easy\" way", "Asha", "")
+        val c = InboxCard.parse(rel, after)!!
+        assertEquals("Dal: the \"easy\" way", c.title)
+        assertEquals("Asha, youtube.com", c.from)
+        assertEquals("To read", c.to)
+        assertTrue(c.named)
+        assertEquals(Frontmatter.split(before).second, Frontmatter.split(after).second)
+        assertEquals(after, VaultLogic.describeCard(after, "https://www.youtube.com/watch?v=abcdefghijk", null, "Asha", ""))
+    }
+
+    @Test fun aSharedFileIsCalledByItsName() {
+        val c = InboxCard.parse(rel, "---\nstatus: new\n---\n\nshared file\n\n![[Inbox/Files/Renal notes.pdf]]\n")!!
+        assertEquals("Renal notes.pdf", c.title)
+        assertEquals("Inbox/Files/Renal notes.pdf", c.file)
     }
 
     @Test fun cardsSentByKulaOrSatchelReadTheSame() {
@@ -87,5 +127,21 @@ class InboxCardTest {
         val new = InboxCard.parse(rel, InboxCard.sent(memo, "To-do", line, at))!!
         val old = new.copy(rel = "Inbox/old.md")
         assertEquals(mapOf("Buy milk: tomorrow" to new), InboxCard.todoSources(listOf(new, old, new.copy(to = "Keep"))))
+    }
+
+    @Test fun whatWentInANoteIsRememberedLineByLine() {
+        val c = InboxCard.parse(rel, InboxCard.sent(memo, "Keep", InboxCard.oneLine("Eggs\nOat milk: \"big\""), at, "Keep/g.md"))!!
+        assertEquals("Eggs\nOat milk: \"big\"", c.added)
+        assertEquals("", InboxCard.parse(rel, InboxCard.sent(memo, "Keep", "", at, "Keep/g.md"))!!.added)
+        assertEquals("Rice\nDal", InboxCard.parse(rel, InboxCard.sent(memo, "Keep", InboxCard.oneLine("Rice\nDal"), at, "Keep/g.md"))!!.added)
+    }
+
+    @Test fun wordsChangeAndNothingElseDoes() {
+        val sent = InboxCard.sent(memo.trimEnd() + "\n\n![[Inbox/Audio/a.m4a]]\n", "To-do", line, at)
+        val c = InboxCard.parse(rel, InboxCard.withWords(sent, " Buy oat milk "))!!
+        assertEquals("Buy oat milk", c.words)
+        assertEquals("Buy oat milk", c.title)
+        assertEquals("Inbox/Audio/a.m4a", c.file)
+        assertEquals(line, c.line)
     }
 }

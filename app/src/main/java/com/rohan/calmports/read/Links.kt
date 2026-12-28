@@ -28,6 +28,10 @@ data class SavedLink(
     val cards: List<String> = emptyList(),
     /** What Satchel already wrote on the Inbox card about it: caption, recipe, places. */
     val notes: String = "",
+    /** A line on what it is, from the page itself. */
+    val about: String = "",
+    /** False for words that only mention a link: those stay as they were written. */
+    val shared: Boolean = true,
 ) {
     val chosen: LinkGroup? get() = LinkGroup.of(mark)
     val group: LinkGroup? get() = chosen ?: Links.guess(words, url)
@@ -77,6 +81,47 @@ object Links {
         fun flat(s: String) = s.replace("%28", "(").replace("%29", ")").replace(Regex("^https?://(www\\.)?", I), "").trimEnd('/', '…', '.')
         val t = flat(title.trim())
         return t.isEmpty() || flat(url).startsWith(t, ignoreCase = true)
+    }
+
+    /** Who posted it and what it is called, taken out of the sentence an app wraps around a link when it is shared. */
+    data class Face(val title: String, val who: String = "")
+
+    private val POSTED = Regex("^(.{1,80}?) on (?:Instagram|Threads|Facebook|TikTok|X|LinkedIn)\\s*:\\s*(.*)$", setOf(I, RegexOption.DOT_MATCHES_ALL))
+    private val WRAPPER = Regex("^(?:check out (?:this|the) (?:video|page|post|article|link|reel)|(?:source|shared from|via)\\s*:?\\s+(?:youtube|google|chrome|instagram|tiktok|reddit|facebook)$)[\\s,:]*", I)
+    private const val QUOTES = "\"\u201C\u201D "
+
+    fun face(said: String): Face {
+        val plain = said.replace(Regex("\\s+"), " ").trim()
+        POSTED.find(plain)?.let { return Face(it.groupValues[2].trim { c -> c in QUOTES }, it.groupValues[1].substringBefore(" | ").trim()) }
+        val left = WRAPPER.replace(plain, "")
+        return Face(if (left == plain) plain else left.trim { it in QUOTES }.trimEnd(':', '-').trim())
+    }
+
+    /** Addresses that apps make when you press Share: words before one were written by the app, not by you. */
+    private val SHORT = listOf("share.google", "g.co", "youtu.be", "maps.app.goo.gl", "vm.tiktok.com", "a.co", "apple.news", "redd.it", "pin.it", "t.co", "bit.ly")
+    fun short(url: String) = on(url, SHORT)
+
+    private val ENDS_IN_LINK = Regex("^([\\s\\S]{0,400}?)\\s*(https?://[^\\s<>\"]+)\\s*$", I)
+    private val SHARE_CODE = Regex("[?&](?:igsh|igshid|si|utm_source|smid)=", I)
+
+    /** The link in something shared from another app, or "" when the words are your own and only mention one. */
+    fun shared(body: String): String {
+        val m = ENDS_IN_LINK.find(body.trim()) ?: return ""
+        val (words, url) = m.destructured
+        if (words.contains("http", true)) return ""
+        return if (words.isBlank() || short(url) || closed(url) || SHARE_CODE.containsMatchIn(url) || WRAPPER.containsMatchIn(words.trim())) unwrap(url) else ""
+    }
+
+    /** The words of a card with headings, addresses and anything the title already says taken out. */
+    fun about(body: String, title: String): String {
+        fun flat(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        val name = flat(title)
+        val seen = HashSet<String>()
+        return body.lines().asSequence().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("![[") }
+            .map { line -> face(line.replace(Regex("https?://\\S+"), " ").replace("**", "")).title.trim() }
+            .filter { val f = flat(it); f.isNotEmpty() && !(name.isNotEmpty() && (name.startsWith(f) || f.startsWith(name) && f.length < name.length + 12)) && seen.add(f) }
+            .joinToString("\n")
     }
 
     fun plainName(url: String): String {
@@ -150,7 +195,8 @@ object Links {
         // Finished on the list means finished: an Inbox card for the same link does not bring it back.
         val gone = list.filter { it.done && it.url.isNotEmpty() }.map { key(it.url) }.toSet()
         for (e in list) if (!e.done && e.url.isNotEmpty()) {
-            out[key(e.url)] = SavedLink(e.url, e.title, if (isBare(e.title, e.url)) "" else e.title, e.mark, e.added, e)
+            val title = face(e.title).title
+            out[key(e.url)] = SavedLink(e.url, title, if (isBare(title, e.url)) "" else e.title, e.mark, e.added, e)
         }
         for (c in cards) {
             val k = key(c.url)
@@ -163,6 +209,8 @@ object Links {
                 added = had.added.ifEmpty { c.added },
                 cards = had.cards + c.cards,
                 notes = had.notes.ifEmpty { c.notes },
+                about = had.about.ifEmpty { c.about },
+                shared = had.entry != null || had.shared && c.shared,
             ) ?: c
         }
         return out.values.filter { it.mark != LET_GO }.sortedByDescending { it.added }
@@ -198,11 +246,23 @@ object Links {
     private val CONTENT = Regex("\\bcontent\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", I)
     private val TITLE = Regex("<title[^>]*>([^<]+)</title>", I)
 
+    private val ABOUT = Regex("<meta\\b[^>]*\\b(?:property|name)\\s*=\\s*[\"'](?:og:description|description)[\"'][^>]*>", I)
+    /** Instagram puts its counts in front of the caption: `12 likes, 3 comments - name on May 1, 2026: "…"`. */
+    private val COUNTS = Regex("^[\\d.,KM]+ likes?, [\\d.,KM]+ comments? - .{1,60}? on [^:]{4,24}:\\s*", I)
+
+    /** A line on what a page is, from its HTML. */
+    fun aboutIn(html: String): String {
+        val c = ABOUT.findAll(html).mapNotNull { CONTENT.find(it.value) }.map { it.groupValues[1].ifEmpty { it.groupValues[2] } }.firstOrNull { it.isNotBlank() }.orEmpty()
+        val t = unescape(c).replace(Regex("\\s+"), " ").trim()
+        val said = COUNTS.replace(t, "")
+        return (if (said == t) t else said.trim { it in QUOTES }).take(300)
+    }
+
     /** A page's title from its HTML, or "" when it has none worth showing. */
     fun titleIn(html: String): String {
         val og = OG.find(html)?.value?.let { CONTENT.find(it) }?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
         val t = unescape(og?.takeIf { it.isNotBlank() } ?: TITLE.find(html)?.groupValues?.get(1).orEmpty()).replace(Regex("\\s+"), " ").trim()
-        return if (Regex("^(just a moment.*|access denied.*|attention required.*|log ?in|sign ?in|error|404.*|403.*|page not found.*)$", I).matches(t)) "" else t.take(160)
+        return if (Regex("^(just a moment.*|access denied.*|attention required.*|log ?in|sign ?in|error|404.*|403.*|page not found.*|(log ?in|sign ?up|login)\\b.*(instagram|facebook|threads).*|instagram|facebook|threads|tiktok.*|youtube|google.*|- youtube)$", I).matches(t)) "" else t.take(160)
     }
 
     internal fun unescape(s: String) = Regex("&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos|nbsp|rsquo|lsquo|rdquo|ldquo|ndash|mdash|hellip);", I).replace(s) { m ->

@@ -57,12 +57,19 @@ class KeepNote(val rel: String, val text: String) {
         }
 
         /** Takes back what [withAdded] put in. Null when it is no longer there as it was, such as an item already ticked. */
-        fun withoutAdded(text: String, words: String): String? {
+        fun withoutAdded(text: String, words: String): String? = replaced(text, words, "")
+
+        /** Changes [old] words in a note to [new] ones, right where they are. Null when they are not there as they were. */
+        fun replaced(text: String, old: String, new: String): String? {
             val lines = Frontmatter.split(text).second.trimEnd().lines().toMutableList()
-            for (block in listOf(asItems(words), asWords(words)).filter { it.isNotEmpty() }) {
+            for (make in listOf(::asItems, ::asWords)) {
+                val block = make(old)
+                if (block.isEmpty()) continue
                 val at = (lines.size - block.size downTo 0).firstOrNull { i -> block.indices.all { lines[i + it].trimEnd() == block[it] } } ?: continue
                 repeat(block.size) { lines.removeAt(at) }
-                if (at > 0 && lines[at - 1].isBlank() && (at == lines.size || lines[at].isBlank())) lines.removeAt(at - 1)
+                val next = make(new)
+                lines.addAll(at, next)
+                if (next.isEmpty() && at > 0 && lines[at - 1].isBlank() && (at == lines.size || lines[at].isBlank())) lines.removeAt(at - 1)
                 return KeepFormat.withMarkdownBody(text, lines.joinToString("\n"))
             }
             return null

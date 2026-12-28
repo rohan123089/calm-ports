@@ -39,6 +39,15 @@ object PlanStore {
         plan(ctx, LocalDate.parse(date))?.let { save(ctx, it.mark(at, state)) }
     }
 
+    /** A to-do in a plan was put into other words. */
+    fun reworded(ctx: Context, old: String, new: String, raw: String) {
+        for (day in listOf(LocalDate.now(), LocalDate.now().plusDays(1))) {
+            val plan = plan(ctx, day) ?: continue
+            val steps = plan.steps.map { if (it.raw.isNotEmpty() && it.text == old) it.copy(text = new, raw = raw) else it }
+            if (steps != plan.steps) save(ctx, plan.copy(steps = steps))
+        }
+    }
+
     /** True once the coming day has been filled in. */
     fun planned(ctx: Context, now: LocalDateTime) = plan(ctx, Templates.dayFor(now)) != null
 

@@ -95,4 +95,12 @@ class KeepNoteTest {
         assertEquals("Keep/c.md", KeepNote.likelyFirst(list, "add eggs to groceries").first().rel)
         assertEquals(list.map { it.rel }, KeepNote.likelyFirst(list, "hello").map { it.rel })
     }
+
+    @Test fun wordsArePutRightWhereTheyAre() {
+        val n = note("Groceries\n\n- [ ] mlk\n- [ ] eggs\n")
+        assertEquals(note("Groceries\n\n- [ ] milk\n- [ ] eggs\n").text, KeepNote.replaced(n.text, "mlk", "milk"))
+        val own = note("Ask Mry\nabout Friday\n\nadded later\n")
+        assertEquals(note("Ask Mary\nabout Friday\n\nadded later\n").text, KeepNote.replaced(own.text, "Ask Mry\nabout Friday", "Ask Mary\nabout Friday"))
+        assertEquals(null, KeepNote.replaced(own.text, "gone", "x"))
+    }
 }

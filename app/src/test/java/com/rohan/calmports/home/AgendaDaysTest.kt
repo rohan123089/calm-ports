@@ -46,4 +46,11 @@ class AgendaDaysTest {
         org.junit.Assert.assertTrue(open.contains("\n  - [ ] step 📅 2026-12-21\n"))
         org.junit.Assert.assertEquals(note, com.rohan.calmports.plan.Templates.tickedAgain(open, raw, step))
     }
+
+    @Test fun deletingAToDoTakesItsStepsAlong() {
+        val note = "a\n- [ ] one\n  - [ ] step\n    note\n- [x] two ✅ 2026-12-20\n"
+        org.junit.Assert.assertEquals("a\n- [x] two ✅ 2026-12-20\n", com.rohan.calmports.plan.Templates.withoutTask(note, "one"))
+        org.junit.Assert.assertEquals("a\n- [ ] one\n  - [ ] step\n    note\n", com.rohan.calmports.plan.Templates.withoutTask(note, "two ✅ 2026-12-20"))
+        org.junit.Assert.assertEquals(null, com.rohan.calmports.plan.Templates.withoutTask(note, "three"))
+    }
 }

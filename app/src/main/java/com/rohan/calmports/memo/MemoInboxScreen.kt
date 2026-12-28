@@ -1,51 +1,77 @@
 package com.rohan.calmports.memo
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.rohan.calmports.home.AgendaItem
+import com.rohan.calmports.home.drawEventIcon
+import com.rohan.calmports.home.drawTodoIcon
 import com.rohan.calmports.keep.KeepNote
+import com.rohan.calmports.kula.KeepFormat
 import com.rohan.calmports.kula.TodoFormat
+import com.rohan.calmports.read.Links
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
+import com.rohan.calmports.ui.CardActions
 import com.rohan.calmports.ui.CheckBox
-import com.rohan.calmports.ui.Choice
-import com.rohan.calmports.ui.Header
-import com.rohan.calmports.ui.Input
+import com.rohan.calmports.ui.LineIcon
 import com.rohan.calmports.ui.LinkText
 import com.rohan.calmports.ui.ListRow
-import com.rohan.calmports.ui.Note
-import com.rohan.calmports.ui.Rule
+import com.rohan.calmports.ui.RaisedCard
 import com.rohan.calmports.ui.Screen
-import com.rohan.calmports.ui.SectionLabel
 import com.rohan.calmports.ui.Space
+import com.rohan.calmports.ui.SwipeToDelete
 import com.rohan.calmports.ui.Type
+import com.rohan.calmports.ui.WordField
+import com.rohan.calmports.ui.drawBook
+import com.rohan.calmports.ui.drawFile
+import com.rohan.calmports.ui.drawKeep
+import com.rohan.calmports.ui.drawLink
+import com.rohan.calmports.ui.drawNote
 import com.rohan.calmports.vault.InboxCard
+import com.rohan.calmports.vault.VaultLogic
+import kotlinx.coroutines.delay
 
 data class MemoInboxUi(
     val today: String,
@@ -61,6 +87,8 @@ data class MemoInboxUi(
     val connected: Boolean = true,
     val notice: String = "",
     val canUndo: Boolean = false,
+    /** Links that were asked and would not say what they are, by card. */
+    val silent: Set<String> = emptySet(),
     /** To-dos already ticked, the last ones first. */
     val finished: List<AgendaItem> = emptyList(),
     /** The memo a to-do came from, by its words. */
@@ -73,180 +101,260 @@ data class MemoInboxUi(
 
 interface MemoInboxActions {
     fun back() {}
-    fun move(card: InboxCard, to: String) {}
-    /** Puts it at the end of a note that is already in Keep. */
-    fun addTo(card: InboxCard, note: KeepNote) {}
-    fun letGo(card: InboxCard) {}
+    /** [words] are the card's own put right, when they were changed first. */
+    fun move(cards: List<InboxCard>, to: String, words: String? = null) {}
+    /** Puts them at the end of a note that is already in Keep. */
+    fun addTo(cards: List<InboxCard>, note: KeepNote, words: String? = null) {}
+    /** Puts a card's words right, and what it became with them. */
+    fun reword(card: InboxCard, words: String) {}
+    fun delete(cards: List<InboxCard>) {}
+    /** Opens its link or file. */
+    fun open(card: InboxCard) {}
+    /** Shows a link as clean text, here. */
+    fun read(card: InboxCard) {}
     fun tick(todo: AgendaItem) {}
     fun reopen(todo: AgendaItem) {}
     fun details(todo: AgendaItem) {}
+    fun deleteTodo(todo: AgendaItem) {}
     fun keep() {}
     fun openNote(rel: String) {}
     fun calendar() {}
     fun toRead() {}
     fun undo() {}
+    /** What was just done has been up long enough. */
+    fun seen() {}
     fun connect() {}
 }
 
-private fun titleOf(todo: AgendaItem) = TodoFormat.parseTaskText(todo.rawTaskText).title
-
-/** Memo feeds this, and this feeds everything else: the four places at the top, then each thing that came in and where it went. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Memo feeds this, and this feeds everything else. New things are cards; the four places are a plain list under them, each
+ * there once. Tap a card and its words can be put right, and the places become where it can go. Swipe a card left to delete it, or
+ * hold it to choose several. One by one brings up the next card as soon as the last is dealt with.
+ */
 @Composable
 fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
     var todos by remember { mutableStateOf(false) }
+    /** The card being sorted, new or already in a place. */
+    var held by remember { mutableStateOf<String?>(null) }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    /** The place whose latest arrivals are showing. */
+    var place by remember { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf(false) }
+    /** The to-do that is open in its list. */
     var todo by remember { mutableStateOf<String?>(null) }
-    var picked by remember { mutableStateOf<String?>(null) }
-    /** The card a Keep note is being chosen for. */
-    var keeping by remember { mutableStateOf<InboxCard?>(null) }
-    // Kept here, so the list is where you left it after choosing a note.
-    val place = rememberLazyListState()
-    val back: () -> Unit = { if (keeping != null) keeping = null else if (todos) todos = false else act.back() }
-    BackHandler { back() }
+    /** What a Keep note is being chosen for. */
+    var keeping by remember { mutableStateOf<List<InboxCard>>(emptyList()) }
+    /** The held card's words, once you change them. */
+    var edit by remember { mutableStateOf<String?>(null) }
+    /** One by one: which were passed over, or null when that is not going on. */
+    var passed by remember { mutableStateOf<Set<String>?>(null) }
+    var since by remember { mutableLongStateOf(0L) }
+    val cards = ui.cards.orEmpty()
+    val card = cards.firstOrNull { it.rel == held }
+    val several = chosen.isNotEmpty()
+    val sending = if (several) cards.filter { it.rel in chosen } else listOfNotNull(card)
+    /** New words count only if there are any. */
+    fun words() = edit?.takeIf { it.isNotBlank() && card != null && it.trim() != card.words }?.trim()
+    fun hold(rel: String?) { held = rel; edit = null; since = System.nanoTime() }
+    fun drop() { hold(null); chosen = emptySet(); passed = null }
+    /** After a card went somewhere: the next one, or back to the page. */
+    fun next(skip: Boolean = false) {
+        val seen = passed ?: return drop()
+        val now = if (skip) seen + listOfNotNull(held) else seen
+        val then = cards.firstOrNull { it.to.isEmpty() && it.rel != held && it.rel !in now }
+        if (then == null) drop() else { passed = now; hold(then.rel) }
+    }
+    val leave: () -> Unit = {
+        if (keeping.isNotEmpty()) keeping = emptyList()
+        else if (todos) todos = false
+        else if (sending.isNotEmpty()) { words()?.let { act.reword(card!!, it) }; drop() }
+        else act.back()
+    }
+    BackHandler(onBack = leave)
+    // Something deleted or moved elsewhere is not still chosen.
+    LaunchedEffect(ui.cards) { chosen = chosen.intersect(cards.mapTo(HashSet()) { it.rel }) }
+    LaunchedEffect(ui.notice, ui.canUndo, ui.cards) { if (ui.notice.isNotEmpty()) { delay(8_000); act.seen() } }
+
     Screen {
-        Header(if (keeping != null) "Keep in" else if (todos) "To-do" else "Inbox", onBack = back) {
-            if (ui.canUndo && keeping == null) Action("Undo", act::undo)
+        Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = Space.Side)) {
+            Action("Back", leave, Modifier.align(Alignment.CenterStart), color = Calm.Quiet)
+            Text(if (keeping.isNotEmpty()) "Keep in" else if (todos) "To-do" else "Inbox", style = Type.Title, color = Calm.Text, modifier = Modifier.align(Alignment.Center))
+            if (ui.canUndo && keeping.isEmpty()) Action("Undo", act::undo, Modifier.align(Alignment.CenterEnd), align = Alignment.CenterEnd)
         }
-        if (ui.notice.isNotEmpty() && keeping == null) Note(ui.notice)
         if (!ui.connected) {
             ListRow("Choose a folder for your Inbox", detail = "To-dos, notes and links are kept there as plain files", onClick = act::connect)
             return@Screen
         }
-        keeping?.let { card ->
-            PickNote(card, ui.keep, onNew = { keeping = null; picked = null; act.move(card, InboxCard.KEEP) }, onNote = { keeping = null; picked = null; act.addTo(card, it) })
+        if (keeping.isNotEmpty()) {
+            PickNote(
+                keeping, words(), ui.keep,
+                onNew = { act.move(keeping, InboxCard.KEEP, words()); keeping = emptyList(); if (!todos) next() },
+                onNote = { act.addTo(keeping, it, words()); keeping = emptyList(); if (!todos) next() },
+            )
             return@Screen
         }
         if (todos) {
-            TodoList(ui, act, done, { done = it; todo = null }, todo, { todo = it }, onKeep = { keeping = it })
+            TodoList(ui, act, done, { done = it; todo = null }, todo, { todo = it }, onKeep = { edit = null; keeping = listOf(it) })
             return@Screen
         }
-        LazyColumn(Modifier.fillMaxSize(), place) {
-            item(key = "places") {
-                fun n(count: Int) = if (count > 0) "$count" else null
-                ListRow("To-do", trailing = n(ui.todos.size), onClick = { todos = true; done = false; todo = null })
-                ListRow("Keep", trailing = n(ui.keep.size), onClick = act::keep)
-                ListRow("Calendar", trailing = n(ui.events), onClick = act::calendar)
-                ListRow("To read", trailing = n(ui.reading), onClick = act::toRead)
-                Rule()
+        if (ui.cards == null) return@Screen
+        // To-dos finished elsewhere read as done; a list that could not be read must not.
+        val still = remember(ui.todos, ui.todosKnown) { if (ui.todosKnown) ui.todos.mapTo(HashSet()) { TodoFormat.parseTaskText(it.rawTaskText).title } else null }
+        val fresh = cards.filter { it.to.isEmpty() }
+        val sorted = cards.filter { it.to.isNotEmpty() }.groupBy { it.to }
+        // The one being sorted stands alone, so the places are always in sight.
+        val shown = if (card != null && !several) listOf(card) else fresh
+        val list = rememberLazyListState()
+        LaunchedEffect(held) { if (held != null) list.animateScrollToItem(0) }
+        LazyColumn(Modifier.fillMaxSize(), state = list) {
+            item(key = "new") {
+                Row(Modifier.animateItem().fillMaxWidth().heightIn(min = Space.Touch).padding(horizontal = Space.Side), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Text(if (several) "${chosen.size} chosen" else if (card?.to?.isNotEmpty() == true) "In " + (ui.names[card.into] ?: card.to) else if (passed != null) "${fresh.count { it.rel !in passed.orEmpty() }} to go" else if (fresh.isEmpty()) "Nothing new" else "New", style = Part, color = Calm.Text)
+                    if (several) {
+                        Spacer(Modifier.weight(1f))
+                        if (fresh.any { it.rel !in chosen }) Action("All", { chosen = fresh.mapTo(HashSet()) { it.rel } }, color = Calm.Quiet)
+                        Action("Delete", { act.delete(sending); drop() })
+                    } else Text(ui.notice, style = Type.Detail, color = Calm.Quiet, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                    if (!several && card == null && fresh.size > 1) Action("One by one", { passed = emptySet(); place = null; hold(fresh.first().rel) }, color = Calm.Quiet)
+                }
             }
-            val cards = ui.cards ?: return@LazyColumn
-            if (cards.isEmpty()) item { Note("Say or type something to Memo and it lands here, with where it went.") }
-            // To-dos finished elsewhere read as done; a list that could not be read must not.
-            val still = if (ui.todosKnown) ui.todos.mapTo(HashSet(), ::titleOf) else null
-            fun section(title: String, list: List<InboxCard>) {
-                if (list.isEmpty()) return
-                item(key = "hdr:$title") { SectionLabel(title) }
-                items(list, key = { it.rel }) { c ->
-                    Column(Modifier.fillMaxWidth().animateContentSize()) {
-                        val on = picked == c.rel
-                        val tag = c.tag(ui.today, still, ui.names)
-                        ListRow(
-                            c.title, titleLines = if (on) Int.MAX_VALUE else 2, trailing = tag,
-                            detail = if (on) c.words.removePrefix(c.title).trim().ifEmpty { null } else null,
-                            color = if (tag == "Done") Calm.Quiet else Calm.Text,
-                            onClick = { picked = if (on) null else c.rel },
-                        )
-                        if (on) FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                            val task = if (c.to == InboxCard.TODO && c.line.isNotEmpty()) TodoFormat.parseTaskText(c.line.removePrefix("- [ ] ")).title else ""
-                            val item = if (task.isEmpty()) null else ui.todos.firstOrNull { titleOf(it) == task } ?: ui.finished.firstOrNull { titleOf(it) == task }
-                            if (item != null) Action("Open", { done = item in ui.finished; todo = item.rawTaskText; todos = true })
-                            if (c.to == InboxCard.KEEP && c.keepRel in ui.names) Action("Open", { act.openNote(c.keepRel) })
-                            // Already in Keep: it can still go into another note.
-                            Action(if (c.to == InboxCard.KEEP) "Other note" else InboxCard.KEEP, { keeping = c })
-                            listOf(InboxCard.TODO, InboxCard.READ, InboxCard.CALENDAR).filter { it != c.to }.forEach { p ->
-                                Action(p, { picked = null; act.move(c, p) })
-                            }
-                            if (c.to.isEmpty()) Action("Let go", { picked = null; act.letGo(c) }, color = Calm.Quiet)
+            items(shown, key = { it.rel }) { c ->
+                SwipeToDelete({ next(); act.delete(listOf(c)) }, Modifier.animateItem(), enabled = !several) {
+                    NewCard(
+                        c, held == c.rel && !several, c.rel in chosen, several, silent = c.rel in ui.silent,
+                        words = if (held == c.rel) edit ?: c.words else c.words, onWords = { edit = it },
+                        onTap = { if (several) chosen = if (c.rel in chosen) chosen - c.rel else chosen + c.rel else if (held == c.rel) leave() else { hold(c.rel); place = null } },
+                        onHold = { hold(null); passed = null; place = null; chosen = chosen + c.rel },
+                        onLook = { if (c.url.isNotEmpty() && Links.page(c.url)) act.read(c) else act.open(c) },
+                        onDelete = { next(); act.delete(listOf(c)) },
+                        onSkip = if (passed == null) null else ({ words()?.let { act.reword(c, it) }; next(skip = true) }),
+                        onShow = shower(c, ui, { found -> done = found in ui.finished; todo = found.rawTaskText; drop(); todos = true }, act)?.let { show -> { words()?.let { act.reword(c, it) }; show() } },
+                    )
+                }
+            }
+            item(key = "sorted") {
+                Text(if (sending.isNotEmpty()) "Tap where it goes" else "Sorted", Modifier.animateItem().padding(start = Space.Side, end = Space.Side, top = 28.dp, bottom = 8.dp), style = Part, color = Calm.Text)
+            }
+            fun place(name: String, count: Int, all: (() -> Unit)?, icon: DrawScope.(Color) -> Unit) {
+                val here = sorted[name].orEmpty()
+                val open = place == name && sending.isEmpty()
+                // A calendar event is made one at a time, in the calendar app.
+                val target = all != null && (sending.any { it.to != name } || name == InboxCard.KEEP && sending.size == 1) && (name != InboxCard.CALENDAR || sending.size == 1)
+                item(key = "place:$name") {
+                    PlaceRow(
+                        name, if (open || sending.isNotEmpty()) "" else here.firstOrNull()?.title.orEmpty(), if (count > 0 && sending.isEmpty()) "$count" else "",
+                        target = target, off = sending.isNotEmpty() && !target, modifier = Modifier.animateItem(), icon = icon,
+                    ) {
+                        when {
+                            // A second tap meant for the last card must not send the next one.
+                            target && passed != null && System.nanoTime() - since < 300_000_000 -> Unit
+                            target && name == InboxCard.KEEP && ui.keep.isNotEmpty() -> keeping = sending
+                            target -> { act.move(sending.filter { it.to != name }, name, words()); next() }
+                            here.isEmpty() && all != null -> all()
+                            else -> place = if (open) null else name
                         }
                     }
                 }
-            }
-            section("Needs a place", cards.filter { it.to.isEmpty() })
-            cards.filter { it.to.isNotEmpty() }.groupBy { it.day }.forEach { (day, list) ->
-                section(TodoFormat.dayLabel(day.ifEmpty { ui.today }, ui.today), list)
-            }
-        }
-    }
-}
-
-/** A note of its own, or the end of one you already have. The likely ones come first. */
-@Composable
-private fun PickNote(card: InboxCard, notes: List<KeepNote>, onNew: () -> Unit, onNote: (KeepNote) -> Unit) {
-    var find by remember { mutableStateOf("") }
-    val shown = remember(notes, find, card) { KeepNote.likelyFirst(notes.filter { it.rel != card.keepRel && it.has(find) }, card.words) }
-    // Moving a note to a new one makes no sense when it already is one.
-    val fresh = card.to != InboxCard.KEEP || card.into.isNotEmpty()
-    Note(card.title)
-    Input(find, { find = it }, "Find a note", Modifier.padding(horizontal = Space.Side), underline = true)
-    LazyColumn(Modifier.fillMaxSize()) {
-        if (fresh && find.isBlank()) item { ListRow("New note", onClick = onNew); Rule() }
-        if (shown.isEmpty()) item { Note(if (find.isBlank()) "No other notes yet." else "No note has that in it.") }
-        items(shown, key = { it.rel }) { n ->
-            val inside = if (n.isList) n.items.filter { !it.done }.joinToString(", ") { it.text } else n.rest.replace(Regex("\\s+"), " ")
-            ListRow(n.name, titleLines = 1, links = false, detail = inside.takeIf { it.isNotBlank() && it != n.name }?.let { if (it.length > 60) it.take(59).trimEnd() + "\u2026" else it }, onClick = { onNote(n) })
-        }
-    }
-}
-
-/** What is left and what is finished. The box ticks; the words open what the to-do is connected to. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TodoList(
-    ui: MemoInboxUi, act: MemoInboxActions, done: Boolean, onDone: (Boolean) -> Unit,
-    picked: String?, onPick: (String?) -> Unit, onKeep: (InboxCard) -> Unit,
-) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Choice(if (ui.todos.isEmpty()) "To do" else "To do ${ui.todos.size}", !done, { onDone(false) })
-        Choice(if (ui.finished.isEmpty()) "Done" else "Done ${ui.finished.size}", done, { onDone(true) })
-    }
-    // Headings are words, to-dos are themselves.
-    val rows: List<Any> = remember(ui.todos, ui.finished, done, ui.today) {
-        if (done) ui.finished.groupBy { it.day }.flatMap { (day, list) -> listOf<Any>(TodoFormat.dayLabel(day, ui.today).ifEmpty { "Earlier" }) + list }
-        else ui.todos.sortedWith(compareBy({ it.day }, { it.time })).groupBy { TodoFormat.sectionFor(it.day, ui.today) }.toSortedMap().flatMap { (part, list) ->
-            listOf<Any>(when (part) {
-                TodoFormat.Section.Overdue -> "Overdue"
-                TodoFormat.Section.Today -> "Today"
-                TodoFormat.Section.Soon -> "This week"
-                TodoFormat.Section.Later -> "Later"
-                TodoFormat.Section.Undated -> "No day"
-            }) + list
-        }
-    }
-    val list = remember(done) {
-        LazyListState(rows.indexOfFirst { it is AgendaItem && it.rawTaskText == picked }.let { if (it > 2) it - 1 else 0 })
-    }
-    LazyColumn(Modifier.fillMaxSize(), list) {
-        if (rows.isEmpty()) item { Note(if (done) "What you tick shows up here, with the day you did it." else "Nothing left to do.") }
-        items(rows) { row ->
-            if (row !is AgendaItem) { SectionLabel("$row"); return@items }
-            val on = picked == row.rawTaskText
-            val from = ui.sources[titleOf(row)]
-            Column(Modifier.fillMaxWidth().animateContentSize()) {
-                ListRow(
-                    row.title, color = if (done) Calm.Quiet else Calm.Text,
-                    detail = if (done) null else listOf(TodoFormat.dayLabel(row.day, ui.today), row.time, ui.inPlan[row.rawTaskText].orEmpty()).filter { it.isNotEmpty() }.joinToString("  ").ifEmpty { null },
-                    onClick = { onPick(if (on) null else row.rawTaskText) },
-                    leading = {
-                        Box(
-                            Modifier.size(width = 32.dp, height = Space.Touch).clickable(role = Role.Checkbox) { if (done) act.reopen(row) else act.tick(row) }
-                                .semantics { contentDescription = (if (done) "Not done: " else "Done: ") + row.title },
-                            contentAlignment = Alignment.CenterStart,
-                        ) { CheckBox(done) }
-                    },
-                )
-                if (on) {
-                    if (from != null) {
-                        SectionLabel("From Memo" + TodoFormat.dayLabel(from.day, ui.today).let { if (it.isEmpty()) "" else ", $it" })
-                        LinkText(from.words, style = Type.Row, color = Calm.Text, modifier = Modifier.padding(horizontal = Space.Side))
-                    } else Note("Written in ${row.sourceRel.substringAfterLast('/').removeSuffix(".md")}, not from a memo.")
-                    if (!done) FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Action("Change day", { act.details(row) })
-                        // Its line may have been given another day since the memo made it.
-                        if (from != null) Action(InboxCard.KEEP, { onKeep(from.copy(line = "- [ ] ${row.rawTaskText}")) })
-                    }
+                if (!open) return
+                items(here.take(6), key = { "in:${it.rel}" }) { c ->
+                    val done = c.tag(ui.today, still) == "Done"
+                    Text(
+                        c.title, style = Type.Row.copy(fontSize = 16.sp), color = if (done) Calm.Quiet else Calm.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.animateItem().fillMaxWidth().clickable(role = Role.Button) { hold(c.rel); place = null }.padding(start = INDENT, end = Space.Side, top = 12.dp, bottom = 12.dp),
+                    )
+                }
+                if (all != null) item(key = "all:$name") {
+                    Text(
+                        if (count > 0) "See all $count" else "Open $name", style = Type.Detail, color = Calm.Quiet,
+                        modifier = Modifier.animateItem().fillMaxWidth().clickable(role = Role.Button, onClick = all).padding(start = INDENT, end = Space.Side, top = 14.dp, bottom = 18.dp),
+                    )
                 }
             }
+            place(InboxCard.TODO, ui.todos.size, { todos = true; done = false; todo = null }) { drawTodoIcon(it) }
+            place(InboxCard.READ, ui.reading, act::toRead) { drawBook(it) }
+            place(InboxCard.KEEP, ui.keep.size, act::keep) { drawKeep(it) }
+            place(InboxCard.CALENDAR, ui.events, act::calendar) { drawEventIcon(it) }
+            // Sent to an AI app, or filed in Kula: shown, but not somewhere to send things from here.
+            if (sending.isEmpty()) (sorted.keys - InboxCard.PLACES).forEach { name -> place(name, sorted.getValue(name).size, null) { drawNote(it) } }
+            item(key = "end") { Spacer(Modifier.height(32.dp)) }
         }
+    }
+}
+
+/** What "Show" does for a card that is already somewhere: its to-do in the list, or its note. */
+private fun shower(c: InboxCard, ui: MemoInboxUi, onTodo: (AgendaItem) -> Unit, act: MemoInboxActions): (() -> Unit)? = when {
+    c.to == InboxCard.KEEP && c.keepRel in ui.names -> ({ act.openNote(c.keepRel) })
+    c.to == InboxCard.TODO && c.line.isNotEmpty() -> {
+        val task = TodoFormat.parseTaskText(c.line.removePrefix("- [ ] ")).title
+        (ui.todos.firstOrNull { titleOf(it) == task } ?: ui.finished.firstOrNull { titleOf(it) == task })?.let { { onTodo(it) } }
+    }
+    else -> null
+}
+
+internal fun titleOf(todo: AgendaItem) = TodoFormat.parseTaskText(todo.rawTaskText).title
+
+internal val Part = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+internal val Edge = 16.dp
+/** Where words start after an icon, so everything on the page lines up. */
+private val INDENT = 66.dp
+
+/** Something that still needs a place. Raised, so it never looks like the list of places; what can be done with it is inside it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NewCard(
+    c: InboxCard, open: Boolean, chosen: Boolean, picking: Boolean, silent: Boolean,
+    words: String, onWords: (String) -> Unit,
+    onTap: () -> Unit, onHold: () -> Unit, onLook: () -> Unit, onDelete: () -> Unit, onSkip: (() -> Unit)?, onShow: (() -> Unit)?,
+) {
+    val from = listOf(
+        c.from.ifEmpty { if (c.file.isNotEmpty()) "File" else if (c.url.isEmpty()) VaultLogic.localStamp(c.created).takeLast(5).takeIf { ':' in it }.orEmpty() else "" },
+        if (c.named) "" else if (silent) "It wouldn't say what this is" else "Not read yet",
+    ).filter { it.isNotEmpty() }.joinToString(", ")
+    // Words can be put right while they are still here, or in a to-do or note. A link's are the site's own.
+    val write = open && c.url.isEmpty() && c.words.isNotEmpty() && c.to in setOf("", InboxCard.TODO, InboxCard.KEEP)
+    RaisedCard(open || chosen, Modifier.padding(horizontal = Edge, vertical = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).combinedClickable(role = Role.Button, onLongClick = onHold, onClick = onTap).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (picking) CheckBox(chosen, Modifier.padding(horizontal = 1.dp)) else LineIcon(Calm.Quiet) { if (c.file.isNotEmpty()) drawFile(it) else if (c.url.isNotEmpty()) drawLink(it) else drawNote(it) }
+            Column(Modifier.weight(1f)) {
+                if (write) WordField(words, onWords, Type.Row.copy(color = Calm.Text), Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics { contentDescription = "Words, tap to change" })
+                else LinkText(c.title, style = Type.Row, color = Calm.Text, maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, bare = false)
+                if (from.isNotEmpty()) Text(from, style = Type.Detail, color = Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (open) {
+            if (write) KeepFormat.urlsIn(words).forEach { LinkText(it, Modifier.padding(start = 50.dp, end = 14.dp, bottom = 14.dp), style = Type.Detail, color = Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            else if (c.about.isNotEmpty()) LinkText(
+                c.about, Modifier.padding(start = 50.dp, end = 14.dp, bottom = 14.dp), style = Type.Detail.copy(fontSize = 15.sp, lineHeight = 21.sp),
+                color = Calm.Text, maxLines = 8, overflow = TextOverflow.Ellipsis, bare = false,
+            )
+            CardActions(listOfNotNull(
+                (if (c.url.isNotEmpty() && Links.page(c.url)) "Read" else "Open").takeIf { c.url.isNotEmpty() || c.file.isNotEmpty() }?.let { it to onLook },
+                onShow?.let { "Show" to it },
+                "Delete" to onDelete,
+                onSkip?.let { "Skip" to it },
+            ))
+        }
+    }
+}
+
+/** One of the places. While something is being sorted, an outline says it can be tapped to put it there. */
+@Composable
+internal fun PlaceRow(name: String, latest: String, count: String, target: Boolean, off: Boolean, modifier: Modifier, icon: DrawScope.(Color) -> Unit, onClick: () -> Unit) {
+    val line by animateColorAsState(if (target) Color(0xFF5A5A5A) else Color.Transparent, tween(200), label = "place outline")
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.padding(horizontal = Edge, vertical = 2.dp).fillMaxWidth().heightIn(min = 60.dp).clip(shape).border(1.dp, line, shape)
+            .clickable(enabled = !off, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        LineIcon(if (off) Calm.Dim else Calm.Quiet, icon)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = Type.Row, color = if (off) Calm.Dim else Calm.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (latest.isNotEmpty()) Text(latest, style = Type.Detail, color = Calm.Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (count.isNotEmpty()) Text(count, style = Type.Detail, color = Calm.Quiet)
     }
 }

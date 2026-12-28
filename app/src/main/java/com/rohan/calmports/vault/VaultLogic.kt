@@ -85,6 +85,19 @@ object VaultLogic {
         return if (fields.isEmpty()) text else com.rohan.calmports.kula.Frontmatter.setFields(flat, fields)
     }
 
+    /** An Inbox card with what its link turned out to be. Only what is known is written; the words below are never touched. */
+    fun describeCard(text: String, url: String, title: String?, who: String, about: String): String {
+        fun one(s: String) = s.replace(Regex("\\s+"), " ").trim()
+        val had = com.rohan.calmports.kula.Frontmatter.split(text).first
+        val fields = buildMap {
+            if (url.isNotEmpty() && had["url"] != url) put("url", CaptureFormat.yamlValue(url))
+            if (!title.isNullOrBlank()) put("title", CaptureFormat.yamlValue(one(title)))
+            if (who.isNotBlank() && had["author"].isNullOrEmpty()) put("author", CaptureFormat.yamlValue(one(who)))
+            if (about.isNotBlank() && had["description"].isNullOrEmpty()) put("description", CaptureFormat.yamlValue(one(about)))
+        }
+        return if (fields.isEmpty()) text else com.rohan.calmports.kula.Frontmatter.setFields(text, fields)
+    }
+
     fun uniqueRelPath(baseRel: String, exists: (String) -> Boolean): String {
         if (!exists(baseRel)) return baseRel
         val hasMd = baseRel.endsWith(".md", ignoreCase = true)

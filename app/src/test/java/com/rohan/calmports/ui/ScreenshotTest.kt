@@ -6,6 +6,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -339,7 +344,7 @@ class ScreenshotTest {
         fun todo(day: String, t: String, raw: String) = AgendaItem(day, "", t, Kind.Todo, sourceRel = "Todo/To-do.md", rawTaskText = raw)
         return com.rohan.calmports.memo.MemoInboxUi(
             "2026-12-21",
-            listOf(card("Oat milk for the groceries", ""), milk, card("Lab code is on the door", "Keep", into = "Keep/a.md"), card("Plan the quiz page", "Claude", day = "2026-12-20")),
+            listOf(card("Oat milk for the groceries", ""), card("Call the dentist", ""), milk, card("Lab code is on the door", "Keep", into = "Keep/a.md"), card("Plan the quiz page", "Claude", day = "2026-12-20")),
             todos = listOf(todo("2026-12-22", "Buy milk", "Buy milk 📅 2026-12-22"), todo("2026-12-19", "Send the form", "Send the form 📅 2026-12-19"), todo("", "Fix the lamp", "Fix the lamp")),
             keep = keep, events = 5, reading = 12, names = keep.associate { it.rel to it.name },
             finished = listOf(todo("2026-12-21", "Email Dr. Shah", "Email Dr. Shah ✅ 2026-12-21"), todo("2026-12-20", "Return the book", "Return the book ✅ 2026-12-20")),
@@ -348,43 +353,79 @@ class ScreenshotTest {
     }
     private val asked = mutableListOf<String>()
     private val inboxActions = object : com.rohan.calmports.memo.MemoInboxActions {
-        override fun move(card: com.rohan.calmports.vault.InboxCard, to: String) { asked += "${card.title} > $to" }
-        override fun addTo(card: com.rohan.calmports.vault.InboxCard, note: com.rohan.calmports.keep.KeepNote) { asked += "${card.title} > ${note.name}" }
+        override fun move(cards: List<com.rohan.calmports.vault.InboxCard>, to: String, words: String?) { asked += "${words ?: cards.single().title} > $to" }
+        override fun addTo(cards: List<com.rohan.calmports.vault.InboxCard>, note: com.rohan.calmports.keep.KeepNote, words: String?) { asked += "${words ?: cards.single().title} > ${note.name}" }
+        override fun reword(card: com.rohan.calmports.vault.InboxCard, words: String) { asked += "${card.title} = $words" }
         override fun tick(todo: AgendaItem) { asked += "tick ${todo.title}" }
         override fun reopen(todo: AgendaItem) { asked += "reopen ${todo.title}" }
+        override fun deleteTodo(todo: AgendaItem) { asked += "delete ${todo.title}" }
         override fun openNote(rel: String) { asked += "open $rel" }
     }
-    private fun picture(name: String) = compose.onRoot().captureRoboImage("build/screenshots/$name.png")
+    private fun picture(name: String) { compose.waitForIdle(); compose.onRoot().captureRoboImage("build/screenshots/$name.png") }
     private fun tapOn(words: String) { compose.onAllNodesWithText(words).onFirst().performClick(); compose.waitForIdle() }
+    private fun memoInboxPage() = compose.setContent { CalmTheme { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi(), inboxActions) } }
+    private val field get() = compose.onNodeWithContentDescription("Words, tap to change")
 
-    @Test fun memoInbox() = shoot("memo-inbox") { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi(), inboxActions) }
+    @Test fun memoInbox() = shoot("memo-inbox") { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi().copy(notice = "Deleted", canUndo = true), inboxActions) }
     @Test fun inboxToAKeepNote() {
-        compose.setContent { CalmTheme { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi(), inboxActions) } }
+        memoInboxPage()
         tapOn("Oat milk for the groceries")
         picture("memo-inbox-card")
-        compose.onAllNodesWithText("Keep").onLast().performClick()
-        compose.waitForIdle()
+        tapOn("Keep")
         picture("memo-inbox-keep")
         tapOn("Groceries")
         tapOn("Oat milk for the groceries")
-        compose.onAllNodesWithText("Keep").onLast().performClick()
-        compose.waitForIdle()
+        tapOn("Keep")
         tapOn("New note")
-        tapOn("Lab code is on the door")
-        tapOn("Open")
+        // From the place it is in, back to its note.
+        tapOn("Keep")
+        compose.onAllNodesWithText("Lab code is on the door").onLast().performClick()
+        compose.waitForIdle()
+        tapOn("Show")
         org.junit.Assert.assertEquals(listOf("Oat milk for the groceries > Groceries", "Oat milk for the groceries > Keep", "open Keep/a.md"), asked)
     }
+    @Test fun wordsCanBePutRight() {
+        memoInboxPage()
+        tapOn("Oat milk for the groceries")
+        field.performTextReplacement("Goat milk")
+        tapOn("To-do")
+        tapOn("Oat milk for the groceries")
+        field.performTextReplacement("Coat")
+        tapOn("Back")
+        tapOn("Oat milk for the groceries")
+        field.performTextReplacement(" ")
+        tapOn("Back")
+        org.junit.Assert.assertEquals(listOf("Goat milk > To-do", "Oat milk for the groceries = Coat"), asked)
+    }
+    @Test fun oneByOneBringsUpTheNext() {
+        memoInboxPage()
+        tapOn("One by one")
+        picture("memo-inbox-one-by-one")
+        compose.onAllNodesWithText("Call the dentist").assertCountEquals(0)
+        Thread.sleep(400)
+        tapOn("To-do")
+        field.assertTextContains("Call the dentist")
+        // The same tap again, too soon, is not meant for this one.
+        tapOn("To-do")
+        org.junit.Assert.assertEquals(listOf("Oat milk for the groceries > To-do"), asked)
+        tapOn("Back")
+        tapOn("One by one")
+    }
     @Test fun todoShowsWhatIsDoneAndWhereItCameFrom() {
-        compose.setContent { CalmTheme { com.rohan.calmports.memo.MemoInboxContent(memoInboxUi(), inboxActions) } }
-        tapOn("Buy milk")
-        tapOn("Open")
+        memoInboxPage()
+        tapOn("To-do")
+        compose.onAllNodesWithText("Buy milk").onLast().performClick()
+        compose.waitForIdle()
+        tapOn("Show")
         compose.onAllNodesWithText("Remind me to buy milk tomorrow").onFirst().assertExists()
         picture("todo-open")
         compose.onNodeWithContentDescription("Done: Buy milk").performClick()
         tapOn("Done 2")
         picture("todo-done")
         compose.onNodeWithContentDescription("Not done: Return the book").performClick()
-        org.junit.Assert.assertEquals(listOf("tick Buy milk", "reopen Return the book"), asked)
+        compose.onAllNodesWithText("Email Dr. Shah").onFirst().performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("tick Buy milk", "reopen Return the book", "delete Email Dr. Shah"), asked)
     }
     @Test fun reader() = shoot("reader") {
         com.rohan.calmports.read.ReaderContent(
