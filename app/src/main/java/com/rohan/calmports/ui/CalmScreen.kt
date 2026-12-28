@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -128,7 +129,7 @@ fun CalmScreen(session: Session) {
     }
     BackHandler(enabled = optionsOpen) { optionsOpen = false }
 
-    CalmContent(
+    CompositionLocalProvider(LocalOpenLink provides remember(session) { session::openLink }) { CalmContent(
         ui = CalmUi(
             appLabel = session.app.label,
             model = model,
@@ -164,7 +165,7 @@ fun CalmScreen(session: Session) {
             override fun openSettings() = session.openSettings()
         },
         modifier = Modifier.statusBarsPadding().navigationBarsPadding(),
-    )
+    ) }
 }
 
 @Composable
@@ -414,14 +415,14 @@ private fun BlockRow(block: Block, actions: CalmActions) {
                     bottom = if (block.heading) 6.dp else 10.dp,
                 ),
         ) {
-            Text(
+            LinkText(
                 block.text,
                 style = if (block.heading) Type.Title else Type.Row,
                 color = Calm.Text,
                 fontWeight = if (block.heading) FontWeight.SemiBold else FontWeight.Normal,
             )
             block.detail?.takeIf { it.isNotBlank() }?.let {
-                Text(
+                LinkText(
                     it,
                     style = Type.Detail,
                     color = Calm.Quiet,
@@ -447,20 +448,20 @@ private fun BlockRow(block: Block, actions: CalmActions) {
                 Spacer(Modifier.width(14.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(
+                LinkText(
                     block.title,
                     style = Type.Row,
                     color = if (block.enabled) Calm.Text else Calm.Quiet,
                     fontWeight = if (block.selected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 2,
+                    maxLines = if (LinkFinder.find(block.title).isEmpty()) 2 else Int.MAX_VALUE,
                     overflow = TextOverflow.Ellipsis,
                 )
                 block.secondary?.takeIf { it.isNotBlank() }?.let {
-                    Text(
+                    LinkText(
                         it,
                         style = Type.Detail,
                         color = Calm.Quiet,
-                        maxLines = 3,
+                        maxLines = if (LinkFinder.find(it).isEmpty()) 3 else Int.MAX_VALUE,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
                     )

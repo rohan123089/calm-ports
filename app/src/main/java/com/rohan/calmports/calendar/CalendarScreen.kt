@@ -302,6 +302,8 @@ private fun AgendaRow(item: AgendaItem, overdue: Boolean, actions: CalendarActio
         item.title,
         detail = detail,
         color = if (overdue) Calm.Quiet else Calm.Text,
+        // An event's page has its own Join button. Here a tap in the middle of the row must not join a meeting.
+        links = !isEvent,
         onClick = if (isEvent) ({ actions.open(item) }) else move,
         leading = {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -32,6 +32,7 @@ import com.rohan.calmports.reader.model.UiNode
 import com.rohan.calmports.reader.model.WindowSnapshot
 import com.rohan.calmports.reader.recipes.RecipeJson
 import com.rohan.calmports.reader.service.NodeReader
+import com.rohan.calmports.ui.startLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -646,6 +647,16 @@ class Session(
                 if (!ended) WebSearch.openInGoogleApp(service, fallbackQuery)
             }
         }
+    }
+
+    /**
+     * Opens a link shown on the calm screen. The next reading sees which app came up and steps aside for it
+     * (see [SessionPolicy.decide]). If nothing opens it, the calm screen stays and says so.
+     */
+    fun openLink(url: String) {
+        if (!startLink(service, url)) return postNotice("No app can open that link.")
+        requestRead(ACTION_READ_DELAY_MS, force = true)
+        if (app.packageName in PortedApps.watchOnOpen) main.postDelayed({ if (!ended) showOriginal() }, WATCH_DELAY_MS)
     }
 
     /** Steps aside to the Calm pill and starts Google voice input so the user can see the mic UI. */
