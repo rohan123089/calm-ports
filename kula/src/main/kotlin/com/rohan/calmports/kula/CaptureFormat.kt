@@ -152,7 +152,7 @@ object CaptureFormat {
         var title = fm["title"] ?: clean(lines.firstOrNull().orEmpty()).ifEmpty { stem }
         if (title.length > 90) title = title.take(89) + "…"
         val previewLines = if (fm["title"] != null) lines else lines.drop(1)
-        val preview = previewLines.take(2).joinToString(" ") { clean(it) }.take(160)
+        val preview = previewLines.take(2).joinToString(" ") { clean(it) }.let { if (it.length > 160) it.take(159) + "…" else it }
         val why = fm["why"] ?: if (kind == "link") {
             lines.filter { it != url && extractUrl(it).isEmpty() }.joinToString(" ")
         } else ""

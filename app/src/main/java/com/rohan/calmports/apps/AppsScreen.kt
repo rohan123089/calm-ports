@@ -235,7 +235,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             }
             ui.openUrl?.let { link ->
                 item(key = "smart-url") {
-                    ListRow("Open link", detail = link, onClick = { actions.openUrl(link) })
+                    ListRow("Open link", detail = link, links = false, onClick = { actions.openUrl(link) })
                     Rule()
                 }
             }
@@ -349,6 +349,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                             detail = fullDetail.ifEmpty { null },
                             trailing = hit.entry.trailing.ifEmpty { null },
                             titleLines = if (isOpen) Int.MAX_VALUE else 2,
+                            links = isOpen,
                             onClick = {
                                 if (isExpandable) expandedResult = if (isOpen) null else hit.entry.id
                                 else actions.openResult(hit)
@@ -446,6 +447,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                         detail = hit.entry.detail.ifEmpty { null },
                         trailing = hit.entry.trailing.ifEmpty { null },
                         titleLines = 2,
+                        links = false,
                         onClick = { actions.openResult(hit) },
                     )
                 }
@@ -462,10 +464,10 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                     SectionLabel("More")
                 }
                 item(key = "google-app") {
-                    ListRow("Search in Google", detail = ui.query.trim(), onClick = actions::web)
+                    ListRow("Search in Google", detail = ui.query.trim(), links = false, onClick = actions::web)
                 }
                 item(key = "google-drive") {
-                    ListRow("Search Google Drive", detail = ui.query.trim(), onClick = actions::drive)
+                    ListRow("Search Google Drive", detail = ui.query.trim(), links = false, onClick = actions::drive)
                 }
             }
             if (ui.query.isBlank()) item(key = "footer-hint") {
