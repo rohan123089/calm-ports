@@ -9,6 +9,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,8 +77,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-private val TileBg = Color(0xFF0E0E0E)
-private val TileBorder = Color(0xFF2B2B2B)
 private val TileShape = RoundedCornerShape(14.dp)
 
 /** How far the shelf under the pinned apps is pulled open. */
@@ -95,7 +96,7 @@ internal class PullShelfState(private val scope: CoroutineScope) {
     val stops: List<Float> get() = PullShelf.stops(listOf(hiddenHeight, archivedHeight))
 
     /** Moves with the finger; returns how much of [dy] it used. */
-    private fun drag(dy: Float): Float {
+    fun drag(dy: Float): Float {
         moving?.cancel()
         dragging = true
         val before = open
@@ -125,14 +126,13 @@ internal class PullShelfState(private val scope: CoroutineScope) {
         open = 0f
     }
 
+    /** Lets go of the line. */
+    fun release(velocity: Float) = rest(PullShelf.settle(open, velocity, stops), velocity)
+
     val scroll = object : NestedScrollConnection {
         // Pushing up closes the shelf before the list itself moves.
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
             if (source == NestedScrollSource.UserInput && available.y < 0f && open > 0f) Offset(0f, drag(available.y)) else Offset.Zero
-
-        // Only what the list could not use, so it opens from the very top.
-        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
-            if (source == NestedScrollSource.UserInput && available.y > 0f) Offset(0f, drag(available.y)) else Offset.Zero
 
         override suspend fun onPreFling(available: Velocity): Velocity {
             if (!dragging) return Velocity.Zero
@@ -192,7 +192,9 @@ internal fun PullShelfView(
             }
         }
         Box(
-            Modifier.fillMaxWidth().height(32.dp)
+            // Only the line opens it: pulling anywhere else leaves the drawer.
+            Modifier.fillMaxWidth().height(40.dp)
+                .draggable(rememberDraggableState { state.drag(it) }, Orientation.Vertical, onDragStopped = { state.release(it) })
                 .clickable(role = Role.Button, onClick = state::next)
                 .semantics {
                     contentDescription = "Hidden and archived apps"
@@ -279,14 +281,14 @@ internal fun AppTile(
                 )
             }
         } else {
-            Modifier.background(TileBg).border(1.dp, TileBorder, TileShape)
+            Modifier
         }
         Box(
             Modifier.fillMaxWidth().widthIn(max = 52.dp).aspectRatio(1f).clip(TileShape).then(edge)
                 .combinedClickable(onClickLabel = if (archived) "Download ${app.label}" else "Open ${app.label}", onLongClick = onLongClick, onClick = onOpen),
             contentAlignment = Alignment.Center,
         ) {
-            SimpleAppIcon(app, Modifier.size(20.dp), tint = if (archived) Calm.Quiet else Calm.Text)
+            SimpleAppIcon(app, Modifier.size(24.dp), tint = if (archived) Calm.Quiet else Calm.Text)
         }
         Text(
             if (restoring) "Getting" else app.label,

@@ -102,6 +102,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Builds of two merges close together can finish in either order. An older one must not replace a newer app.
+          TIP=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$TIP" != "$GITHUB_SHA" ]; then echo "::notice::main has moved on to $TIP, so that build publishes instead."; exit 0; fi
           APK=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -1 || true)
           KIND="signed release"
           if [ -z "$APK" ]; then APK=$(ls app/build/outputs/apk/debug/*.apk | head -1); KIND="debug (changes signature each build: uninstall the old one first)"; fi

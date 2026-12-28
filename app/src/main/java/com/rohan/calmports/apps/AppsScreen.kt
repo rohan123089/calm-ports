@@ -48,7 +48,6 @@ import com.rohan.calmports.home.Suggestion
 import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
-import com.rohan.calmports.ui.Header
 import com.rohan.calmports.ui.ListRow
 import com.rohan.calmports.ui.Note
 import com.rohan.calmports.ui.Rule
@@ -132,15 +131,12 @@ interface AppsActions {
     fun drive() {}
     /** Opens Google Drives management in Settings. */
     fun driveAccounts() {}
-    fun voice() {}
-    fun lens() {}
     fun open(app: PortedApp) {}
     fun openResult(result: SearchResult) {}
     fun tickTodo(result: SearchResult) {}
     fun toggleHome(app: PortedApp) {}
     fun toggleHidden(app: PortedApp) {}
     fun settings() {}
-    fun kulaInbox() {}
 }
 
 fun AppsUi.shown(): List<PortedApp> {
@@ -186,15 +182,11 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
     val grouped = remember(nonAppResults) {
         nonAppResults.groupBy { it.entry.kind }.toList().sortedBy { it.first.priority }
     }
-    Screen {
-        // Keep Settings pinned in the header so it's always one tap away, never buried below apps.
-        Header("Search", onBack = actions::back) {
-            Action("Kula inbox", actions::kulaInbox, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
-            Action("Settings", actions::settings, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
-        }
-        // The Pixel search bar, in black and white: one pill, with voice and Lens at its end.
+    val away = rememberSwipeAway { keyboard?.hide(); actions.back() }
+    Screen(Modifier.swipesAway(away)) {
+        // The Pixel search bar, in black and white: one pill. The keyboard has its own microphone.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)
                 .border(1.dp, Calm.Line, RoundedCornerShape(50))
                 .padding(start = 20.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -224,8 +216,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             if (ui.query.isNotEmpty()) {
                 Action("Clear", { actions.query("") }, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
             } else {
-                Action("Voice", actions::voice, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
-                Action("Lens", actions::lens, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
+                Action("Settings", actions::settings, color = Calm.Quiet, style = Type.Detail, align = Alignment.Center)
             }
         }
         if (ui.notice.isNotEmpty()) Note(ui.notice)
@@ -389,7 +380,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
                                         Modifier.fillMaxWidth().padding(horizontal = Space.Side),
                                         horizontalArrangement = Arrangement.spacedBy(24.dp),
                                     ) {
-                                        Action("Open Kula inbox", { actions.openResult(hit) }, color = Calm.Quiet)
+                                        Action("Open Inbox", { actions.openResult(hit) }, color = Calm.Quiet)
                                     }
                                     Rule()
                                 }
@@ -490,7 +481,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
             }
             if (ui.query.isBlank()) item(key = "footer-hint") {
                 Rule()
-                Note("Long-press an app to pin, hide or archive it. Pull down under the pinned apps to see those.")
+                Note("Long-press an app to pin, hide or archive it. Pull the short line under the pinned apps to see those. Swipe down to go Home.")
             }
         }
     }

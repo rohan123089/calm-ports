@@ -113,7 +113,7 @@ class ScreenshotTest {
         dots = List(24) { if (it in 7..14) (if (it == 12) Dot.Distracted else Dot.Used) else Dot.Quiet },
         next = listOf("Today" to standup, "Today" to call, "Overdue" to groups[0].items[0]),
         waiting = 3,
-        unread = 2,
+        toPlace = 2,
         weather = "57° · Partly cloudy",
     )
 
@@ -169,6 +169,60 @@ class ScreenshotTest {
     @Test fun memoCheck() = shoot("memo-check", memo {
         it.check(com.rohan.calmports.memo.MemoParser.parse("Have Claude plan the agents page, then have Antigravity build it. Ask ChatGPT to check it. Remind me to pack", Agent.entries.toSet(), "2026-12-24"))
     })
+
+    private val planning = com.rohan.calmports.plan.Template(1, "Plan tomorrow", listOf("First", "Then", "Later"))
+    @Test fun homeNow() = shoot("home-now", homeDay(DayCard.Now("2026-12-21", 0, "First", "Approach to Edema")))
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun homeNowSmall() = shoot("home-now-small", homeDay(DayCard.Now("2026-12-21", 0, "First", "Approach to Edema")))
+    @Test fun templateFill() = shoot("template-fill", memo {
+        val f = com.rohan.calmports.memo.Filling(
+            planning, today, listOf("Send the form", "Ten questions on edema", "Buy a towel").map { t -> com.rohan.calmports.plan.Choice(t) }, listOf("Approach to Edema", "", ""),
+        )
+        f.at = 1
+        it.fill(f)
+    })
+    private val longWords = "Watch Approach to Edema and fill in the comparison table for heart, liver and kidney causes before lunch"
+    private fun filling(values: List<String>, at: Int) = memo {
+        val f = com.rohan.calmports.memo.Filling(
+            planning, today, listOf("Send the form", "Ten questions on edema", longWords, "Buy a towel").map { t -> com.rohan.calmports.plan.Choice(t) }, values,
+        )
+        f.at = at
+        it.fill(f)
+    }
+    @Test fun templateFillEmpty() = shoot("template-fill-empty", filling(listOf("", "", ""), -1))
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun templateFillSmall() = shoot("template-fill-small", filling(listOf(longWords, "", ""), 1))
+    /** About the room left above a keyboard, with the phone's text at its largest usual size. */
+    @Test
+    @Config(qualifiers = "w360dp-h380dp-320dpi", fontScale = 1.3f)
+    fun templateFillKeyboard() {
+        val screen = filling(listOf("Approach to Edema", "", ""), 1)
+        compose.setContent { CalmTheme { screen() } }
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onRoot().captureRoboImage("build/screenshots/template-fill-keyboard.png")
+    }
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun homeNowLong() = shoot("home-now-long", { HomeContent(home.copy(day = DayCard.Now("2026-12-21", 0, "First", longWords), memoStatus = "Done, and ticked in To-do", memoAction = "Undo"), object : HomeActions {}) })
+    @Test fun homePlanTonight() = shoot("home-plan-tonight") {
+        val plan = AgendaItem("2026-12-21", "21:30", "Plan tomorrow", Kind.Event, startMs = 1)
+        HomeContent(home.copy(now = LocalDateTime.of(2026, 12, 21, 21, 32), next = listOf("Today" to plan, "Today" to call)), object : HomeActions {})
+    }
+    @Test fun memoWithTemplates() = shoot("memo-templates") {
+        val s = androidx.compose.runtime.remember { com.rohan.calmports.memo.MemoState().also { it.type("") } }
+        com.rohan.calmports.memo.MemoContent(s, "", 0f, false, agentsReady, emptyList(), "Next", object : com.rohan.calmports.memo.MemoActions {}, autoFocus = false, templates = listOf(planning))
+    }
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun templateNewSmall() = shoot("template-new-small") {
+        com.rohan.calmports.plan.TemplatesContent(emptyList(), object : com.rohan.calmports.plan.TemplatesActions {}, startWith = com.rohan.calmports.plan.Template(2, "", emptyList()))
+    }
+    @Test fun templates() = shoot("templates") { com.rohan.calmports.plan.TemplatesContent(listOf(planning), object : com.rohan.calmports.plan.TemplatesActions {}) }
+    @Test fun templateNew() = shoot("template-new") {
+        com.rohan.calmports.plan.TemplatesContent(emptyList(), object : com.rohan.calmports.plan.TemplatesActions {}, startWith = com.rohan.calmports.plan.Template(2, "", emptyList()))
+    }
 
     @Test fun homeUnfinished() = shoot("home-unfinished") {
         HomeContent(HomeUi(now = home.now, needsSetup = true), object : HomeActions {})
@@ -253,6 +307,36 @@ class ScreenshotTest {
             autoFocus = false,
         )
     }
+
+    @Test fun memoInbox() = shoot("memo-inbox") {
+        fun card(t: String, to: String, line: String = "", day: String = "2026-12-21") = com.rohan.calmports.vault.InboxCard("Inbox/$t.md", t, t, to, line, "${day}T10:00:00")
+        com.rohan.calmports.memo.MemoInboxContent(
+            com.rohan.calmports.memo.MemoInboxUi(
+                "2026-12-21",
+                listOf(
+                    card("something about the green one", ""), card("Buy milk", "To-do", "- [ ] Buy milk 📅 2026-12-22"), card("Lab code is on the door", "Keep"),
+                    card("Plan the quiz page", "Claude", day = "2026-12-20"),
+                ),
+                todos = listOf(AgendaItem("2026-12-22", "", "Buy milk", Kind.Todo, sourceRel = "Todo/To-do.md", rawTaskText = "Buy milk 📅 2026-12-22")), events = 5, reading = 12,
+            ),
+            object : com.rohan.calmports.memo.MemoInboxActions {},
+        )
+    }
+    @Test fun reader() = shoot("reader") {
+        com.rohan.calmports.read.ReaderContent(
+            com.rohan.calmports.read.Reading("Why the river turned green", "A. Writer, smallpaper.org, 6 min",
+                "On Saturday the river was green again, and nobody on the bridge seemed surprised by it.\n\n## The dye\n\nIt starts out **orange**.\n\n- [Riverwalk](https://example.com), best seen from the south side\n- The lock at Wolf Point\n\n> It fades by Monday."),
+            false, "", "", androidx.compose.foundation.lazy.rememberLazyListState(), {}, {}, {},
+        )
+    }
+    private fun sort(link: com.rohan.calmports.read.SavedLink?, went: List<String>) = @Composable {
+        com.rohan.calmports.read.SortLinksContent(
+            link, "3 of 5", went, left = 37, more = true, words = "", onWords = {}, notice = "", onPut = {}, onLetGo = {}, onSkip = {},
+            onOpen = {}, onUndo = {}, onMore = {}, onClose = {}, post = { ListRow(it.name, detail = it.url) },
+        )
+    }
+    @Test fun sortLinks() = shoot("sort-links", sort(com.rohan.calmports.read.SavedLink("https://www.instagram.com/reel/abc/", "", ""), listOf("Recipes", "Places")))
+    @Test fun sortLinksDone() = shoot("sort-links-done", sort(null, listOf("Recipes", "Recipes", "Places", "Study", "Let go")))
 
     @Test fun inbox() = shoot("inbox") {
         val now = today.atTime(14, 32).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
