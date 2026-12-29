@@ -356,7 +356,7 @@ class ScreenshotTest {
         )
     }
     private val asked = mutableListOf<String>()
-    private val busy = mutableListOf<Boolean>()
+    private val sorting = mutableListOf<Boolean>()
     private val inboxActions = object : com.rohan.calmports.memo.MemoInboxActions {
         override fun move(cards: List<com.rohan.calmports.vault.InboxCard>, to: String, words: String?, labels: List<String>?) { asked += "${words ?: cards.single().title} > $to" + labels.orEmpty().joinToString("") { " #$it" } }
         override fun addTo(cards: List<com.rohan.calmports.vault.InboxCard>, note: com.rohan.calmports.keep.KeepNote, words: String?) { asked += "${words ?: cards.single().title} > ${note.name}" }
@@ -364,7 +364,7 @@ class ScreenshotTest {
             asked += "${words ?: cards.joinToString("+") { it.title }} > ${to.label}${chat?.let { " in ${it.title}" }.orEmpty()}: $ask"
         }
         override fun fix(agent: com.rohan.calmports.agents.Agent) { asked += "fix ${agent.label}" }
-        override fun busy(on: Boolean) { busy += on }
+        override fun busy(on: Boolean) { sorting += on }
         override fun reword(card: com.rohan.calmports.vault.InboxCard, words: String) { asked += "${card.title} = $words" }
         override fun tick(todo: AgendaItem) { asked += "tick ${todo.title}" }
         override fun reopen(todo: AgendaItem) { asked += "reopen ${todo.title}" }
@@ -411,7 +411,7 @@ class ScreenshotTest {
         tapOn("Plan the quiz page")
         org.junit.Assert.assertEquals(listOf("fix Antigravity", "Goat milk > ChatGPT: Find the cheapest", "Call the dentist > Claude in Plan the quiz page: "), asked)
         // Nothing is sent while something is still open.
-        org.junit.Assert.assertEquals(listOf(false, true, false, true, false), busy)
+        org.junit.Assert.assertEquals(listOf(false, true, false, true, false), sorting)
     }
     @Test @org.robolectric.annotation.Config(qualifiers = "w320dp-h568dp-320dpi", fontScale = 1.3f)
     fun inboxToAnAgentSmall() {
