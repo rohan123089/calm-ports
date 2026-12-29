@@ -16,6 +16,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
@@ -286,6 +288,19 @@ class WholeAppTest {
         compose.onRoot().performTouchInput { swipe(Offset(centerX, height * 0.45f), Offset(centerX, height * 0.3f), 300) }
         wait("the keyboard to go") { !keyboard() }
         see(hasSetTextAction(), "the search box after scrolling")
+    }
+
+    @Test fun pinnedAppsAreOnHome() {
+        see("Memo")
+        val pins = ctx.getSharedPreferences("calm_home", 0).getString("favorites", "").orEmpty().split('\n').filter { it.isNotEmpty() }
+        assertFalse("Nothing is pinned to begin with", pins.isEmpty())
+        val name = ctx.packageManager.getLaunchIntentForPackage(pins.first())!!.resolveActivityInfo(ctx.packageManager, 0).loadLabel(ctx.packageManager).toString()
+        val icon = hasContentDescription(name) and hasClickAction()
+        see(icon, "$name under the tiles")
+        compose.onNode(icon).performTouchInput { longClick() }
+        see("Back")
+        back()
+        see("Memo")
     }
 
     @Test fun pullingUnderThePinnedAppsOpensTheShelf() {

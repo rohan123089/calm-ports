@@ -76,21 +76,29 @@ data class InboxCard(
             val mark = item.labels.firstOrNull { it in Links.marks }
             if (mark == Links.LET_GO) return null
             val sent = item.status == "routed"
-            val words = body.lines().filterNot { it.trim().startsWith("![[") }.joinToString("\n").trim()
-            val url = item.url.ifEmpty { Links.shared(words) }
-            val file = FILE.find(body)?.groupValues?.get(1).orEmpty()
+            val said = body.lines().filterNot { it.trim().startsWith("![[") }.joinToString("\n").trim()
+            // What Satchel writes when a file came with no words.
+            val wordless = said.lowercase() in setOf("shared file", "shared photo", "shared image")
+            val url = item.url.ifEmpty { Links.shared(said) }
+            // Satchel names the file at the top of the card, not in its words. On a link those are only its picture.
+            val file = FILE.find(body)?.groupValues?.get(1)
+                ?: listOf("file", "image", "audio").takeIf { url.isEmpty() }?.firstNotNullOfOrNull { k -> fm[k]?.takeIf { it.startsWith("Inbox/") || it.startsWith("Keep/") } }.orEmpty()
             val face = if (url.isEmpty()) Links.Face(item.title) else Links.face((fm["title"] ?: item.title).replace(Regex("https?://\\S+"), " "))
             val named = url.isEmpty() || !Links.isBare(face.title, url)
             val title = when {
                 !named -> Links.slugName(url).ifEmpty { if (Links.short(url)) "Shared link" else Links.plainName(url) }
-                file.isNotEmpty() && item.title.lowercase() in setOf("shared file", "shared photo", "shared image") -> file.substringAfterLast('/')
+                wordless -> fileName(file)
                 else -> face.title
             }
+            val words = if (wordless) title else said
             val site = if (url.isEmpty() || Links.short(url)) "" else Links.host(url)
             val about = Links.about(words, title).ifEmpty { Links.about(item.description, title) }
             return InboxCard(
                 rel, title, words, url = url, file = file, named = named, about = about,
-                from = listOf(face.who.ifEmpty { fm["author"].orEmpty() }, site).filter { it.isNotEmpty() }.joinToString(", "),
+                from = listOf(face.who.ifEmpty { fm["author"].orEmpty() }, site).filter { it.isNotEmpty() }.joinToString(", ").ifEmpty {
+                    if (!wordless) "" else if (file.isEmpty()) "Shared, but its file never arrived"
+                    else listOfNotNull(if (item.source == "satchel") "Shared to Satchel" else null, fm["size"]).joinToString(", ")
+                },
                 group = LinkGroup.of(mark.orEmpty()) ?: if (url.isEmpty()) null else Links.guess("$title $about", url),
                 to = if (sent) named(TRAIL.findAll(text.removeSuffix(body)).lastOrNull()?.groupValues?.get(1)?.trim().orEmpty()) else if (url.isNotEmpty() || mark != null) READ else "",
                 line = if (sent) fm["filed_line"].orEmpty() else "",
@@ -98,6 +106,19 @@ data class InboxCard(
                 labels = item.labels.filter { it !in Links.marks },
                 into = if (sent) fm["filed_in"].orEmpty() else "",
             )
+        }
+
+        /** What to call a file: its own name, or what it is when Satchel saved it as just "file.pdf". */
+        private fun fileName(file: String): String {
+            val name = file.substringAfterLast('/')
+            val ext = name.substringAfterLast('.', "")
+            return when (name.substringBeforeLast('.')) {
+                "" -> "Shared file"
+                "file" -> if (ext.isEmpty() || ext == "bin") "Shared file" else "${ext.uppercase()} file"
+                "image" -> "Shared photo"
+                "audio" -> "Shared recording"
+                else -> name
+            }
         }
 
         /** Kula writes a note's path or a list's name; the first word people know is enough. */
