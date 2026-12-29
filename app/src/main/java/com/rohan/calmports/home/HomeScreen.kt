@@ -1,9 +1,11 @@
 package com.rohan.calmports.home
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -45,14 +47,17 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rohan.calmports.apps.SimpleAppIcon
 import com.rohan.calmports.days.DayActions
 import com.rohan.calmports.days.DayCard
 import com.rohan.calmports.days.DayCardView
+import com.rohan.calmports.ports.PortedApp
 import com.rohan.calmports.ui.Action
 import com.rohan.calmports.ui.Calm
 import com.rohan.calmports.ui.ListRow
@@ -84,6 +89,8 @@ data class HomeUi(
     val memoAction: String? = null,
     /** The card about your day: a suggestion, or the evening question. */
     val day: DayCard? = null,
+    /** The first few pinned apps, as icons under the four tiles. */
+    val pinned: List<PortedApp> = emptyList(),
 )
 
 interface HomeActions {
@@ -109,7 +116,13 @@ interface HomeActions {
     /** Opens the phone's own messages app. The Messages page is a swipe away. */
     fun messages() {}
     fun camera() {}
+    fun open(app: PortedApp) {}
+    /** Change which apps are pinned, and their order. */
+    fun pinned() {}
 }
+
+/** One pinned app under each tile. */
+internal const val HOME_PINS = 4
 
 /** Below this much room above the bottom bar, show one line of agenda and a smaller clock. */
 private val ROOMY = 620.dp
@@ -197,6 +210,8 @@ fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = objec
                             .semantics(mergeDescendants = true) { role = Role.Button; onClick { current.memo(); true } },
                     ) { drawMemoIcon(it) }
                 }
+                // On a small phone the card about your day needs the room more.
+                if (ui.pinned.isNotEmpty() && (roomy || ui.day == null)) PinnedIcons(ui.pinned, actions)
                 Spacer(Modifier.weight(1f))
                 if (ui.needsSetup) {
                     ListRow("Finish setup", trailing = "Set up", color = Calm.Text, onClick = actions::setup)
@@ -241,6 +256,23 @@ fun HomeContent(ui: HomeUi, actions: HomeActions, dayActions: DayActions = objec
             color = if (ui.toPlace > 0) Calm.Text else Calm.Quiet, onClick = actions::inbox,
         )
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Pinned apps as bare icons, each under a tile. Tap to open, hold to change them. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PinnedIcons(apps: List<PortedApp>, actions: HomeActions) {
+    Row(Modifier.fillMaxWidth().padding(start = Space.Side, end = Space.Side, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        apps.take(HOME_PINS).forEach { app ->
+            Box(
+                Modifier.weight(1f).height(Space.Touch).clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(onLongClickLabel = "Change pinned apps", onLongClick = actions::pinned, onClick = { actions.open(app) })
+                    .semantics { role = Role.Button; contentDescription = app.label },
+                contentAlignment = Alignment.Center,
+            ) { SimpleAppIcon(app, Modifier.size(22.dp)) }
+        }
+        repeat(HOME_PINS - apps.size.coerceAtMost(HOME_PINS)) { Spacer(Modifier.weight(1f)) }
     }
 }
 

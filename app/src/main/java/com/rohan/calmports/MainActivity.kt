@@ -372,6 +372,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Set when Home opens the drawer, so it comes up from the bottom then, and not on coming back to it from Settings. */
+    private var drawerRises = false
+
     private fun homePrefs() = getSharedPreferences("calm_home", MODE_PRIVATE)
 
     @Composable
@@ -1076,7 +1079,10 @@ class MainActivity : ComponentActivity() {
                         val file = if (card.url.isEmpty()) withContext(Dispatchers.IO) { runCatching { vault.noteFile(card.file) }.getOrNull() } else null
                         val intent = if (file == null) Intent(Intent.ACTION_VIEW, Uri.parse(card.url))
                         else Intent(Intent.ACTION_VIEW).setDataAndType(file, contentResolver.getType(file)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        if (card.url.isEmpty() && file == null || runCatching { startActivity(intent) }.isFailure) { undo = null; notice = "No app can open this." }
+                        if (card.url.isEmpty() && file == null || runCatching { startActivity(intent) }.isFailure) {
+                            undo = null
+                            notice = if (card.url.isEmpty() && file == null) "Its file isn't in your Kula folder." else "No app can open this."
+                        }
                     }
                 }
                 override fun read(card: InboxCard) {
@@ -1773,6 +1779,12 @@ class MainActivity : ComponentActivity() {
                         Templates.onHome(ended + soon, templates, nowMs, PlanStore.planned(this@MainActivity, now))
                     }
                     val done = remember(refresh) { doneSteps(this@MainActivity) }
+                    // The same ones the drawer shows: not those put away, or left out by the mode that is on.
+                    val pinned = remember(refresh, favorites, byPackage, now.minute) {
+                        val away = HiddenApps.list(this@MainActivity)
+                        favorites.mapNotNull { byPackage[it] }.filter { it.packageName !in away && ModeEngine.isAppVisible(this@MainActivity, it.packageName) }
+                            .take(com.rohan.calmports.home.HOME_PINS)
+                    }
                     val weatherText = com.rohan.calmports.home.WeatherFormat.homeLabel(
                         weather, weatherGranted, weatherLoading, com.rohan.calmports.home.WeatherReader.problem,
                     )
@@ -1790,6 +1802,7 @@ class MainActivity : ComponentActivity() {
                             memoStatus = if (queued.isNotEmpty()) (if (queued.size == 1) "Sending 1 job in a moment" else "Sending ${queued.size} jobs in a moment") else memoStatus,
                             memoAction = if (queued.isNotEmpty()) "Stop" else if (discarded.isNotEmpty() || undo != null) "Undo" else null,
                             day = dayCard,
+                            pinned = pinned,
                         ),
                         object : HomeActions {
                             override fun clock() { runCatching { startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS)) } }
@@ -1820,7 +1833,9 @@ class MainActivity : ComponentActivity() {
                             override fun show(item: AgendaItem) { Templates.forEvent(item, templates)?.let { openTemplate(it) } ?: run { shownItem = item } }
                             override fun messagesPage() = swipeTo(INBOX)
                             override fun inbox() = push(Page.MemoInbox)
-                            override fun apps() = push(Page.Apps)
+                            override fun apps() { drawerRises = true; push(Page.Apps) }
+                            override fun open(app: PortedApp) = this@MainActivity.open(app)
+                            override fun pinned() = push(Page.HomeApps)
                             override fun modes() = push(Page.Modes)
                             override fun setup() = push(Page.Setup)
                             override fun memo() = memo.type(JobStore.draft(this@MainActivity))
@@ -1969,6 +1984,7 @@ class MainActivity : ComponentActivity() {
         pop: () -> Unit,
     ) {
         val scope = rememberCoroutineScope()
+        val rises = remember { drawerRises.also { drawerRises = false } }
         var query by remember { mutableStateOf("") }
         var notice by remember { mutableStateOf("") }
         var indexing by remember { mutableStateOf(true) }
@@ -2594,6 +2610,7 @@ class MainActivity : ComponentActivity() {
                 override fun runCommand() { action?.let { carryOut(it) } }
                 override fun takeOffer() { guess?.let { carryOut(it) } }
             },
+            rises = rises,
         )
     }
 

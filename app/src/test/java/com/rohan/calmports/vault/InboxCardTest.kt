@@ -85,6 +85,25 @@ class InboxCardTest {
         assertEquals("Inbox/Files/Renal notes.pdf", c.file)
     }
 
+    @Test fun aFileSharedToSatchelCanBeOpened() {
+        val path = "Inbox/_attachments/shared-file-1a2b3c4d/file.pdf"
+        val text = "---\nsource: satchel\nstatus: new\nkind: file\nfile: $path\nsize: \"1.2 MB\"\n---\n\nshared file\n\n"
+        val c = InboxCard.parse(rel, text)!!
+        assertEquals(path, c.file)
+        assertEquals("PDF file", c.title)
+        assertEquals("Shared to Satchel, 1.2 MB", c.from)
+        // Given a name, it keeps its file.
+        val named = InboxCard.parse(rel, InboxCard.withWords(text, "Renal slides"))!!
+        assertEquals("Renal slides", named.title)
+        assertEquals(path, named.file)
+        // One that came without its file says so.
+        val lost = InboxCard.parse(rel, "---\nsource: satchel\nstatus: new\n---\n\nshared file\n")!!
+        assertEquals("", lost.file)
+        assertEquals("Shared, but its file never arrived", lost.from)
+        // A link's picture is not a file to open.
+        assertEquals("", InboxCard.parse(rel, "---\nstatus: new\nkind: link\nurl: https://a.com/b\nimage: Inbox/_attachments/a/preview.jpg\n---\n\nhttps://a.com/b\n")!!.file)
+    }
+
     @Test fun cardsSentByKulaOrSatchelReadTheSame() {
         fun by(to: String) = InboxCard.parse(rel, "---\nstatus: routed\nrouted:\n  - { to: $to, as: x, ts: \"$at\", by: human }\n---\n\nhello { to: Nowhere, as: y }\n")!!.to
         assertEquals("To-do", by("Todo/To-do.md"))

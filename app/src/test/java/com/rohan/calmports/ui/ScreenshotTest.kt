@@ -123,6 +123,7 @@ class ScreenshotTest {
         waiting = 3,
         toPlace = 2,
         weather = "57° · Partly cloudy",
+        pinned = listOf("Phone", "Messages", "WhatsApp", "Canvas").map(::app),
     )
 
     @Test fun home() = shoot("home") { HomeContent(home, object : HomeActions {}) }

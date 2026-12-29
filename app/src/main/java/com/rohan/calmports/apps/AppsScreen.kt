@@ -3,10 +3,11 @@ package com.rohan.calmports.apps
 import com.rohan.calmports.ui.swipeToFinish
 import com.rohan.calmports.ui.ghostText
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +35,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -63,6 +67,8 @@ import com.rohan.calmports.ui.Screen
 import com.rohan.calmports.ui.SectionLabel
 import com.rohan.calmports.ui.Space
 import com.rohan.calmports.ui.Type
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class AppsUi(
     /** Every app to list when nothing is typed. */
@@ -158,7 +164,7 @@ fun AppsUi.shown(): List<PortedApp> {
 }
 
 @Composable
-fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
+fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true, rises: Boolean = false) {
     var expandedApp by remember { mutableStateOf<String?>(null) }
     var expandedPinned by remember { mutableStateOf<String?>(null) }
     var expandedResult by remember(ui.query) { mutableStateOf<String?>(null) }
@@ -192,9 +198,22 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true) {
     }
     // Scrolling means reading, not typing, so the keyboard gets out of the way. A tap on the search box brings it back.
     val list = rememberLazyListState()
-    val scrolling by list.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(scrolling) { if (scrolling) keyboard?.hide() }
-    val away = rememberSwipeAway(begin = { keyboard?.hide() }) { actions.back() }
+    // Listened to rather than read here, or every row is made again in the frame a swipe starts.
+    LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) keyboard?.hide() } }
+    val typing = WindowInsets.ime
+    val density = LocalDensity.current
+    val away = rememberSwipeAway(
+        begin = { keyboard?.hide() },
+        // Taking the search box away while the keyboard is still sliding down makes the keyboard jump back up for a moment.
+        clear = {
+            withTimeoutOrNull(400) {
+                snapshotFlow { typing.getBottom(density) }.first { it == 0 }
+                repeat(2) { withFrameNanos {} }
+            }
+        },
+        rises = rises,
+    ) { actions.back() }
+    BackHandler { away.leave() }
     Screen(whole = Modifier.swipesAway(away), keyboard = false) {
         // The Pixel search bar, in black and white: one pill. The keyboard has its own microphone.
         Row(
