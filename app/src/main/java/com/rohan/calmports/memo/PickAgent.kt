@@ -37,7 +37,7 @@ internal fun PickAgent(
     val one = cards.singleOrNull()
     val file = one != null && one.url.isEmpty() && one.file.isNotEmpty()
     Text(if (one == null) "${cards.size} chosen" else if (one.url.isEmpty()) (words ?: one.words).lines().first() else one.title, Modifier.padding(horizontal = Space.Side, vertical = 8.dp), style = Type.Row, color = Calm.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Input(ask, { ask = it }, "What should it do? You can leave this empty", Modifier.padding(horizontal = Space.Side), singleLine = false, underline = true)
+    Input(ask, { ask = it }, "What to do (optional)", Modifier.padding(horizontal = Space.Side), singleLine = false, underline = true)
     // The rest are typed for you. A file has to be handed over by the phone, so the last tap is yours.
     if (file) Note("The file opens in the app you pick. Press send there.")
     // A file needs only the app, not the access that typing does.
