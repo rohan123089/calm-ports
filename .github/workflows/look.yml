@@ -2,20 +2,14 @@ name: look
 on: { push: { branches: [claude-look-drawer] } }
 permissions: { contents: read }
 jobs:
-  film:
+  shots:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { ref: [main, smooth-drawer-pinned-home] } }
     steps:
       - uses: actions/checkout@v4
-        with: { path: look }
-      - uses: actions/checkout@v4
-        with: { ref: "${{ matrix.ref }}", path: src }
+        with: { ref: inbox-to-agents }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v4
-      - run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-      - run: cd src && ./gradlew :app:assembleDebug --no-daemon -q
-      - uses: reactivecircus/android-emulator-runner@v2
-        with: { api-level: 36, target: google_apis, arch: x86_64, profile: pixel_6, disable-animations: false, script: bash look/film.sh }
+      - run: ./gradlew :kula:test :app:testDebugUnitTest --no-daemon -q
+      - if: always()
+        run: cd app/build/screenshots && tar cz memo-inbox-agents*.png | base64 -w 4000 | sed 's/^/PIC:/'
