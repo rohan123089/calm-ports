@@ -147,6 +147,7 @@ import com.rohan.calmports.agents.AgentRunner
 import com.rohan.calmports.agents.AgentWatch
 import com.rohan.calmports.agents.Agents
 import com.rohan.calmports.agents.AgentsUi
+import com.rohan.calmports.agents.HandOver
 import com.rohan.calmports.agents.JobLogic
 import com.rohan.calmports.agents.JobSender
 import com.rohan.calmports.agents.JobState
@@ -216,6 +217,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Open straight into search. */
         const val EXTRA_SEARCH = "search"
+        /** Back from sending something out of the Inbox. */
+        const val EXTRA_INBOX = "inbox"
         /** Open straight into Calm ports Settings (e.g. from the search overlay More sheet). */
         const val EXTRA_SETTINGS = "settings"
 
@@ -352,6 +355,10 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(EXTRA_SETTINGS, false)) {
             pages.add(Page.Settings)
+            return
+        }
+        if (intent.getBooleanExtra(EXTRA_INBOX, false)) {
+            pages.add(Page.MemoInbox)
             return
         }
         if (!intent.getBooleanExtra(EXTRA_SEARCH, false)) return
@@ -916,6 +923,18 @@ class MainActivity : ComponentActivity() {
         return vault.moveCard(card, "", "") { SaveResult.Saved } == SaveResult.Saved && vault.changeFile(rel, "undo memo", InboxCard::letGo) == SaveResult.Saved
     }
 
+    /** Opens what puts an agent right: its page in the store, Screen access, or the app to sign in. False if nothing could open it. */
+    private fun openFix(agent: Agent, state: Readiness?): Boolean {
+        val go = when (state) {
+            Readiness.Missing -> agent.packageName?.let { Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$it")) }
+                ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=${agent.label}&c=apps"))
+            Readiness.NoAccess -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            else -> Agents.onPhone(this)[agent]?.let { packageManager.getLaunchIntentForPackage(it.packageName) }
+        } ?: return true
+        if (state == Readiness.SignedOut) JobStore.signedOut(this, agent, false)
+        return runCatching { startActivity(go) }.isSuccess
+    }
+
     @Composable
     private fun MemoInboxPage(vault: Vault, data: HomeData?, pager: PagerState, push: (Page) -> Unit, pop: () -> Unit) {
         val scope = rememberCoroutineScope()
@@ -926,6 +945,21 @@ class MainActivity : ComponentActivity() {
         var reading by remember { mutableIntStateOf(0) }
         var notice by remember { mutableStateOf("") }
         var undo by remember { mutableStateOf<(() -> SaveResult)?>(null) }
+        val jobs by JobStore.jobs.collectAsState()
+        val screenAccess by CalmService.connected.collectAsState()
+        val readiness = remember(refresh, screenAccess, jobs) { JobStore.readiness(this) }
+        val report by JobStore.report.collectAsState()
+        LaunchedEffect(report) { if (report.isNotEmpty()) { notice = report; undo = null; JobStore.report.value = "" } }
+        // Sending takes over the screen, so it waits until you have finished sorting, and a few seconds more for Undo.
+        var busy by remember { mutableStateOf(false) }
+        val queued = jobs.filter { it.state == JobState.Queued }.map { it.id }
+        val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+        val here = lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && shownItem == null
+        LaunchedEffect(queued, here, busy) {
+            if (queued.isEmpty() || !here || busy) return@LaunchedEffect
+            delay(5_000)
+            if (JobSender.start(applicationContext, inbox = true)) { notice = ""; undo = null }
+        }
         /** To-dos just deleted, until the lists are read again. */
         var gone by remember(data) { mutableStateOf(emptySet<String>()) }
         val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) { vault.remember(uri); refresh++ } }
@@ -1007,6 +1041,7 @@ class MainActivity : ComponentActivity() {
                 reading = reading, connected = data?.vaultConnected ?: true, notice = notice, canUndo = undo != null, silent = silent,
                 finished = data?.finished.orEmpty().filter { it.rawTaskText !in gone }, sources = sources, inPlan = inPlan,
                 names = remember(notes) { notes.associate { it.rel to it.name } },
+                agents = readiness, chats = remember(jobs) { com.rohan.calmports.memo.recentChats(jobs, 4) },
             ),
             object : MemoInboxActions {
                 override fun back() = pop()
@@ -1028,6 +1063,62 @@ class MainActivity : ComponentActivity() {
                     show(setOf(card.rel), InboxCard.KEEP, note.rel)
                     run("Added to ${note.name}", { putBack(card) }) {
                         ready(card, words)?.let { moveTo(it, InboxCard.KEEP, note.rel, addedTo(NoteName(note.rel, note.name, note.isList), it.words)) } ?: SaveResult.Conflict
+                    }
+                }
+                override fun busy(on: Boolean) { busy = on }
+                override fun fix(agent: Agent) { if (!openFix(agent, readiness[agent])) notice = "Couldn't open that." }
+                override fun handTo(cards: List<InboxCard>, to: Agent, chat: AgentJob?, ask: String, words: String?) {
+                    // One that is already in a place stays there: asking about a to-do does not finish it.
+                    fun stays(c: InboxCard) = c.to in InboxCard.PLACES
+                    val file = cards.singleOrNull()?.takeIf { it.url.isEmpty() && it.file.isNotEmpty() }
+                    if (file != null) return handFile(file, to, ask, words)
+                    show(cards.filterNot(::stays).mapTo(HashSet()) { it.rel }, to.label, "")
+                    scope.launch {
+                        val went = withContext(Dispatchers.IO) {
+                            runCatching {
+                                (if (cards.size == 1) listOfNotNull(ready(cards[0], words)) else cards).filter { stays(it) || moveTo(it, to.label) == SaveResult.Saved }
+                            }.getOrDefault(emptyList())
+                        }
+                        if (went.isEmpty()) {
+                            notice = saveNotice(SaveResult.Conflict, saved = "")
+                            undo = null
+                        } else {
+                            val before = chat?.let { JobStore.job(it.id) }
+                            val id = before?.id ?: JobStore.newId()
+                            val message = HandOver.message(went, ask)
+                            JobStore.update { if (before != null) HandOver.carryOn(it, id, message) else HandOver.start(it, to, HandOver.title(went, ask), message, id) }
+                            notice = if (went.size == cards.size) "To ${to.label} in a moment" else "To ${to.label}: ${went.size} of ${cards.size}"
+                            undo = {
+                                var back = false
+                                JobStore.update { all -> HandOver.takeBack(all, id, before)?.also { back = true } ?: all }
+                                if (!back) SaveResult.Conflict
+                                else went.filterNot(::stays).asReversed().map { putBack(it) }.firstOrNull { it != SaveResult.Saved } ?: SaveResult.Saved
+                            }
+                        }
+                        tick++
+                        refresh++
+                    }
+                }
+                /** The phone hands the file over, as Share does. calm ports can only type words into another app. */
+                private fun handFile(card: InboxCard, to: Agent, ask: String, words: String?) {
+                    lifecycleScope.launch {
+                        val app = Agents.onPhone(this@MainActivity)[to]
+                        val uri = withContext(Dispatchers.IO) { runCatching { vault.noteFile(card.file) }.getOrNull() }
+                        val said = HandOver.beside(if (words == null) card else card.copy(words = words, wordless = false), ask)
+                        val opened = app != null && uri != null && runCatching {
+                            startActivity(
+                                Intent(Intent.ACTION_SEND).setPackage(app.packageName).setType(contentResolver.getType(uri) ?: "application/octet-stream")
+                                    .putExtra(Intent.EXTRA_STREAM, uri).apply { if (said.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, said); clipData = android.content.ClipData.newRawUri(null, uri) }
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                            )
+                        }.isSuccess
+                        if (!opened) {
+                            undo = null
+                            notice = if (uri == null) "Its file isn't in your Kula folder." else "${to.label} doesn't take this kind of file."
+                        } else if (card.to in InboxCard.PLACES) { undo = null; notice = "Opened in ${to.label}" } else {
+                            show(setOf(card.rel), to.label, "")
+                            run("Opened in ${to.label}", { putBack(card) }) { ready(card, words)?.let { moveTo(it, to.label) } ?: SaveResult.Conflict }
+                        }
                     }
                 }
                 private fun moveAll(cards: List<InboxCard>, to: String, into: String, name: String, labels: List<String>? = null) {
@@ -1325,17 +1416,7 @@ class MainActivity : ComponentActivity() {
             JobSender.start(applicationContext)
         }
 
-        fun fixAgent(agent: Agent) {
-            val place = Agents.onPhone(this)[agent]
-            val go = when (readiness[agent]) {
-                Readiness.Missing -> agent.packageName?.let { Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$it")) }
-                    ?: Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=${agent.label}&c=apps"))
-                Readiness.NoAccess -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                else -> place?.let { packageManager.getLaunchIntentForPackage(it.packageName) }
-            } ?: return
-            if (readiness[agent] == Readiness.SignedOut) JobStore.signedOut(this, agent, false)
-            if (runCatching { startActivity(go) }.isFailure) say("Couldn't open that.")
-        }
+        fun fixAgent(agent: Agent) { if (!openFix(agent, readiness[agent])) say("Couldn't open that.") }
 
         /** A memo always goes to the Inbox first, and from there to its place. One that isn't clear waits in the Inbox. */
         fun fileMemo(place: Place, text: String, unsure: Boolean, note: NoteName? = null): Filed = runCatching {
