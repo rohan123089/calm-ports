@@ -2,17 +2,6 @@ name: look
 on: { push: { branches: [claude-look-drawer] } }
 permissions: { contents: read }
 jobs:
-  shots:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { ref: smooth-drawer-pinned-home }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21 }
-      - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew :kula:test :app:testDebugUnitTest --no-daemon -q
-      - if: always()
-        run: cd app/build/screenshots && tar cz home.png home-small.png home-day-small.png home-day-evening.png home-now-long.png | base64 -w 4000 | sed 's/^/PIC:/'
   film:
     runs-on: ubuntu-latest
     strategy: { fail-fast: false, matrix: { ref: [main, smooth-drawer-pinned-home] } }
