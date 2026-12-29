@@ -377,7 +377,7 @@ fun ModeTimesPage(m: Mode, windows: List<TimeWindow>, onBack: () -> Unit = {}, o
 private fun AppRule.says(seconds: Int) = when (this) {
     AppRule.Open -> "Opens as normal."
     AppRule.Wait -> "Waits ${seconds}s before it opens."
-    AppRule.Hide -> "Off the app list. Typing its name still finds it."
+    AppRule.Hide -> "Off the app list, and search doesn't find it."
     AppRule.Block -> "Does not open while this mode is on."
 }
 

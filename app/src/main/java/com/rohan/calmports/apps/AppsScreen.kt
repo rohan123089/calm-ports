@@ -73,7 +73,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class AppsUi(
     /** Every app to list when nothing is typed. */
     val apps: List<PortedApp>,
-    /** Every app, for searching: a mode hides apps from the list but search still finds them. */
+    /** Every app, for searching: ones you hid are off the list but still found. Ones a mode hides are in neither. */
     val searchable: List<PortedApp> = apps,
     val calm: Set<String> = emptySet(),
     val favorites: List<String> = emptyList(),

@@ -294,6 +294,27 @@ class WholeAppTest {
         see(hasSetTextAction(), "the search box after scrolling")
     }
 
+    @Test fun anAppHiddenByAModeIsNotFoundBySearch() {
+        val chrome = hasText("Chrome")
+        fun search() {
+            compose.onRoot().performTouchInput { swipeUp() }
+            see(hasSetTextAction(), "the search box")
+            compose.onNode(hasSetTextAction()).performTextInput("Chrom")
+        }
+        search()
+        see(chrome, "Chrome with no mode on")
+        back()
+        see("Memo")
+        com.rohan.calmports.modes.ModeStore(ctx).run {
+            saveModes(listOf(com.rohan.calmports.modes.Mode(1, "Study", hidePackages = setOf("com.android.chrome"))))
+            setPick(com.rohan.calmports.modes.Pick(1, null))
+        }
+        search()
+        Thread.sleep(1_500)
+        compose.waitForIdle()
+        assertFalse("Search found an app the mode hides", has(chrome))
+    }
+
     @Test fun pinnedAppsAreOnHome() {
         see("Memo")
         val pins = ctx.getSharedPreferences("calm_home", 0).getString("favorites", "").orEmpty().split('\n').filter { it.isNotEmpty() }

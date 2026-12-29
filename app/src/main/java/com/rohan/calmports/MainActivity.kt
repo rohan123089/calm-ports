@@ -2056,8 +2056,8 @@ class MainActivity : ComponentActivity() {
         pager: PagerState,
         vault: Vault,
         data: HomeData?,
-        apps: List<PortedApp>,
-        archived: List<PortedApp>,
+        everyApp: List<PortedApp>,
+        everyArchived: List<PortedApp>,
         byPackage: Map<String, PortedApp>,
         calm: Set<String>,
         favorites: List<String>,
@@ -2065,6 +2065,10 @@ class MainActivity : ComponentActivity() {
         push: (Page) -> Unit,
         pop: () -> Unit,
     ) {
+        // What the mode that is on hides is not here at all: not in the list, not on the shelf, and not found by typing its name.
+        // Apps you hid yourself are only off the list, and are still found.
+        val apps = remember(refresh, everyApp) { everyApp.filter { ModeEngine.isAppVisible(this, it.packageName) } }
+        val archived = remember(refresh, everyArchived) { everyArchived.filter { ModeEngine.isAppVisible(this, it.packageName) } }
         val scope = rememberCoroutineScope()
         val rises = remember { drawerRises.also { drawerRises = false } }
         var query by remember { mutableStateOf("") }
@@ -2078,7 +2082,7 @@ class MainActivity : ComponentActivity() {
         val driveAccounts = remember(refresh) { DriveStore.accounts(this) }
         val conversations by MessageInbox.list.collectAsState()
         val action = remember(query) { ActionParser.parse(query, TodoFormat.today()) }
-        val visible = remember(refresh, hidden) { apps.filter { it.packageName !in hidden && ModeEngine.isAppVisible(this, it.packageName) } }
+        val visible = remember(apps, hidden) { apps.filter { it.packageName !in hidden } }
 
         fun openPagerTab(page: Int) {
             pop()
@@ -2329,6 +2333,8 @@ class MainActivity : ComponentActivity() {
         val inboxData = remember(conversations, data?.calls, refresh) {
             val inboxPrefs = InboxPrefs(this@MainActivity)
             val merged = InboxLogic.merge(conversations, data?.calls.orEmpty(), clearedCalls = inboxPrefs.clearedCalls())
+                // Tapping one opens its app, so it goes with the app.
+                .filter { ModeEngine.isAppVisible(this@MainActivity, it.packageName) }
             val map = HashMap<String, InboxItem>(merged.size)
             val entries = merged.map { item ->
                 val id = "inbox:${item.key}"
