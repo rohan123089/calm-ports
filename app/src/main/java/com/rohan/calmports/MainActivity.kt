@@ -1401,7 +1401,8 @@ class MainActivity : ComponentActivity() {
             val keyboard = androidx.core.view.WindowInsetsCompat.Type.ime()
             repeat(20) {
                 val up = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(keyboard) == true
-                if (up && pager.currentPage == HOME && !memo.open && shownItem == null) bars.hide(keyboard)
+                // The drawer opens over Home, and its keyboard is meant to be there.
+                if (up && pages.isEmpty() && pager.currentPage == HOME && !memo.open && shownItem == null) bars.hide(keyboard)
                 delay(150)
             }
         }
