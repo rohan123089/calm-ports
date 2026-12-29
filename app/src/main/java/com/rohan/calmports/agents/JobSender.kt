@@ -12,8 +12,8 @@ import kotlinx.coroutines.CancellationException
 
 /** Works through the queued jobs one after another, then comes back to calm ports. */
 object JobSender {
-    /** False if it could not start, in which case the jobs say why. */
-    fun start(context: Context): Boolean {
+    /** False if it could not start, in which case the jobs say why. [inbox] comes back to the Inbox instead of Home. */
+    fun start(context: Context, inbox: Boolean = false): Boolean {
         val service = CalmService.instance
         if (service == null) {
             JobStore.update { all ->
@@ -27,9 +27,11 @@ object JobSender {
             var at = 0
             val banner = Banner(service)
             var stayed = true
+            val tried = ArrayList<Long>()
             try {
                 while (stayed) {
                     val job = JobLogic.next(JobStore.jobs.value) ?: break
+                    tried += job.id
                     val agent = job.place.agent
                     val app = agent?.let(apps::get)
                     if (agent == null || app == null) {
@@ -58,9 +60,11 @@ object JobSender {
                 banner.hide()
                 hold("Stopped before it was sent.")
             }
+            if (stayed && inbox) JobStore.report.value = HandOver.report(JobStore.jobs.value.filter { it.id in tried })
             if (stayed) runCatching {
                 service.startActivity(
-                    Intent(service, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    Intent(service, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra(MainActivity.EXTRA_INBOX, inbox),
                 )
             }
         }

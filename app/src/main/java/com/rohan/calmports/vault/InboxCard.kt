@@ -35,6 +35,8 @@ data class InboxCard(
     val named: Boolean = true,
     /** Labels it was given, without the marks that sort links. */
     val labels: List<String> = emptyList(),
+    /** It came without a word, so [words] is only a name for its file. */
+    val wordless: Boolean = false,
 ) {
     /** The note in Keep that holds it, once it is there. */
     /** The words that were put in the note, when they are not simply the card's own. Kept on one line in the file. */
@@ -104,6 +106,7 @@ data class InboxCard(
                 line = if (sent) fm["filed_line"].orEmpty() else "",
                 created = item.created,
                 labels = item.labels.filter { it !in Links.marks },
+                wordless = wordless,
                 into = if (sent) fm["filed_in"].orEmpty() else "",
             )
         }

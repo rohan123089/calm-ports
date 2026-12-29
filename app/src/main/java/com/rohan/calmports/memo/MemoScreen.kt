@@ -405,10 +405,10 @@ private fun pickFor(s: MemoState, i: Int, jobs: List<AgentJob>): PlacePick {
 }
 
 /** Chats something was really sent to, newest first. */
-fun recentChats(jobs: List<AgentJob>) = jobs.filter {
+fun recentChats(jobs: List<AgentJob>, most: Int = 2) = jobs.filter {
     it.place.agent != null && it.anchor.isNotEmpty() &&
         it.state in setOf(com.rohan.calmports.agents.JobState.Sent, com.rohan.calmports.agents.JobState.Answered, com.rohan.calmports.agents.JobState.Done)
-}.sortedByDescending { it.sentAt }.take(2)
+}.sortedByDescending { it.sentAt }.take(most)
 
 @Composable
 private fun Buttons(left: String, onLeft: () -> Unit, right: String, onRight: () -> Unit, enabled: Boolean) {
@@ -477,7 +477,7 @@ fun PlaceDrawer(s: MemoState, readiness: Map<Agent, Readiness>, act: MemoActions
     }
 }
 
-private fun goodAt(a: Agent) = when (a) {
+internal fun goodAt(a: Agent) = when (a) {
     Agent.Claude -> "Thinking, writing, code"
     Agent.ChatGpt -> "Questions, writing, code"
     Agent.Antigravity -> "Building and fixing code"

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.rohan.calmports.agents.Agent
 import com.rohan.calmports.agents.AgentNote
@@ -349,13 +350,21 @@ class ScreenshotTest {
             todos = listOf(todo("2026-12-22", "Buy milk", "Buy milk 📅 2026-12-22"), todo("2026-12-19", "Send the form", "Send the form 📅 2026-12-19"), todo("", "Fix the lamp", "Fix the lamp")),
             keep = keep, events = 5, reading = 12, names = keep.associate { it.rel to it.name },
             finished = listOf(todo("2026-12-21", "Email Dr. Shah", "Email Dr. Shah ✅ 2026-12-21"), todo("2026-12-20", "Return the book", "Return the book ✅ 2026-12-20")),
+            agents = com.rohan.calmports.agents.Agent.entries.associateWith { if (it.packageName != null) com.rohan.calmports.agents.Readiness.Ready else com.rohan.calmports.agents.Readiness.Missing },
+            chats = listOf(com.rohan.calmports.agents.AgentJob(1, com.rohan.calmports.memo.Place.Claude, "Plan the quiz page", "", com.rohan.calmports.agents.JobState.Sent, anchor = "x")),
             sources = mapOf("Buy milk" to milk), inPlan = mapOf("Buy milk 📅 2026-12-22" to "First in tomorrow's plan"),
         )
     }
     private val asked = mutableListOf<String>()
+    private val sorting = mutableListOf<Boolean>()
     private val inboxActions = object : com.rohan.calmports.memo.MemoInboxActions {
         override fun move(cards: List<com.rohan.calmports.vault.InboxCard>, to: String, words: String?, labels: List<String>?) { asked += "${words ?: cards.single().title} > $to" + labels.orEmpty().joinToString("") { " #$it" } }
         override fun addTo(cards: List<com.rohan.calmports.vault.InboxCard>, note: com.rohan.calmports.keep.KeepNote, words: String?) { asked += "${words ?: cards.single().title} > ${note.name}" }
+        override fun handTo(cards: List<com.rohan.calmports.vault.InboxCard>, to: com.rohan.calmports.agents.Agent, chat: com.rohan.calmports.agents.AgentJob?, ask: String, words: String?) {
+            asked += "${words ?: cards.joinToString("+") { it.title }} > ${to.label}${chat?.let { " in ${it.title}" }.orEmpty()}: $ask"
+        }
+        override fun fix(agent: com.rohan.calmports.agents.Agent) { asked += "fix ${agent.label}" }
+        override fun busy(on: Boolean) { sorting += on }
         override fun reword(card: com.rohan.calmports.vault.InboxCard, words: String) { asked += "${card.title} = $words" }
         override fun tick(todo: AgendaItem) { asked += "tick ${todo.title}" }
         override fun reopen(todo: AgendaItem) { asked += "reopen ${todo.title}" }
@@ -386,6 +395,32 @@ class ScreenshotTest {
         compose.waitForIdle()
         tapOn("Show")
         org.junit.Assert.assertEquals(listOf("Oat milk for the groceries > Groceries", "Oat milk for the groceries > Keep #Shopping", "open Keep/a.md"), asked)
+    }
+    @Test fun inboxToAnAgent() {
+        memoInboxPage()
+        tapOn("Oat milk for the groceries")
+        field.performTextReplacement("Goat milk")
+        picture("memo-inbox-agents-row")
+        tapOn("Agents")
+        picture("memo-inbox-agents")
+        tapOn("Antigravity")
+        compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextReplacement("Find the cheapest")
+        tapOn("ChatGPT")
+        tapOn("Call the dentist")
+        tapOn("Agents")
+        tapOn("Plan the quiz page")
+        org.junit.Assert.assertEquals(listOf("fix Antigravity", "Goat milk > ChatGPT: Find the cheapest", "Call the dentist > Claude in Plan the quiz page: "), asked)
+        // Nothing is sent while something is still open.
+        org.junit.Assert.assertEquals(listOf(false, true, false, true, false), sorting)
+    }
+    @Test @org.robolectric.annotation.Config(qualifiers = "w320dp-h568dp-320dpi", fontScale = 1.3f)
+    fun inboxToAnAgentSmall() {
+        memoInboxPage()
+        tapOn("Oat milk for the groceries")
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).onFirst().performScrollToNode(androidx.compose.ui.test.hasText("Agents"))
+        picture("memo-inbox-agents-row-small")
+        tapOn("Agents")
+        picture("memo-inbox-agents-small")
     }
     /** The smallest phone and the largest text people really use. */
     @Test @org.robolectric.annotation.Config(qualifiers = "w320dp-h568dp-320dpi", fontScale = 1.3f)

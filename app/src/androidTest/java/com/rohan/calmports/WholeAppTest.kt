@@ -38,6 +38,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -285,6 +286,9 @@ class WholeAppTest {
         compose.onRoot().performTouchInput { swipeUp() }
         see(hasSetTextAction(), "the search box")
         wait("the keyboard to come up") { keyboard() }
+        // Home looks for a stray keyboard just after it opens, and must leave this one alone.
+        Thread.sleep(1_000)
+        assertTrue("The keyboard went away by itself", keyboard())
         compose.onRoot().performTouchInput { swipe(Offset(centerX, height * 0.45f), Offset(centerX, height * 0.3f), 300) }
         wait("the keyboard to go") { !keyboard() }
         see(hasSetTextAction(), "the search box after scrolling")

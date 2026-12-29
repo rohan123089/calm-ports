@@ -22,6 +22,9 @@ object JobStore {
     private val _jobs = MutableStateFlow<List<AgentJob>>(emptyList())
     val jobs: StateFlow<List<AgentJob>> = _jobs.asStateFlow()
 
+    /** How the last sending from the Inbox went, until the Inbox has said so. */
+    val report = MutableStateFlow("")
+
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     @Synchronized

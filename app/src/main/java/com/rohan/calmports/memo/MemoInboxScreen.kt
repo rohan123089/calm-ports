@@ -44,6 +44,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rohan.calmports.agents.Agent
+import com.rohan.calmports.agents.AgentJob
+import com.rohan.calmports.agents.Readiness
 import com.rohan.calmports.home.AgendaItem
 import com.rohan.calmports.home.drawEventIcon
 import com.rohan.calmports.home.drawTodoIcon
@@ -69,6 +72,7 @@ import com.rohan.calmports.ui.drawFile
 import com.rohan.calmports.ui.drawKeep
 import com.rohan.calmports.ui.drawLink
 import com.rohan.calmports.ui.drawNote
+import com.rohan.calmports.ui.drawSend
 import com.rohan.calmports.vault.InboxCard
 import com.rohan.calmports.vault.VaultLogic
 import kotlinx.coroutines.delay
@@ -97,6 +101,10 @@ data class MemoInboxUi(
     val inPlan: Map<String, String> = emptyMap(),
     /** Every Keep note's name, by file, put away ones too. */
     val names: Map<String, String> = emptyMap(),
+    /** The AI apps, and whether each can be sent to. */
+    val agents: Map<Agent, Readiness> = emptyMap(),
+    /** Chats with them that can be carried on. */
+    val chats: List<AgentJob> = emptyList(),
 )
 
 interface MemoInboxActions {
@@ -105,6 +113,11 @@ interface MemoInboxActions {
     fun move(cards: List<InboxCard>, to: String, words: String? = null, labels: List<String>? = null) {}
     /** Puts them at the end of a note that is already in Keep. */
     fun addTo(cards: List<InboxCard>, note: KeepNote, words: String? = null) {}
+    /** Hands them to an agent, in a new chat or in [chat]. [ask] is what it should do, if you said. */
+    fun handTo(cards: List<InboxCard>, to: Agent, chat: AgentJob?, ask: String, words: String? = null) {}
+    fun fix(agent: Agent) {}
+    /** Something is being sorted, so nothing may take over the screen. */
+    fun busy(on: Boolean) {}
     /** Puts a card's words right, and what it became with them. */
     fun reword(card: InboxCard, words: String) {}
     fun delete(cards: List<InboxCard>) {}
@@ -144,6 +157,8 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
     var todo by remember { mutableStateOf<String?>(null) }
     /** What a Keep note is being chosen for. */
     var keeping by remember { mutableStateOf<List<InboxCard>>(emptyList()) }
+    /** What an agent is being chosen for. */
+    var handing by remember { mutableStateOf<List<InboxCard>>(emptyList()) }
     /** The held card's words, once you change them. */
     var edit by remember { mutableStateOf<String?>(null) }
     /** One by one: which were passed over, or null when that is not going on. */
@@ -166,11 +181,14 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
     }
     val leave: () -> Unit = {
         if (keeping.isNotEmpty()) keeping = emptyList()
+        else if (handing.isNotEmpty()) handing = emptyList()
         else if (todos) todos = false
         else if (sending.isNotEmpty()) { words()?.let { act.reword(card!!, it) }; drop() }
         else act.back()
     }
     BackHandler(onBack = leave)
+    val busy = sending.isNotEmpty() || keeping.isNotEmpty() || handing.isNotEmpty() || todos
+    LaunchedEffect(busy) { act.busy(busy) }
     // Something deleted or moved elsewhere is not still chosen.
     LaunchedEffect(ui.cards) { chosen = chosen.intersect(cards.mapTo(HashSet()) { it.rel }) }
     LaunchedEffect(ui.notice, ui.canUndo, ui.cards) { if (ui.notice.isNotEmpty()) { delay(8_000); act.seen() } }
@@ -178,8 +196,8 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
     Screen {
         Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = Space.Side)) {
             Action("Back", leave, Modifier.align(Alignment.CenterStart), color = Calm.Quiet)
-            Text(if (keeping.isNotEmpty()) "Keep in" else if (todos) "To-do" else "Inbox", style = Type.Title, color = Calm.Text, modifier = Modifier.align(Alignment.Center))
-            if (ui.canUndo && keeping.isEmpty()) Action("Undo", act::undo, Modifier.align(Alignment.CenterEnd), align = Alignment.CenterEnd)
+            Text(if (keeping.isNotEmpty()) "Keep in" else if (handing.isNotEmpty()) "Send to" else if (todos) "To-do" else "Inbox", style = Type.Title, color = Calm.Text, modifier = Modifier.align(Alignment.Center))
+            if (ui.canUndo && keeping.isEmpty() && handing.isEmpty()) Action("Undo", act::undo, Modifier.align(Alignment.CenterEnd), align = Alignment.CenterEnd)
         }
         if (!ui.connected) {
             ListRow("Choose a folder for your Inbox", detail = "To-dos, notes and links are kept there as plain files", onClick = act::connect)
@@ -191,6 +209,10 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
                 onNew = { act.move(keeping, InboxCard.KEEP, words(), it); keeping = emptyList(); if (!todos) next() },
                 onNote = { act.addTo(keeping, it, words()); keeping = emptyList(); if (!todos) next() },
             )
+            return@Screen
+        }
+        if (handing.isNotEmpty()) {
+            PickAgent(handing, words(), ui.agents, ui.chats, act::fix) { to, chat, ask -> act.handTo(handing, to, chat, ask, words()); handing = emptyList(); next() }
             return@Screen
         }
         if (todos) {
@@ -275,6 +297,13 @@ fun MemoInboxContent(ui: MemoInboxUi, act: MemoInboxActions) {
             place(InboxCard.READ, ui.reading, act::toRead) { drawBook(it) }
             place(InboxCard.KEEP, ui.keep.size, act::keep) { drawKeep(it) }
             place(InboxCard.CALENDAR, ui.events, act::calendar) { drawEventIcon(it) }
+            // Files go one at a time, and one that never arrived has nothing to send.
+            val sendable = if (sending.size == 1) sending.none { it.wordless && it.file.isEmpty() } else sending.none { it.url.isEmpty() && it.file.isNotEmpty() }
+            if (sending.isNotEmpty() && ui.agents.isNotEmpty()) item(key = "agents") {
+                PlaceRow("Agents", if (sendable) "" else "Files go one at a time".takeIf { sending.size > 1 }.orEmpty(), "", target = sendable, off = !sendable, modifier = Modifier.animateItem(), icon = { drawSend(it) }) {
+                    if (passed == null || System.nanoTime() - since >= 300_000_000) handing = sending
+                }
+            }
             // Sent to an AI app, or filed in Kula: shown, but not somewhere to send things from here.
             if (sending.isEmpty()) (sorted.keys - InboxCard.PLACES).forEach { name -> place(name, sorted.getValue(name).size, null) { drawNote(it) } }
             item(key = "end") { Spacer(Modifier.height(32.dp)) }

@@ -96,6 +96,11 @@ internal fun DrawScope.drawFile(c: Color) {
     line(c, false, 3.7f, 5.1f, 6.3f, 5.1f)
     line(c, false, 3.7f, 7f, 6.3f, 7f)
 }
+/** A paper plane. */
+internal fun DrawScope.drawSend(c: Color) {
+    line(c, true, 9f, 1f, 6.2f, 9f, 4.4f, 5.6f, 1f, 3.8f)
+    line(c, false, 9f, 1f, 4.4f, 5.6f)
+}
 /** Two links of a chain. */
 internal fun DrawScope.drawLink(c: Color) {
     line(c, false, 4.1f, 3.1f, 1.9f, 3.1f, .8f, 4.2f, .8f, 5.8f, 1.9f, 6.9f, 4.1f, 6.9f)
