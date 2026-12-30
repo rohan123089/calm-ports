@@ -126,6 +126,28 @@ class CardSyncTest {
         assertNull(phone.disk.text("Keep/a.md")); assertNull(laptop.disk.text("Keep/a.md"))
     }
 
+    /** The connection drops at every possible step while the phone has an edit of its own to send. */
+    @Test
+    fun aRoundCutOffAnywhereNeverSetsAnOfflineEditAside() {
+        val rel = "Todo/To-do.md"
+        for (cut in 1 until 26) {
+            val o = Online(); val phone = Dev(o, key); val laptop = Dev(o, key)
+            phone.disk.put(rel, "Old\n", 1000); phone.sync(1100); laptop.sync(1200)
+            laptop.disk.put(rel, "Old\nL1\n", 2000); laptop.sync(2100)
+            phone.disk.put(rel, "Old\nP1\n", 3000)
+            var n = 0
+            val shaky = object : CardSync.Blobs {
+                override fun put(id: String, bytes: ByteArray) { if (++n >= cut) throw java.io.IOException("no connection"); o.put(id, bytes) }
+                override fun getOrNull(id: String): ByteArray? { if (++n >= cut) throw java.io.IOException("no connection"); return o.getOrNull(id) }
+            }
+            runCatching { CardSync.run(phone.disk, shaky, key, phone.st, 3100) }
+            laptop.disk.put(rel, "Old\nL1\nL2\n", 4000); laptop.sync(4100)
+            for (i in 0 until 3) { phone.sync(5000L + i * 200); laptop.sync(5100L + i * 200) }
+            assertEquals("cut at $cut", listOf("L1", "L2", "Old", "P1"), phone.disk.text(rel)!!.trim().split("\n").sorted())
+            assertEquals("cut at $cut, both the same", phone.disk.text(rel), laptop.disk.text(rel))
+        }
+    }
+
     @Test
     fun losingTheFolderDoesNotEmptyTheOtherDevice() {
         val o = Online(); val phone = Dev(o, key); val laptop = Dev(o, key)
