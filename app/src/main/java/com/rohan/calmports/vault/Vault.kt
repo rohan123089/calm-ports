@@ -158,6 +158,18 @@ class Vault(private val app: Context) {
         }
     }
 
+    /** Saves a day's plan, only while the note still says [before] (null: only while there is none). */
+    fun savePlan(rel: String, before: String?, after: String): SaveResult {
+        statusErrorOrNull()?.let { return it }
+        return synchronized(writeLock) {
+            when {
+                readText(rel) != before -> SaveResult.Conflict
+                if (before == null) createNew(rel, after, "day plan") else writeExisting(rel, after, "day plan", before) -> SaveResult.Saved
+                else -> SaveResult.IoError("Write failed")
+            }
+        }
+    }
+
     fun newKeepNote(body: String, onSaved: (rel: String) -> Unit = {}): SaveResult {
         statusErrorOrNull()?.let { return it }
         return synchronized(writeLock) {

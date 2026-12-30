@@ -160,6 +160,7 @@ import com.rohan.calmports.plan.Choice
 import com.rohan.calmports.plan.DayPlan
 import com.rohan.calmports.plan.Keep
 import com.rohan.calmports.plan.PlanStore
+import com.rohan.calmports.plan.PlanSync
 import com.rohan.calmports.plan.StepState
 import com.rohan.calmports.plan.Template
 import com.rohan.calmports.plan.Templates
@@ -1550,12 +1551,12 @@ class MainActivity : ComponentActivity() {
             val at = LocalDateTime.now()
             val day = Templates.dayFor(at)
             val f = memo.kept?.takeIf { it.template == t && it.day == day } ?: run {
-                val before = if (t.keep == Keep.Home) PlanStore.plan(this, day)?.steps.orEmpty().associateBy { it.label } else emptyMap()
+                val before = Templates.shown(if (t.keep == Keep.Home) PlanStore.plan(this, day)?.steps.orEmpty() else emptyList())
                 val left = if (Templates.night(at)) emptyList() else PlanStore.plan(this, at.toLocalDate())?.left.orEmpty()
                 Filling(
                     t, day, Templates.choices(left, data?.todos.orEmpty(), data?.undated.orEmpty(), day),
-                    t.lines.map { before[it]?.text.orEmpty() },
-                    t.lines.withIndex().mapNotNull { (i, l) -> before[l]?.let { i to Choice(it.text, it.rel, it.raw) } }.toMap(),
+                    t.lines.map { Templates.shownFor(it, before)?.text.orEmpty() },
+                    t.lines.withIndex().mapNotNull { (i, l) -> Templates.shownFor(l, before)?.let { i to Choice(it.text, it.rel, it.raw) } }.toMap(),
                 )
             }
             if (spoken.isNotEmpty()) f.hear(spoken)
@@ -1600,10 +1601,15 @@ class MainActivity : ComponentActivity() {
                 }.getOrNull()
             }
         }
+        // The plan may have been made or ticked on the laptop.
+        LaunchedEffect(refresh) {
+            if (withContext(Dispatchers.IO) { runCatching { PlanSync.run(applicationContext) }.getOrDefault(false) }) dayTick++
+        }
         fun keepDay(work: () -> Unit) {
             lifecycleScope.launch {
                 if (withContext(Dispatchers.IO) { runCatching(work) }.isFailure) say("Couldn't save that.")
                 dayTick++
+                if (withContext(Dispatchers.IO) { runCatching { PlanSync.run(applicationContext) }.getOrDefault(false) }) dayTick++
             }
         }
 
@@ -1646,7 +1652,10 @@ class MainActivity : ComponentActivity() {
                     memo.close()
                     memo.kept = null
                     say(if (f.day == LocalDate.now()) "Today is set" else "Tomorrow is set")
-                    keepDay { PlanStore.save(applicationContext, DayPlan(f.day.toString(), steps)) }
+                    keepDay {
+                        val had = PlanStore.plan(applicationContext, f.day)?.steps.orEmpty()
+                        PlanStore.save(applicationContext, DayPlan(f.day.toString(), Templates.refill(steps, f.template.lines, had)))
+                    }
                     return
                 }
                 lifecycleScope.launch {
@@ -1752,20 +1761,23 @@ class MainActivity : ComponentActivity() {
             }
             override fun eveningHoldEnd() = hold.release()
             override fun stepSkip(step: DayCard.Now) {
-                keepDay { PlanStore.mark(applicationContext, step.date, step.at, StepState.Skipped) }
-                say("Skipped") { keepDay { PlanStore.mark(applicationContext, step.date, step.at, StepState.Open) } }
+                keepDay { PlanStore.mark(applicationContext, step.date, step.at, step.text, StepState.Skipped) }
+                say("Skipped") { keepDay { PlanStore.mark(applicationContext, step.date, step.at, step.text, StepState.Open) } }
             }
             override fun stepDone(step: DayCard.Now) {
                 lifecycleScope.launch {
-                    val from = PlanStore.plan(applicationContext, LocalDate.parse(step.date))?.steps?.getOrNull(step.at)
-                    keepDay { PlanStore.mark(applicationContext, step.date, step.at, StepState.Done) }
-                    if (from == null || from.rel.isEmpty()) return@launch say("Done") { keepDay { PlanStore.mark(applicationContext, step.date, step.at, StepState.Open) } }
+                    val picked = PlanStore.plan(applicationContext, LocalDate.parse(step.date))?.steps?.firstOrNull { it.text == step.text }?.takeIf { it.rel.isNotEmpty() }
+                    // A line from the laptop only has its words. It ticks a to-do when exactly one says the same.
+                    val from = picked ?: (data?.todos.orEmpty() + data?.undated.orEmpty()).filter { it.title == step.text }.distinctBy { it.sourceRel to it.rawTaskText }.singleOrNull()
+                        ?.let { com.rohan.calmports.plan.Step(step.label, step.text, rel = it.sourceRel, raw = it.rawTaskText) }
+                    keepDay { PlanStore.mark(applicationContext, step.date, step.at, step.text, StepState.Done) }
+                    if (from == null || from.rel.isEmpty()) return@launch say("Done") { keepDay { PlanStore.mark(applicationContext, step.date, step.at, step.text, StepState.Open) } }
                     val ticked = TodoFormat.tickedText(from.raw)
                     val r = withContext(Dispatchers.IO) { runCatching { vault.tickNow(from.rel, from.raw) }.getOrNull() }
                     refresh++
                     say(if (r == SaveResult.Saved) "Done, and ticked in To-do" else "Done. It wasn't found in To-do to tick") {
                         keepDay {
-                            PlanStore.mark(applicationContext, step.date, step.at, StepState.Open)
+                            PlanStore.mark(applicationContext, step.date, step.at, step.text, StepState.Open)
                             if (r == SaveResult.Saved) check(vault.reopenTodo(from.rel, ticked, from.raw) == SaveResult.Saved)
                         }
                         refresh++

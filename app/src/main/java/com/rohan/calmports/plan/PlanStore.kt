@@ -5,9 +5,14 @@ import com.rohan.calmports.days.DayCard
 import java.time.LocalDate
 import java.time.LocalDateTime
 
-/** Your templates and the days planned with them. Kept in the app's private storage and never sent anywhere. */
+/**
+ * Your templates and the days planned with them, in the app's private storage. Templates stay on this phone. With a Kula folder,
+ * [PlanSync] also keeps each day's plan in a note there, which goes to the laptop with the rest if you sync with it.
+ */
 object PlanStore {
     private const val DAY = "day:"
+    /** What this phone and the note in Kula last agreed on. */
+    private const val BASE = "base:"
     private const val SAID = "said:"
     private const val MOST_SAID = 200
 
@@ -27,19 +32,41 @@ object PlanStore {
     fun plan(ctx: Context, date: LocalDate): DayPlan? = prefs(ctx).getString("$DAY$date", null)?.let { Templates.decodePlan("$date", it) }?.takeIf { it.steps.isNotEmpty() }
 
     /** Also forgets days that are over. */
+    @Synchronized
     fun save(ctx: Context, plan: DayPlan) {
         val p = prefs(ctx)
         val edit = p.edit().putString("$DAY${plan.date}", Templates.encodePlan(plan))
         val old = LocalDate.now().minusDays(2).toString()
-        p.all.keys.filter { it.startsWith(DAY) && it.removePrefix(DAY) < old }.forEach(edit::remove)
+        for (kind in listOf(DAY, BASE)) p.all.keys.filter { it.startsWith(kind) && it.removePrefix(kind) < old }.forEach(edit::remove)
         edit.commit()
     }
 
-    fun mark(ctx: Context, date: String, at: Int, state: StepState) {
-        plan(ctx, LocalDate.parse(date))?.let { save(ctx, it.mark(at, state)) }
+    /** Marks the line that says [text]. The laptop may have moved it since it was shown at [at]. */
+    @Synchronized
+    fun mark(ctx: Context, date: String, at: Int, text: String, state: StepState) {
+        val plan = checkNotNull(plan(ctx, LocalDate.parse(date)))
+        val i = if (plan.steps.getOrNull(at)?.text == text) at else plan.steps.indexOfFirst { it.text == text }
+        check(i >= 0) { "That line is no longer in the plan." }
+        save(ctx, plan.mark(i, state))
+    }
+
+    private fun steps(ctx: Context, key: String, date: String) = prefs(ctx).getString("$key$date", null)?.let { Templates.decodePlan(date, it).steps }.orEmpty()
+
+    /** This phone's steps for a day, and the ones last agreed on. */
+    @Synchronized
+    internal fun both(ctx: Context, date: String) = steps(ctx, DAY, date) to steps(ctx, BASE, date)
+
+    /** Keeps what both sides now say, unless this phone's plan is no longer [had]. */
+    @Synchronized
+    internal fun agree(ctx: Context, date: String, had: List<Step>, now: List<Step>): Boolean {
+        if (steps(ctx, DAY, date) != had) return false
+        val edit = prefs(ctx).edit()
+        for (key in listOf(DAY, BASE)) if (now.isEmpty()) edit.remove("$key$date") else edit.putString("$key$date", Templates.encodePlan(DayPlan(date, now)))
+        return edit.commit()
     }
 
     /** A to-do in a plan was put into other words. */
+    @Synchronized
     fun reworded(ctx: Context, old: String, new: String, raw: String) {
         for (day in listOf(LocalDate.now(), LocalDate.now().plusDays(1))) {
             val plan = plan(ctx, day) ?: continue
