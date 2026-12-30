@@ -261,7 +261,7 @@ object CardSync {
             val l = local.getValue(rel); val r = remote.getValue(rel)
             val ours = joinHist(l.sha, if (l.sha == st.mine[rel]) emptyList() else listOf(st.mine[rel]), st.ledger[rel]?.hist.orEmpty())
             val baseSha = ours.firstOrNull { it == r.sha || it in r.hist.orEmpty() } ?: return null
-            val base = runCatching { fetchSha(baseSha) }.getOrNull() ?: return null
+            val base = fetchSha(baseSha) ?: return null // a dropped connection ends the round: without the base, one of the two edits would be set aside
             val mineText = String(files.read(rel) ?: return null, Charsets.UTF_8)
             val theirText = String(theirs, Charsets.UTF_8)
             val baseText = String(base, Charsets.UTF_8)
@@ -294,6 +294,8 @@ object CardSync {
                 val at = maxOf(l.mtime, r.mtime) + 1
                 if (!place(c.rel, text.toByteArray(Charsets.UTF_8), at)) continue
                 merged++; changed += c.rel
+                // Kept even if this round breaks off, so the others learn that this text already holds theirs.
+                st.ledger[c.rel]?.let { was -> st.ledger = st.ledger + (c.rel to was.copy(hist = joinHist(was.sha, listOf(r.sha), was.hist.orEmpty()))) }
                 history[c.rel] = joinHist(local.getValue(c.rel).sha, both); stampOf[c.rel] = at
                 continue
             }
@@ -341,7 +343,6 @@ object CardSync {
             if (e.gone) { if (now - e.mtime < TOMBSTONE_MS) ledger[rel] = e }
             else { ledger[rel] = Entry(e.sha, now, 0, gone = true, hist = joinHist("", listOf(e.sha), e.hist.orEmpty())); goneNow += rel }
         }
-        for ((rel, e) in ledger) { if (e.gone) st.mine.remove(rel) else st.mine[rel] = e.sha }
 
         // upload what is new, then publish the ledger
         for ((rel, e) in ledger.entries.toList()) {
@@ -357,6 +358,8 @@ object CardSync {
             blobs.put(ledgerId(filesKey, slot), Seal.seal(filesKey, body.toByteArray(Charsets.UTF_8), "cardsync-ledger:$slot"))
             published = true
         }
+        // Only now: a round that broke off before this must not make an offline edit look sent.
+        for ((rel, e) in ledger) { if (e.gone) st.mine.remove(rel) else st.mine[rel] = e.sha }
         st.ledger = ledger
         return Result(uploaded, downloaded, conflicts, removed, merged, published, changed.toList(), goneNow.toList(), readable)
     }
