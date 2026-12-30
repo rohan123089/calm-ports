@@ -145,6 +145,21 @@ object Templates {
         return open + rest
     }
 
+    /** The first line of each name: what a form with those names shows of a plan that is already there. */
+    fun shown(had: List<Step>): Map<String, Step> = had.asReversed().associateBy { plain(it.label) }
+    fun shownFor(line: String, had: Map<String, Step>): Step? = had[plain(line)]
+
+    /**
+     * The plan after a form with [lines] was filled in. Lines the form had no room for stay, such as a second Later from the laptop,
+     * and what was ticked or skipped stays so while its words are the same.
+     */
+    fun refill(filled: List<Step>, lines: List<String>, had: List<Step>): List<Step> {
+        val first = shown(had)
+        val asked = lines.mapNotNull { shownFor(it, first) }
+        val rest = had.filter { h -> asked.none { it === h } && filled.none { plain(it.text) == plain(h.text) } }
+        return filled.map { f -> had.firstOrNull { it.text == f.text }?.let { f.copy(state = it.state) } ?: f } + rest
+    }
+
     /** The words of a filled-in template as one note. */
     fun note(t: Template, values: List<String>): String =
         t.name + "\n\n" + t.lines.zip(values).filter { it.second.isNotBlank() }.joinToString("\n\n") { (l, v) -> "$l: ${v.trim()}" }
