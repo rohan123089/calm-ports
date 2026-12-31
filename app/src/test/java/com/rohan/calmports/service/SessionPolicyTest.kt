@@ -10,6 +10,11 @@ class SessionPolicyTest {
     private val homes = setOf("com.google.android.apps.nexuslauncher")
     private val whatsapp = "com.whatsapp"
 
+    @Test fun theDeleteQuestionIsNotAnAppAModeCanStop() {
+        assertTrue(SessionPolicy.isTransientSystemPackage("com.google.android.packageinstaller"))
+        assertTrue(SessionPolicy.isTransientSystemPackage("com.android.packageinstaller"))
+    }
+
     @Test fun waitsWhileTargetIsStillLaunching() {
         assertEquals(
             ForegroundAction.WaitForLaunch,
