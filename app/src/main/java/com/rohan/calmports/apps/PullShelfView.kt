@@ -15,6 +15,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -238,7 +240,7 @@ private fun ShelfRow(title: String, apps: List<PortedApp>, archived: Boolean, re
         }
     }
     val app = apps.firstOrNull { it.packageName == picked } ?: return
-    Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+    AppMenu {
         if (archived) {
             Action("Download", { actions.open(app); picked = null })
             Action("Remove ${app.label}", { actions.forgetApp(app); picked = null }, color = Calm.Quiet)
@@ -249,12 +251,19 @@ private fun ShelfRow(title: String, apps: List<PortedApp>, archived: Boolean, re
     }
 }
 
-/** "Archive" when Android can keep its data, "Delete" when it cannot, nothing for the phone's own apps. */
+/** What you can do with the app you are holding. Goes onto a second line rather than squeezing the last choice out. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AppMenu(content: @Composable () -> Unit) =
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) { content() }
+
+/** "Archive" and "Delete" when Android can keep its data, only delete when it cannot, nothing for the phone's own apps. */
 @Composable
 internal fun RemoveAction(app: PortedApp, actions: AppsActions, done: () -> Unit) {
     val how = remember(app.packageName) { actions.removal(app) }
     if (how == Removal.None) return
-    Action(if (how == Removal.Archive) "Archive" else "Delete, keep here", { actions.remove(app); done() }, color = Calm.Quiet)
+    if (how == Removal.Archive) Action("Archive", { actions.remove(app, Removal.Archive); done() }, color = Calm.Quiet)
+    Action(if (how == Removal.Archive) "Delete" else "Delete, keep here", { actions.remove(app, Removal.Delete); done() }, color = Calm.Quiet)
 }
 
 /** One app as an icon with its name. Archived ones have a dashed edge and a quieter icon. */

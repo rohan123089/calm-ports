@@ -54,6 +54,7 @@ import com.rohan.calmports.apps.AppsContent
 import com.rohan.calmports.apps.AppsUi
 import com.rohan.calmports.apps.Favorites
 import com.rohan.calmports.apps.HiddenApps
+import com.rohan.calmports.apps.Removal
 import com.rohan.calmports.calendar.CalendarActions
 import com.rohan.calmports.calendar.CalendarApp
 import com.rohan.calmports.calendar.CalendarContent
@@ -446,7 +447,7 @@ class MainActivity : ComponentActivity() {
                 changed = { refresh++ },
                 failed = { pkg, wasRestoring, cancelled ->
                     if (wasRestoring) restoring = restoring - pkg
-                    if (!cancelled) archiveNotice = if (wasRestoring) "Could not download that app. Try its Play Store page." else "Android could not archive that app."
+                    if (!cancelled) archiveNotice = if (wasRestoring) "Could not download that app. Try its Play Store page." else "Android could not archive that app. Hold it and choose Delete."
                 },
             )
             onDispose { stop() }
@@ -2567,8 +2568,12 @@ class MainActivity : ComponentActivity() {
                     if (archived.any { it.packageName == app.packageName }) restore(app) else this@MainActivity.open(app)
                 }
                 override fun removal(app: PortedApp) = AppArchive.removal(this@MainActivity, app.packageName)
-                override fun remove(app: PortedApp) {
-                    archiveNotice = if (AppArchive.remove(this@MainActivity, app)) "" else "${app.label} cannot be removed."
+                override fun remove(app: PortedApp, how: Removal) {
+                    archiveNotice = when {
+                        AppArchive.remove(this@MainActivity, app, how) -> ""
+                        how == Removal.Archive -> "${app.label} could not be archived. Hold it and choose Delete."
+                        else -> "${app.label} cannot be removed."
+                    }
                 }
                 override fun forgetApp(app: PortedApp) {
                     AppArchive.forget(this@MainActivity, app)

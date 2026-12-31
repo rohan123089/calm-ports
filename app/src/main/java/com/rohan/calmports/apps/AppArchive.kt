@@ -64,10 +64,9 @@ object AppArchive {
         return if (can) Removal.Archive else Removal.Delete
     }
 
-    /** Starts removing [app]. False if Android would not even ask. */
-    fun remove(context: Context, app: PortedApp): Boolean {
-        val how = removal(context, app.packageName)
-        if (how == Removal.None) return false
+    /** Starts removing [app], as [how] says. False if Android would not even ask. */
+    fun remove(context: Context, app: PortedApp, how: Removal): Boolean {
+        if (how == Removal.None || removal(context, app.packageName) == Removal.None) return false
         val before = stored(context)
         save(context, KeptApps.keep(before, app))
         val asked = runCatching {

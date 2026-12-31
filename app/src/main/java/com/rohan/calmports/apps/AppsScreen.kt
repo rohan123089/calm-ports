@@ -126,7 +126,7 @@ interface AppsActions {
     fun takeOffer() {}
     fun removal(app: PortedApp): Removal = Removal.None
     /** Archives or deletes an app and keeps it on the shelf. Android asks first. */
-    fun remove(app: PortedApp) {}
+    fun remove(app: PortedApp, how: Removal) {}
     /** Takes an app off the shelf for good. */
     fun forgetApp(app: PortedApp) {}
     fun copyCalc(value: String) {}
@@ -292,14 +292,12 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true, ris
                     )
                     val selected = pinnedApps.firstOrNull { it.packageName == expandedPinned }
                     if (selected != null) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = Space.Side),
-                            horizontalArrangement = Arrangement.spacedBy(24.dp),
-                        ) {
+                        AppMenu {
                             Action("Unpin ${selected.label}", {
                                 actions.toggleHome(selected)
                                 expandedPinned = null
                             })
+                            RemoveAction(selected, actions) { expandedPinned = null }
                         }
                     }
                 }
@@ -338,7 +336,7 @@ fun AppsContent(ui: AppsUi, actions: AppsActions, autoFocus: Boolean = true, ris
                     }
                     Rule()
                 } else if (expandedApp == app.packageName) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = Space.Side), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    AppMenu {
                         val full = !pinned && ui.favorites.size >= Favorites.MAX
                         if (!hidden) {
                             Action(

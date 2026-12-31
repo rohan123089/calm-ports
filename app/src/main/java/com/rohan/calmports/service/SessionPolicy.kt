@@ -41,6 +41,9 @@ object SessionPolicy {
         "com.android.photopicker",
         "com.google.android.documentsui",
         "com.android.documentsui",
+        // Asks before an app is archived, deleted or installed. A mode must not close the question.
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
         "com.google.android.permissioncontroller",
         "com.android.permissioncontroller",
         "com.google.android.googlequicksearchbox",
